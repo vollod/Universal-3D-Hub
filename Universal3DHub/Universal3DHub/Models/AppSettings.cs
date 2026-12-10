@@ -1,0 +1,172 @@
+using System.IO;
+using System.Text.Json;
+
+namespace Universal3DHub.Models;
+
+public sealed class AppSettings
+{
+    private static readonly JsonSerializerOptions JsonOptions = new()
+    {
+        WriteIndented = true
+    };
+
+    // Интерфейс
+    public AppThemeMode ThemeMode { get; set; } = AppThemeMode.System;
+
+    // Рабочие директории
+    public string WorkspaceRoot { get; set; } = @"D:\Ai_Box\3D_Hub_Workspace";
+    public string ScriptsDirectory { get; set; } = @"D:\Ai_Box\3D_Hub_Workspace\Scripts";
+    public string BoneMappingFilePath { get; set; } = Path.Combine(AppContext.BaseDirectory, "bone_mapping.json");
+
+    // Исполняемые файлы 3D-пакетов
+    public string BlenderExePath { get; set; } = @"C:\Program Files\Blender Foundation\Blender 4.2\blender.exe";
+    public string MaxExePath { get; set; } = @"C:\Program Files\Autodesk\3ds Max 2024\3dsmax.exe";
+    public string MaxBatchExePath { get; set; } = @"C:\Program Files\Autodesk\3ds Max 2024\3dsmaxbatch.exe";
+    public string DazExePath { get; set; } = @"C:\Program Files\DAZ 3D\DAZStudio4\DAZStudio.exe";
+    public string ModKitProjectsDir { get; set; } = @"D:\inZOI_ModKit\Projects";
+
+    // Эталонные FBX-меши и скелет inZOI для автоподгонки одежды и переноса весов (Этап 3)
+    public string ZoiFemaleBodyFbxPath { get; set; } = @"D:\inZOI_ModKit\Reference\Zoi_Female_Body.fbx";
+    public string ZoiMaleBodyFbxPath { get; set; } = @"D:\inZOI_ModKit\Reference\Zoi_Male_Body.fbx";
+    public string ZoiBaseSkeletonFbxPath { get; set; } = @"D:\inZOI_ModKit\Reference\Zoi_Base_Skeleton.fbx";
+
+    // Настройки скелета и скиннинга
+    public bool ForceMergeTwistToParent { get; set; } = false;
+    public bool PreservePectoralBones { get; set; } = false;
+    public int MaxBoneInfluencesPerVertex { get; set; } = 4;
+    public int TargetAnimationFps { get; set; } = 30;
+    public bool AutoConvertTexturesToUe5Pbr { get; set; } = true;
+
+    // Локальный ИИ (OpenAI-compatible API: LM Studio / Ollama) и Live Bridge
+    public string LocalAiBaseUrl { get; set; } = "http://localhost:1234/v1";
+    public string TextModelName { get; set; } = "qwen2.5-coder-14b-instruct";
+    public string VlmModelName { get; set; } = "qwen2.5-vl-7b-instruct";
+    public string LocalAiApiKey { get; set; } = "lm-studio";
+    public bool UnloadModelBeforeHeavy3DStep { get; set; } = true;
+    public string CustomUnloadEndpointUrl { get; set; } = string.Empty;
+    public int AiTimeoutSeconds { get; set; } = 120;
+    public int MaxAiRetries { get; set; } = 2;
+    public int BlenderLivePort { get; set; } = 17346;
+    public int MaxLivePort { get; set; } = 17347;
+
+    public string InboxDir => Path.Combine(WorkspaceRoot, "Inbox");
+    public string StagingDir => Path.Combine(WorkspaceRoot, "Staging");
+    public string OutboxDir => Path.Combine(WorkspaceRoot, "Outbox");
+    public string BackupsDir => Path.Combine(WorkspaceRoot, "Backups");
+
+    public void EnsureWorkspaceDirectories()
+    {
+        Directory.CreateDirectory(WorkspaceRoot);
+        Directory.CreateDirectory(InboxDir);
+        Directory.CreateDirectory(StagingDir);
+        Directory.CreateDirectory(OutboxDir);
+        Directory.CreateDirectory(BackupsDir);
+        Directory.CreateDirectory(ScriptsDirectory);
+
+        SyncBundledScriptsIfMissing();
+        SyncBundledDocsIfMissing();
+    }
+
+    private void SyncBundledScriptsIfMissing()
+    {
+        var bundledScriptsDir = Path.Combine(AppContext.BaseDirectory, "Scripts");
+        if (!Directory.Exists(bundledScriptsDir)) return;
+
+        foreach (var srcFile in Directory.GetFiles(bundledScriptsDir, "*.*", SearchOption.TopDirectoryOnly))
+        {
+            var destFile = Path.Combine(ScriptsDirectory, Path.GetFileName(srcFile));
+            if (!File.Exists(destFile))
+            {
+                File.Copy(srcFile, destFile, overwrite: false);
+            }
+        }
+    }
+
+    private void SyncBundledDocsIfMissing()
+    {
+        var bundledDocsDir = Path.Combine(AppContext.BaseDirectory, "Docs");
+        if (!Directory.Exists(bundledDocsDir)) return;
+
+        var targetDocsDir = Path.Combine(WorkspaceRoot, "Docs");
+        Directory.CreateDirectory(targetDocsDir);
+        foreach (var srcFile in Directory.GetFiles(bundledDocsDir, "*.*", SearchOption.TopDirectoryOnly))
+        {
+            var destFile = Path.Combine(targetDocsDir, Path.GetFileName(srcFile));
+            if (!File.Exists(destFile))
+            {
+                File.Copy(srcFile, destFile, overwrite: false);
+            }
+        }
+    }
+
+    public AppSettings Clone()
+    {
+        var json = JsonSerializer.Serialize(this, JsonOptions);
+        return JsonSerializer.Deserialize<AppSettings>(json, JsonOptions) ?? new AppSettings();
+    }
+
+    public static string GetDefaultSettingsFilePath()
+    {
+        var appData = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+        return Path.Combine(appData, "Universal3DHub", "settings.json");
+    }
+
+    public static AppSettings Load(string? filePath = null)
+    {
+        var target = filePath ?? GetDefaultSettingsFilePath();
+        if (!File.Exists(target))
+        {
+            var defaults = new AppSettings();
+            defaults.ResolveBoneMappingDefault();
+            return defaults;
+        }
+
+        try
+        {
+            var json = File.ReadAllText(target);
+            var loaded = JsonSerializer.Deserialize<AppSettings>(json, JsonOptions) ?? new AppSettings();
+            loaded.ResolveBoneMappingDefault();
+            return loaded;
+        }
+        catch
+        {
+            var fallback = new AppSettings();
+            fallback.ResolveBoneMappingDefault();
+            return fallback;
+        }
+    }
+
+    public void Save(string? filePath = null)
+    {
+        var target = filePath ?? GetDefaultSettingsFilePath();
+        var dir = Path.GetDirectoryName(target);
+        if (!string.IsNullOrWhiteSpace(dir))
+        {
+            Directory.CreateDirectory(dir);
+        }
+
+        var json = JsonSerializer.Serialize(this, JsonOptions);
+        File.WriteAllText(target, json);
+    }
+
+    private void ResolveBoneMappingDefault()
+    {
+        if (!string.IsNullOrWhiteSpace(BoneMappingFilePath) && File.Exists(BoneMappingFilePath))
+        {
+            return;
+        }
+
+        var localCandidate = Path.Combine(AppContext.BaseDirectory, "bone_mapping.json");
+        if (File.Exists(localCandidate))
+        {
+            BoneMappingFilePath = localCandidate;
+            return;
+        }
+
+        var workspaceCandidate = Path.Combine(WorkspaceRoot, "bone_mapping.json");
+        if (File.Exists(workspaceCandidate))
+        {
+            BoneMappingFilePath = workspaceCandidate;
+        }
+    }
+}

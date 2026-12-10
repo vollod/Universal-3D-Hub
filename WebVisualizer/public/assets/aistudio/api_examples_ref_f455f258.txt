@@ -1,0 +1,187 @@
+================================================================================
+СПРАВОЧНИК API ЭКСПОРТА / ИМПОРТА FBX И АВТОМАТИЗАЦИИ (GROUND TRUTH)
+Для: DAZ Studio (.dsa), Autodesk 3ds Max (MaxScript / pymxs), Blender (bpy)
+================================================================================
+
+--------------------------------------------------------------------------------
+1. DAZ STUDIO (DAZ Script / .dsa — ECMAScript + Qt)
+Особенности:
+- Внутренние единицы DAZ: 1 единица = 1 сантиметр (совпадает с UE5 / ModKit).
+- Вертикальная ось: Y-Up.
+- Запуск скрипта из командной строки Windows:
+  "C:\Program Files\DAZ 3D\DAZStudio4\DAZStudio.exe" "D:\Scripts\daz_worker.dsa"
+--------------------------------------------------------------------------------
+
+// [DAZ] ЭКСПОРТ ВЫДЕЛЕННОГО ОБЪЕКТА / ПЕРСОНАЖА В FBX
+function exportToFbx(sOutputPath, bIncludeAnimation) {
+    var oExportMgr = App.getExportMgr();
+    // Поиск стандартного FBX экспортера по расширению
+    var oExporter = oExportMgr.findExporterByClassName("DzFbxExporter");
+    if (!oExporter) {
+        print("ERROR: DzFbxExporter not found");
+        return false;
+    }
+
+    var oSettings = new DzFileIOSettings();
+    oSettings.setBoolValue("doSelected", true);           // Только выделенное
+    oSettings.setBoolValue("doVisible", true);            // Только видимое
+    oSettings.setBoolValue("doFigures", true);            // Скелет и меш фигуры
+    oSettings.setBoolValue("doProps", true);              // Пропсы и одежда
+    oSettings.setBoolValue("doLights", false);
+    oSettings.setBoolValue("doCameras", false);
+    oSettings.setBoolValue("doAnims", bIncludeAnimation); // Анимация (true/false)
+    oSettings.setBoolValue("doMorphs", false);            // Отключаем тяжелые морфы по умолчанию
+    oSettings.setBoolValue("doEmbed", false);             // Не вшивать текстуры в FBX
+    oSettings.setBoolValue("doCollectTextures", true);    // Собрать текстуры в папку .fbm
+    oSettings.setBoolValue("doMergeClothing", false);     // Не сливать одежду с телом
+    oSettings.setBoolValue("doSubD", false);              // Экспортировать базовую сетку (без SubD)
+    oSettings.setStringValue("Preset", "FBX 2014 -- Binary");
+    oSettings.setIntValue("RunSilent", 1);                // Без диалоговых окон (Silent mode)
+
+    var nStatus = oExporter.writeFile(sOutputPath, oSettings);
+    oExporter.deleteLater();
+    return (nStatus == 0); // 0 = успех
+}
+
+// [DAZ] ИМПОРТ FBX В СЦЕНУ (ОБРАТНЫЙ ПУТЬ ИЗ MODKIT / MAX / BLENDER)
+function importFromFbx(sInputPath) {
+    var oImportMgr = App.getImportMgr();
+    var oImporter = oImportMgr.findImporterByClassName("DzFbxImporter");
+    if (!oImporter) {
+        print("ERROR: DzFbxImporter not found");
+        return false;
+    }
+
+    var oSettings = new DzFileIOSettings();
+    oSettings.setIntValue("RunSilent", 1); // Тихий импорт без всплывающих окон
+    oSettings.setBoolValue("doTake", true);
+
+    var nStatus = oImporter.readFile(sInputPath, oSettings);
+    oImporter.deleteLater();
+    return (nStatus == 0);
+}
+
+// [DAZ] ЧТЕНИЕ И ЗАПИСЬ JSON (manifest.json) В DAZ SCRIPT
+function readJsonFile(sFilePath) {
+    var oFile = new DzFile(sFilePath);
+    if (!oFile.open(DzFile.ReadOnly)) return null;
+    var sContent = oFile.read();
+    oFile.close();
+    return JSON.parse(sContent);
+}
+
+function writeJsonFile(sFilePath, oData) {
+    var oFile = new DzFile(sFilePath);
+    if (!oFile.open(DzFile.WriteOnly)) return false;
+    oFile.write(JSON.stringify(oData, null, 2));
+    oFile.close();
+    return true;
+}
+
+
+--------------------------------------------------------------------------------
+2. AUTODESK 3DS MAX (MaxScript и Python pymxs)
+Особенности:
+- Системные единицы для UE5 / ModKit: 1 Unit = 1.0 Centimeters.
+- Вертикальная ось: Z-Up (FBX конвертер сам переводит оси при указании UpAxis).
+- Фоновый запуск (CLI):
+  "C:\Program Files\Autodesk\3ds Max 2024\3dsmaxbatch.exe" "D:\Scripts\max_worker.py"
+- Интерактивный запуск с открытием сцены (Manual mode):
+  "C:\Program Files\Autodesk\3ds Max 2024\3dsmax.exe" -U PythonHost "D:\Scripts\open_manual.py"
+--------------------------------------------------------------------------------
+
+# [3DS MAX — PYTHON pymxs] ИМПОРТ И ЭКСПОРТ FBX (ДВУСТОРОННИЙ)
+import pymxs
+rt = pymxs.runtime
+
+def setup_ue5_units():
+    rt.units.DisplayType = rt.Name("Metric")
+    rt.units.MetricType = rt.Name("Centimeters")
+    rt.units.SystemType = rt.Name("Centimeters")
+    rt.units.SystemScale = 1.0
+
+def import_fbx_max(fbx_path):
+    setup_ue5_units()
+    rt.FBXImporterSetParam("Mode", rt.Name("create"))
+    rt.FBXImporterSetParam("ScaleConversion", False)
+    rt.FBXImporterSetParam("ScaleFactor", 1.0)
+    rt.FBXImporterSetParam("SmoothingGroups", True)
+    rt.FBXImporterSetParam("Skin", True)
+    rt.FBXImporterSetParam("Animation", True)
+    rt.FBXImporterSetParam("UpAxis", rt.Name("Z"))
+    # #noPrompt отключает окно настроек FBX
+    rt.importFile(fbx_path, rt.Name("noPrompt"), using=rt.FBXIMP)
+
+def export_fbx_max(fbx_path, export_selected=False, export_animation=True):
+    rt.FBXExporterSetParam("ASCII", False)
+    rt.FBXExporterSetParam("FileVersion", rt.Name("FBX202000"))
+    rt.FBXExporterSetParam("ScaleFactor", 1.0)
+    rt.FBXExporterSetParam("UpAxis", rt.Name("Z"))
+    rt.FBXExporterSetParam("SmoothingGroups", True)
+    rt.FBXExporterSetParam("Tangents", True)          # Обязательно для Unreal Engine / ModKit
+    rt.FBXExporterSetParam("Triangulate", False)
+    rt.FBXExporterSetParam("Skin", True)
+    rt.FBXExporterSetParam("Animation", export_animation)
+    rt.FBXExporterSetParam("BakeAnimation", export_animation)
+    rt.FBXExporterSetParam("EmbedTextures", False)
+    rt.exportFile(fbx_path, rt.Name("noPrompt"), selectedOnly=export_selected, using=rt.FBXEXP)
+
+
+--------------------------------------------------------------------------------
+3. BLENDER 4.x (Python API bpy)
+Особенности:
+- Внутренние единицы Blender: 1 единица = 1 метр (при экспорте в UE5 нужен масштаб 0.01 или 1.0 в зависимости от настроек сцены).
+- Вертикальная ось: Z-Up.
+- Фоновый запуск с передачей аргументов после "--":
+  "C:\Program Files\Blender Foundation\Blender 4.2\blender.exe" --background --python "D:\Scripts\blender_worker.py" -- "D:\Workspace\Job_01\manifest.json"
+--------------------------------------------------------------------------------
+
+# [BLENDER — PYTHON bpy] ИМПОРТ И ЭКСПОРТ FBX ПОД UNREAL ENGINE 5 / INZOI MODKIT
+import bpy
+import sys
+
+def clear_scene():
+    bpy.ops.wm.read_factory_settings(use_empty=True)
+
+def import_fbx_blender(fbx_path):
+    bpy.ops.import_scene.fbx(
+        filepath=fbx_path,
+        use_anim=True,
+        ignore_leaf_bones=False,
+        automatic_bone_orientation=False, # ВАЖНО: False сохраняет точные оси костей DAZ/UE5!
+        use_prepost_rot=True
+    )
+
+def export_fbx_for_ue5(fbx_path, export_anim=True, bake_anim=True):
+    # ВАЖНО: В Blender корень арматуры должен называться НЕ "Armature", 
+    # иначе UE5 создаст лишнюю корневую кость! Переименовываем в "root" или удаляем обертку.
+    bpy.ops.export_scene.fbx(
+        filepath=fbx_path,
+        use_selection=False,
+        global_scale=1.0,
+        apply_unit_scale=True,
+        apply_scale_options='FBX_SCALE_NONE',
+        axis_forward='-Z',
+        axis_up='Y',
+        mesh_smooth_type='FACE',       # Сглаживание для UE5 (без предупреждений Smoothing Groups)
+        use_tspace=True,               # Экспорт тангентов
+        add_leaf_bones=False,          # ВАЖНО: False, иначе добавит мусорные кости на концы пальцев
+        primary_bone_axis='Y',
+        secondary_bone_axis='X',
+        armature_nodetype='NULL',      # Предотвращает создание лишней root-кости в UE5
+        bake_anim=bake_anim,
+        bake_anim_use_all_bones=True,
+        bake_anim_use_nla_strips=False,
+        bake_anim_use_all_actions=False,
+        bake_anim_force_startend_keying=True,
+        path_mode='COPY',              # Копировать текстуры рядом
+        embed_textures=False
+    )
+
+# Пример получения пути к manifest.json из аргументов CLI:
+def get_manifest_path_from_args():
+    if "--" in sys.argv:
+        args = sys.argv[sys.argv.index("--") + 1:]
+        if len(args) > 0:
+            return args[0]
+    return None

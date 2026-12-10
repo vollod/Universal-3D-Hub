@@ -1,0 +1,347 @@
+// Universal 3D Hub — DAZ Studio Bridge Script (Этап 3)
+// Совместимо с DAZ Studio 4.x (ECMAScript + Qt) и справочником api_examples_ref.txt.
+//
+// Функции:
+// 1. Читает manifest.json (через HUB_MANIFEST_PATH, аргументы CLI или active_manifest.txt).
+// 2. В режиме "export" (ToModKit):
+//    - Автоматически отсекает/скрывает лишние дочерние меши (ресницы Eyelashes, брови Eyebrows,
+//      глазную влагу Tear/Moisture, гениталии и др.) при экспорте фигуры или одежды.
+//    - Отключает SubD (doSubD = false) и морфы (doMorphs = false), собирает текстуры (.fbm).
+//    - Экспортирует FBX 2014 Binary без диалогов (RunSilent = 1) и восстанавливает видимость.
+// 3. В режиме "import" (ToDaz):
+//    - Тихо импортирует обработанный FBX из буфера Hub обратно в DAZ Studio (DzFbxImporter).
+
+(function () {
+
+    // -------------------------------------------------------------------------
+    // Чтение и запись JSON (manifest.json)
+    // -------------------------------------------------------------------------
+    function readJsonFile(sFilePath) {
+        var oFile = new DzFile(sFilePath);
+        if (!oFile.open(DzFile.ReadOnly)) {
+            return null;
+        }
+        var sContent = oFile.read();
+        oFile.close();
+        try {
+            return JSON.parse(sContent);
+        } catch (e) {
+            print("ERROR: Failed to parse JSON: " + sFilePath + " -> " + e);
+            return null;
+        }
+    }
+
+    function writeJsonFile(sFilePath, oData) {
+        var oFile = new DzFile(sFilePath);
+        if (!oFile.open(DzFile.WriteOnly)) {
+            return false;
+        }
+        oFile.write(JSON.stringify(oData, null, 2));
+        oFile.close();
+        return true;
+    }
+
+    // -------------------------------------------------------------------------
+    // Поиск пути к manifest.json и режима операции
+    // -------------------------------------------------------------------------
+    function resolveManifestPath() {
+        var sEnv = "";
+        if (typeof System !== "undefined" && typeof System.getenv === "function") {
+            sEnv = System.getenv("HUB_MANIFEST_PATH") || "";
+        }
+        if (sEnv && (new DzFileInfo(sEnv)).exists()) {
+            return sEnv;
+        }
+
+        if (typeof getArguments === "function") {
+            var aArgs = getArguments();
+            for (var i = 0; i < aArgs.length; i++) {
+                var sArg = String(aArgs[i]);
+                if (sArg.toLowerCase().indexOf(".json") !== -1 && (new DzFileInfo(sArg)).exists()) {
+                    return sArg;
+                }
+            }
+        }
+
+        var sLocalApp = (typeof System !== "undefined" && typeof System.getenv === "function")
+            ? (System.getenv("LOCALAPPDATA") || "")
+            : "";
+        if (sLocalApp) {
+            var sMarkerPath = sLocalApp + "/Universal3DHub/active_manifest.txt";
+            var oMarker = new DzFile(sMarkerPath);
+            if (oMarker.open(DzFile.ReadOnly)) {
+                var sPathFromMarker = String(oMarker.read()).trim();
+                oMarker.close();
+                if (sPathFromMarker && (new DzFileInfo(sPathFromMarker)).exists()) {
+                    return sPathFromMarker;
+                }
+            }
+        }
+
+        return "";
+    }
+
+    // -------------------------------------------------------------------------
+    // Отсечение вспомогательных мешей (ресницы, брови, влага глаз и т.д.) и SubD
+    // -------------------------------------------------------------------------
+    var EXTRA_MESH_PATTERNS = [
+        "eyelash",
+        "eyelashes",
+        "eyebrow",
+        "eyebrows",
+        "tear",
+        "moisture",
+        "cornea",
+        "genitalia",
+        "anatomical"
+    ];
+
+    function matchesExtraAccessoryName(sName) {
+        var sLower = String(sName || "").toLowerCase();
+        for (var i = 0; i < EXTRA_MESH_PATTERNS.length; i++) {
+            if (sLower.indexOf(EXTRA_MESH_PATTERNS[i]) !== -1) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    function collectSubtreeNodes(oRootNode, aOutNodes) {
+        if (!oRootNode) return;
+        aOutNodes.push(oRootNode);
+        var nChildren = oRootNode.getNumNodeChildren();
+        for (var i = 0; i < nChildren; i++) {
+            collectSubtreeNodes(oRootNode.getNodeChild(i), aOutNodes);
+        }
+    }
+
+    function prepareSceneForCleanExport(sAssetType) {
+        var aStateBackups = [];
+        var oPrimary = Scene.getPrimarySelection();
+
+        // Если ничего не выделено вручную — пытаемся найти корневую фигуру Genesis 8 или первый узел с геометрией
+        if (!oPrimary) {
+            var nNodes = Scene.getNumNodes();
+            for (var i = 0; i < nNodes; i++) {
+                var oNode = Scene.getNode(i);
+                var sLabel = String(oNode.getLabel() || oNode.getName() || "").toLowerCase();
+                if (sLabel.indexOf("genesis") !== -1 || oNode.inherits("DzSkeleton")) {
+                    oPrimary = oNode;
+                    Scene.selectAllNodes(false);
+                    oPrimary.select(true);
+                    break;
+                }
+            }
+        }
+
+        if (!oPrimary) {
+            return aStateBackups;
+        }
+
+        // Отключаем лишние дочерние меши (ресницы, брови, слезы) для Clothing / Character / Animation
+        var bFilterExtras = (sAssetType !== "StaticProp");
+        var aSubtree = [];
+        collectSubtreeNodes(oPrimary, aSubtree);
+
+        for (var j = 0; j < aSubtree.length; j++) {
+            var oChild = aSubtree[j];
+            if (oChild === oPrimary) continue;
+
+            var sName = String(oChild.getName() || "");
+            var sLabel = String(oChild.getLabel() || "");
+
+            if (bFilterExtras && (matchesExtraAccessoryName(sName) || matchesExtraAccessoryName(sLabel))) {
+                aStateBackups.push({
+                    node: oChild,
+                    wasVisible: oChild.isVisible()
+                });
+                oChild.setVisible(false);
+                print("[daz_bridge] Скрыт вспомогательный меш перед экспортом: " + sLabel);
+            }
+
+            // Принудительно переводим SubD Level в Base Resolution (0) на время экспорта, если доступно
+            var oObj = oChild.getObject();
+            if (oObj) {
+                var oShape = oObj.getCurrentShape();
+                if (oShape && typeof oShape.findProperty === "function") {
+                    var oSubDProp = oShape.findProperty("SubDIALevel");
+                    if (oSubDProp) {
+                        aStateBackups.push({
+                            prop: oSubDProp,
+                            prevVal: oSubDProp.getValue()
+                        });
+                        oSubDProp.setValue(0);
+                    }
+                }
+            }
+        }
+
+        // Проверяем SubDIALevel на самом корневом объекте
+        var oRootObj = oPrimary.getObject();
+        if (oRootObj) {
+            var oRootShape = oRootObj.getCurrentShape();
+            if (oRootShape && typeof oRootShape.findProperty === "function") {
+                var oRootSubD = oRootShape.findProperty("SubDIALevel");
+                if (oRootSubD) {
+                    aStateBackups.push({
+                        prop: oRootSubD,
+                        prevVal: oRootSubD.getValue()
+                    });
+                    oRootSubD.setValue(0);
+                }
+            }
+        }
+
+        return aStateBackups;
+    }
+
+    function restoreSceneState(aStateBackups) {
+        for (var i = 0; i < aStateBackups.length; i++) {
+            var oEntry = aStateBackups[i];
+            if (oEntry.node) {
+                oEntry.node.setVisible(oEntry.wasVisible);
+            }
+            if (oEntry.prop) {
+                oEntry.prop.setValue(oEntry.prevVal);
+            }
+        }
+    }
+
+    // -------------------------------------------------------------------------
+    // Копирование собранных текстур из .fbm в manifest.texturesDir
+    // -------------------------------------------------------------------------
+    function copyCollectedFbmTextures(sFbxPath, sTexturesDir) {
+        if (!sTexturesDir) return;
+        var oFbxInfo = new DzFileInfo(sFbxPath);
+        var sFbmDir = oFbxInfo.path() + "/" + oFbxInfo.completeBaseName() + ".fbm";
+        var oFbmFolder = new DzDir(sFbmDir);
+        if (!oFbmFolder.exists()) return;
+
+        var oTargetDir = new DzDir(sTexturesDir);
+        if (!oTargetDir.exists()) {
+            oTargetDir.mkpath(sTexturesDir);
+        }
+
+        var aFiles = oFbmFolder.entryList(["*.png", "*.jpg", "*.jpeg", "*.tga", "*.tif", "*.tiff"], DzDir.Files);
+        for (var i = 0; i < aFiles.length; i++) {
+            var sSrc = sFbmDir + "/" + aFiles[i];
+            var sDst = sTexturesDir + "/" + aFiles[i];
+            var oSrcFile = new DzFile(sSrc);
+            if (oSrcFile.exists()) {
+                oSrcFile.copy(sDst);
+            }
+        }
+        print("[daz_bridge] Собраны текстуры из .fbm (" + aFiles.length + " шт.) -> " + sTexturesDir);
+    }
+
+    // -------------------------------------------------------------------------
+    // Экспорт и импорт FBX (строго по api_examples_ref.txt)
+    // -------------------------------------------------------------------------
+    function exportToFbx(sOutputPath, bIncludeAnimation) {
+        var oExportMgr = App.getExportMgr();
+        var oExporter = oExportMgr.findExporterByClassName("DzFbxExporter");
+        if (!oExporter) {
+            print("ERROR: DzFbxExporter not found");
+            return false;
+        }
+
+        var oSettings = new DzFileIOSettings();
+        oSettings.setBoolValue("doSelected", true);           // Только выделенное
+        oSettings.setBoolValue("doVisible", true);            // Только видимое
+        oSettings.setBoolValue("doFigures", true);            // Скелет и меш фигуры
+        oSettings.setBoolValue("doProps", true);              // Пропсы и одежда
+        oSettings.setBoolValue("doLights", false);
+        oSettings.setBoolValue("doCameras", false);
+        oSettings.setBoolValue("doAnims", bIncludeAnimation); // Анимация (true/false)
+        oSettings.setBoolValue("doMorphs", false);            // Отключаем тяжелые морфы
+        oSettings.setBoolValue("doEmbed", false);             // Не вшивать текстуры в FBX
+        oSettings.setBoolValue("doCollectTextures", true);    // Собрать текстуры в папку .fbm
+        oSettings.setBoolValue("doMergeClothing", false);     // Не сливать одежду с телом
+        oSettings.setBoolValue("doSubD", false);              // Базовая сетка (без SubD)
+        oSettings.setStringValue("Preset", "FBX 2014 -- Binary");
+        oSettings.setIntValue("RunSilent", 1);                // Silent mode без диалогов
+
+        var nStatus = oExporter.writeFile(sOutputPath, oSettings);
+        oExporter.deleteLater();
+        return (nStatus === 0);
+    }
+
+    function importFromFbx(sInputPath) {
+        var oImportMgr = App.getImportMgr();
+        var oImporter = oImportMgr.findImporterByClassName("DzFbxImporter");
+        if (!oImporter) {
+            print("ERROR: DzFbxImporter not found");
+            return false;
+        }
+
+        var oSettings = new DzFileIOSettings();
+        oSettings.setIntValue("RunSilent", 1);
+        oSettings.setBoolValue("doTake", true);
+
+        var nStatus = oImporter.readFile(sInputPath, oSettings);
+        oImporter.deleteLater();
+        return (nStatus === 0);
+    }
+
+    // -------------------------------------------------------------------------
+    // Точка входа
+    // -------------------------------------------------------------------------
+    function main() {
+        var sManifestPath = resolveManifestPath();
+        if (!sManifestPath) {
+            print("ERROR: manifest.json path not found (HUB_MANIFEST_PATH or active_manifest.txt).");
+            return;
+        }
+
+        var oManifest = readJsonFile(sManifestPath);
+        if (!oManifest) {
+            return;
+        }
+
+        var sOp = (typeof System !== "undefined" && typeof System.getenv === "function")
+            ? (System.getenv("HUB_OPERATION") || "")
+            : "";
+        if (!sOp) {
+            sOp = (oManifest.direction === "ToDaz") ? "import" : "export";
+        }
+
+        var sFbxPath = String(oManifest.fbxFilePath || "");
+        if (!sFbxPath) {
+            print("ERROR: manifest.fbxFilePath is empty.");
+            return;
+        }
+
+        if (sOp === "import") {
+            print("[daz_bridge] Импорт FBX обратно в DAZ Studio: " + sFbxPath);
+            var bImpOk = importFromFbx(sFbxPath);
+            if (!bImpOk) {
+                print("ERROR: DzFbxImporter failed for " + sFbxPath);
+                return;
+            }
+            print("[daz_bridge] Импорт завершен успешно.");
+            return;
+        }
+
+        // Режим export
+        var bIncludeAnim = (oManifest.assetType === "Animation");
+        var aBackups = prepareSceneForCleanExport(String(oManifest.assetType || "Clothing"));
+        var bExpOk = false;
+        try {
+            print("[daz_bridge] Экспорт выделенного объекта в FBX: " + sFbxPath);
+            bExpOk = exportToFbx(sFbxPath, bIncludeAnim);
+        } finally {
+            restoreSceneState(aBackups);
+        }
+
+        if (!bExpOk) {
+            print("ERROR: DzFbxExporter failed for " + sFbxPath);
+            return;
+        }
+
+        copyCollectedFbmTextures(sFbxPath, String(oManifest.texturesDir || ""));
+        writeJsonFile(sManifestPath, oManifest);
+        print("[daz_bridge] Экспорт в Hub завершен успешно.");
+    }
+
+    main();
+})();

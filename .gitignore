@@ -1,0 +1,26 @@
+# Visual Studio / .NET 9
+bin/
+obj/
+.vs/
+*.user
+*.suo
+*.userosscache
+*.sln.docstates
+publish/
+
+# Local AI / Workspace temporary data
+*.fbx
+*.fbm/
+Staging/
+Outbox/
+Backups/
+
+# WebVisualizer (Node / Vite)
+node_modules/
+build/
+dist/
+coverage/
+.DS_Store
+*.log
+.env*
+!.env.example

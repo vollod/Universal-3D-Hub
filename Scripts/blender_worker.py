@@ -1,0 +1,1046 @@
+"""
+Universal 3D Hub — Blender 4.x Background & Manual Worker (Этап 3)
+Совместимо с Blender 4.2+ (bpy) и контрактом manifest.json / bone_mapping.json (v1.1.0).
+
+Запуск из C# (BlenderAdapter):
+  blender.exe --background --python "Scripts/blender_worker.py" -- "<path_to_manifest.json>"
+"""
+
+import json
+import math
+import os
+import re
+import shutil
+import sys
+from pathlib import Path
+
+import bmesh
+import bpy
+from mathutils import Euler, Matrix, Vector
+
+
+# ---------------------------------------------------------------------------
+# Утилиты чтения аргументов, manifest.json и bone_mapping.json
+# ---------------------------------------------------------------------------
+
+def get_manifest_path() -> Path:
+    if "--" in sys.argv:
+        extra_args = sys.argv[sys.argv.index("--") + 1 :]
+        if extra_args and extra_args[0].strip():
+            return Path(extra_args[0].strip())
+
+    env_path = os.environ.get("HUB_MANIFEST_PATH", "").strip()
+    if env_path:
+        return Path(env_path)
+
+    local_app_data = os.environ.get("LOCALAPPDATA", "")
+    if local_app_data:
+        marker = Path(local_app_data) / "Universal3DHub" / "active_manifest.txt"
+        if marker.exists():
+            text = marker.read_text(encoding="utf-8").strip()
+            if text:
+                return Path(text)
+
+    raise RuntimeError("Не передан путь к manifest.json (ни через '--', ни через HUB_MANIFEST_PATH).")
+
+
+def load_json(path: Path) -> dict:
+    with path.open("r", encoding="utf-8") as fh:
+        return json.load(fh)
+
+
+def save_json(path: Path, payload: dict) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("w", encoding="utf-8") as fh:
+        json.dump(payload, fh, indent=2, ensure_ascii=False)
+
+
+def log(msg: str) -> None:
+    print(f"[blender_worker] {msg}", flush=True)
+
+
+# ---------------------------------------------------------------------------
+# Управление сценой и импорт/экспорт FBX (строго по api_examples_ref.txt)
+# ---------------------------------------------------------------------------
+
+def clear_scene() -> None:
+    bpy.ops.wm.read_factory_settings(use_empty=True)
+    scene = bpy.context.scene
+    # Настраиваем единицы сцены: метрические с 1 unit = 1 cm (совместимо с DAZ / UE5 / ModKit)
+    scene.unit_settings.system = "METRIC"
+    scene.unit_settings.scale_length = 0.01
+
+
+def import_fbx_blender(fbx_path: Path, use_anim: bool = True) -> list[bpy.types.Object]:
+    before = set(bpy.data.objects)
+    bpy.ops.import_scene.fbx(
+        filepath=str(fbx_path),
+        use_anim=use_anim,
+        ignore_leaf_bones=False,
+        automatic_bone_orientation=False,  # ВАЖНО: сохраняет точные оси костей DAZ/UE5
+        use_prepost_rot=True,
+    )
+    after = set(bpy.data.objects)
+    imported = [obj for obj in after - before]
+    log(f"Импортировано объектов из {fbx_path.name}: {len(imported)}")
+    return imported
+
+
+def export_fbx_for_ue5(
+    fbx_path: Path,
+    export_anim: bool = False,
+    bake_anim: bool = False,
+    use_selection: bool = False,
+) -> None:
+    fbx_path.parent.mkdir(parents=True, exist_ok=True)
+    bpy.ops.export_scene.fbx(
+        filepath=str(fbx_path),
+        use_selection=use_selection,
+        global_scale=1.0,
+        apply_unit_scale=True,
+        apply_scale_options="FBX_SCALE_NONE",
+        axis_forward="-Z",
+        axis_up="Y",
+        mesh_smooth_type="FACE",       # Сглаживание для UE5 (без предупреждений Smoothing Groups)
+        use_tspace=True,               # Экспорт тангентов
+        add_leaf_bones=False,          # ВАЖНО: не добавлять концевые мусорные кости
+        primary_bone_axis="Y",
+        secondary_bone_axis="X",
+        armature_nodetype="NULL",      # Предотвращает создание лишней root-обертки Armature в UE5
+        bake_anim=bake_anim,
+        bake_anim_use_all_bones=True,
+        bake_anim_use_nla_strips=False,
+        bake_anim_use_all_actions=False,
+        bake_anim_force_startend_keying=True,
+        path_mode="COPY",
+        embed_textures=False,
+    )
+    log(f"Экспортирован FBX для UE5/ModKit: {fbx_path}")
+
+
+def export_fbx_for_daz(
+    fbx_path: Path,
+    export_anim: bool = False,
+    use_selection: bool = False,
+) -> None:
+    fbx_path.parent.mkdir(parents=True, exist_ok=True)
+    bpy.ops.export_scene.fbx(
+        filepath=str(fbx_path),
+        use_selection=use_selection,
+        global_scale=1.0,
+        apply_unit_scale=True,
+        apply_scale_options="FBX_SCALE_NONE",
+        axis_forward="Z",
+        axis_up="Y",
+        mesh_smooth_type="FACE",
+        use_tspace=True,
+        add_leaf_bones=False,
+        primary_bone_axis="Y",
+        secondary_bone_axis="X",
+        armature_nodetype="NULL",
+        bake_anim=export_anim,
+        bake_anim_use_all_bones=True,
+        bake_anim_use_nla_strips=False,
+        bake_anim_use_all_actions=False,
+        bake_anim_force_startend_keying=True,
+        path_mode="COPY",
+        embed_textures=False,
+    )
+    log(f"Экспортирован FBX для DAZ Studio (Y-Up): {fbx_path}")
+
+
+# ---------------------------------------------------------------------------
+# Вспомогательные функции работы с объектами и трансформациями
+# ---------------------------------------------------------------------------
+
+def get_armatures(objects=None) -> list[bpy.types.Object]:
+    pool = objects if objects is not None else bpy.data.objects
+    return [obj for obj in pool if obj.type == "ARMATURE"]
+
+
+def get_meshes(objects=None) -> list[bpy.types.Object]:
+    pool = objects if objects is not None else bpy.data.objects
+    return [obj for obj in pool if obj.type == "MESH"]
+
+
+def deselect_all() -> None:
+    for obj in bpy.context.selected_objects:
+        obj.select_set(False)
+
+
+def activate_object(obj: bpy.types.Object) -> None:
+    deselect_all()
+    obj.select_set(True)
+    bpy.context.view_layer.objects.active = obj
+
+
+def apply_object_transforms(obj: bpy.types.Object, location=True, rotation=True, scale=True) -> None:
+    activate_object(obj)
+    bpy.ops.object.transform_apply(location=location, rotation=rotation, scale=scale)
+
+
+def apply_all_mesh_modifiers_except_armature(mesh_obj: bpy.types.Object) -> None:
+    activate_object(mesh_obj)
+    for mod in list(mesh_obj.modifiers):
+        if mod.type == "ARMATURE":
+            continue
+        try:
+            bpy.ops.object.modifier_apply(modifier=mod.name)
+        except Exception as exc:
+            log(f"Предупреждение: не удалось применить модификатор '{mod.name}' на {mesh_obj.name}: {exc}")
+
+
+def ensure_centimeter_scale(objects: list[bpy.types.Object]) -> None:
+    """
+    Если FBX импортировался в метрах (высота около 1.5–1.9 единиц вместо 150–190),
+    масштабирует сцену в сантиметры (x100) и применяет Scale=1.
+    """
+    meshes = get_meshes(objects)
+    armatures = get_armatures(objects)
+    targets = armatures if armatures else meshes
+    if not targets:
+        return
+
+    max_dim = 0.0
+    for obj in meshes + armatures:
+        bbox = [obj.matrix_world @ Vector(corner) for corner in obj.bound_box]
+        if not bbox:
+            continue
+        z_span = max(v.z for v in bbox) - min(v.z for v in bbox)
+        y_span = max(v.y for v in bbox) - min(v.y for v in bbox)
+        max_dim = max(max_dim, z_span, y_span)
+
+    if 0.05 < max_dim < 5.0:
+        log(f"Обнаружен масштаб в метрах (габарит {max_dim:.3f}). Применяем x100 -> сантиметры.")
+        for obj in objects:
+            if obj.parent is None:
+                obj.scale = obj.scale * 100.0
+                obj.location = obj.location * 100.0
+        bpy.context.view_layer.update()
+
+    # Применяем масштаб у корневых объектов и мешей
+    for arm in armatures:
+        apply_object_transforms(arm, location=False, rotation=False, scale=True)
+    for mesh in meshes:
+        apply_object_transforms(mesh, location=False, rotation=False, scale=True)
+
+
+# ---------------------------------------------------------------------------
+# Пересчет осей (Y-Up <-> Z-Up) и коррекция A-позы по bone_mapping.json
+# ---------------------------------------------------------------------------
+
+def detect_is_y_up(armature_obj: bpy.types.Object | None, meshes: list[bpy.types.Object]) -> bool:
+    """
+    Определяет по координатам костей головы/таза (или габаритам меша),
+    ориентирован ли импортированный скелет в Y-Up вместо Z-Up.
+    """
+    if armature_obj is not None:
+        head_bone = None
+        pelvis_bone = None
+        for b in armature_obj.data.bones:
+            lname = b.name.lower()
+            if lname == "head":
+                head_bone = b
+            elif lname in ("pelvis", "hip"):
+                pelvis_bone = b
+        if head_bone is not None:
+            head_world = armature_obj.matrix_world @ head_bone.head_local
+            pelvis_world = (
+                armature_obj.matrix_world @ pelvis_bone.head_local
+                if pelvis_bone is not None
+                else Vector((0.0, 0.0, 0.0))
+            )
+            delta = head_world - pelvis_world
+            return abs(delta.y) > abs(delta.z)
+
+    if meshes:
+        mesh = meshes[0]
+        bbox = [mesh.matrix_world @ Vector(c) for c in mesh.bound_box]
+        y_span = max(v.y for v in bbox) - min(v.y for v in bbox)
+        z_span = max(v.z for v in bbox) - min(v.z for v in bbox)
+        return y_span > z_span * 1.15
+
+    return False
+
+
+def align_coordinate_axes(
+    direction: str,
+    armature_obj: bpy.types.Object | None,
+    meshes: list[bpy.types.Object],
+    mapping_doc: dict,
+) -> None:
+    """
+    Выполняет поворот +90° (ToModKit) или -90° (ToDaz) по оси X при необходимости,
+    исключая двойной поворот после use_prepost_rot=True.
+    """
+    coord = mapping_doc.get("coordinateSystem", {})
+    rot_cfg = coord.get("toModKitAxisRotationDeg" if direction != "ToDaz" else "toDazAxisRotationDeg", {})
+    is_y_up = detect_is_y_up(armature_obj, meshes)
+
+    roots = [o for o in bpy.data.objects if o.parent is None]
+    if direction == "ToDaz":
+        if not is_y_up:
+            rx_deg = float(rot_cfg.get("x", -90.0))
+            log(f"Конвертация осей ToDaz: Z-Up -> Y-Up (Rx {rx_deg:+.1f}°).")
+            for obj in roots:
+                obj.rotation_euler.rotate_axis("X", math.radians(rx_deg))
+                apply_object_transforms(obj, location=False, rotation=True, scale=False)
+        else:
+            log("Сцена уже ориентирована в Y-Up (ToDaz); дополнительный поворот X пропущен.")
+        return
+
+    # ToModKit / Custom -> Z-Up
+    if is_y_up:
+        rx_deg = float(rot_cfg.get("x", 90.0))
+        log(f"Конвертация осей ToModKit: Y-Up -> Z-Up (Rx {rx_deg:+.1f}°).")
+        for obj in roots:
+            obj.rotation_euler.rotate_axis("X", math.radians(rx_deg))
+            apply_object_transforms(obj, location=False, rotation=True, scale=False)
+    else:
+        log("Сцена уже ориентирована в Z-Up (после FBX pre/post rotation); двойной поворот X не требуется.")
+
+    # Применяем обнуление трансформ для всех объектов перед модификациями
+    for obj in roots:
+        apply_object_transforms(obj, location=True, rotation=True, scale=True)
+
+
+def get_effective_bone_map(mapping_doc: dict, direction: str, rigging_opts: dict) -> dict[str, str]:
+    force_strip_twist = bool(rigging_opts.get("forceMergeTwistToParent", False))
+    preserve_pectoral = bool(rigging_opts.get("preservePectoralBones", False))
+
+    if direction == "ToDaz":
+        sec = mapping_doc.get("toDaz", {})
+        eff = dict(sec.get("directBoneMap", {}))
+        for src, rule in sec.get("weightMergeRules", {}).items():
+            eff[src] = rule["targetBone"]
+        for util_bone, fallback in sec.get("utilityBoneFallback", {}).items():
+            eff.setdefault(util_bone, fallback)
+        return eff
+
+    sec = mapping_doc.get("toModKit", {})
+    eff = dict(sec.get("directBoneMap", {}))
+    for src, rule in sec.get("weightMergeRules", {}).items():
+        eff[src] = rule["targetBone"]
+
+    if force_strip_twist:
+        for twist_bone, parent_bone in sec.get("optionalStripTwistToParent", {}).items():
+            eff[twist_bone] = parent_bone
+
+    if preserve_pectoral:
+        for pec_bone, target_pec in sec.get("optionalPreservePectoralMap", {}).items():
+            eff[pec_bone] = target_pec
+
+    return eff
+
+
+def apply_a_pose_correction(
+    armature_obj: bpy.types.Object,
+    meshes: list[bpy.types.Object],
+    mapping_doc: dict,
+    direction: str,
+    asset_type: str,
+) -> None:
+    """
+    Применяет дельту A-позы из bone_mapping.json (локоть +19.78°, бедро -5.45°, плечо -1.90°).
+    Для StaticProp и Animation rest-поза не деформируется (для Animation используется delta при ретаргете).
+    """
+    if asset_type in ("StaticProp", "Animation"):
+        return
+
+    pose_delta = mapping_doc.get("referencePoseDelta", {})
+    sign = -1.0 if direction == "ToDaz" else 1.0
+
+    upper_arm_deg = float(pose_delta.get("upperArmDownFromHorizontalDeg", {}).get("deltaToModKit", -1.90)) * sign
+    elbow_deg = float(pose_delta.get("elbowForwardBendDeg", {}).get("deltaToModKit", 19.78)) * sign
+    thigh_deg = float(pose_delta.get("thighOutwardSplayDeg", {}).get("deltaToModKit", -5.45)) * sign
+
+    if direction == "ToDaz":
+        # Имена костей на этапе вызова могут быть либо еще InzoiBase, либо уже G8F; поддерживаем оба набора
+        targets = {
+            "upperarm_l": ("Y", upper_arm_deg),
+            "upperarm_r": ("Y", -upper_arm_deg),
+            "lShldrBend": ("Y", upper_arm_deg),
+            "rShldrBend": ("Y", -upper_arm_deg),
+            "lowerarm_l": ("Z", elbow_deg),
+            "lowerarm_r": ("Z", -elbow_deg),
+            "lForearmBend": ("Z", elbow_deg),
+            "rForearmBend": ("Z", -elbow_deg),
+            "thigh_l": ("Y", -thigh_deg),
+            "thigh_r": ("Y", thigh_deg),
+            "lThighBend": ("Y", -thigh_deg),
+            "rThighBend": ("Y", thigh_deg),
+        }
+    else:
+        targets = {
+            "lShldrBend": ("Y", upper_arm_deg),
+            "rShldrBend": ("Y", -upper_arm_deg),
+            "upperarm_l": ("Y", upper_arm_deg),
+            "upperarm_r": ("Y", -upper_arm_deg),
+            "lForearmBend": ("Z", elbow_deg),
+            "rForearmBend": ("Z", -elbow_deg),
+            "lowerarm_l": ("Z", elbow_deg),
+            "lowerarm_r": ("Z", -elbow_deg),
+            "lThighBend": ("Y", -thigh_deg),
+            "rThighBend": ("Y", thigh_deg),
+            "thigh_l": ("Y", -thigh_deg),
+            "thigh_r": ("Y", thigh_deg),
+        }
+
+    # Фиксируем текущие меши в новой позе (дубликат/применение Armature modifier -> Apply Pose as Rest Pose -> перепривязка)
+    activate_object(armature_obj)
+    bpy.ops.object.mode_set(mode="POSE")
+
+    applied_count = 0
+    for pose_bone in armature_obj.pose.bones:
+        if pose_bone.name not in targets:
+            continue
+        axis_char, deg = targets[pose_bone.name]
+        # Поворачиваем в мировых/локальных осях арматуры с учетом текущего вектора кости
+        pose_bone.rotation_mode = "XYZ"
+        world_rot = Matrix.Rotation(math.radians(deg), 4, axis_char)
+        bone_matrix_world = armature_obj.matrix_world @ pose_bone.matrix
+        # Применяем инкрементальный поворот относительно пивота кости
+        bone_head = bone_matrix_world.translation
+        local_rot = (bone_matrix_world.to_3x3().inverted() @ world_rot.to_3x3() @ bone_matrix_world.to_3x3()).to_euler("XYZ")
+        pose_bone.rotation_euler = Euler(
+            (
+                pose_bone.rotation_euler.x + local_rot.x,
+                pose_bone.rotation_euler.y + local_rot.y,
+                pose_bone.rotation_euler.z + local_rot.z,
+            ),
+            "XYZ",
+        )
+        applied_count += 1
+
+    bpy.ops.object.mode_set(mode="OBJECT")
+
+    if applied_count == 0:
+        log("A-поза: целевые кости плеч/локтей/бедер не обнаружены, шаг пропущен.")
+        return
+
+    log(f"A-поза: скорректировано {applied_count} суставов (локоть {elbow_deg:+.2f}°, бедро {thigh_deg:+.2f}°, плечо {upper_arm_deg:+.2f}°).")
+
+    # Запекаем деформацию позы в меши и обновляем Rest Pose скелета
+    for mesh in meshes:
+        arm_mods = [m for m in mesh.modifiers if m.type == "ARMATURE" and m.object == armature_obj]
+        if not arm_mods:
+            continue
+        activate_object(mesh)
+        mod_name = arm_mods[0].name
+        try:
+            bpy.ops.object.modifier_apply(modifier=mod_name)
+            new_mod = mesh.modifiers.new(name="Armature", type="ARMATURE")
+            new_mod.object = armature_obj
+        except Exception as exc:
+            log(f"Предупреждение при запекании позы на меше {mesh.name}: {exc}")
+
+    activate_object(armature_obj)
+    bpy.ops.object.mode_set(mode="POSE")
+    bpy.ops.pose.armature_apply(selected=False)
+    bpy.ops.object.mode_set(mode="OBJECT")
+
+
+# ---------------------------------------------------------------------------
+# Перенос/слияние весов (Vertex Groups) и перестройка иерархии скелета
+# ---------------------------------------------------------------------------
+
+def merge_vertex_groups_on_mesh(
+    mesh_obj: bpy.types.Object,
+    effective_map: dict[str, str],
+    utility_bones: set[str],
+    max_influences: int,
+) -> list[str]:
+    """
+    Сливает веса лишних групп в целевые кости (аддитивно), удаляет utility-кости,
+    фиксирует немаппированные группы и применяет Limit Total + Normalize All.
+    """
+    vgroups = mesh_obj.vertex_groups
+    if not vgroups:
+        return []
+
+    # Гарантируем создание всех целевых групп, в которые будет перенос весов
+    existing_names = {vg.name for vg in vgroups}
+    sources_to_process = list(existing_names)
+
+    for src_name in sources_to_process:
+        if src_name in utility_bones and src_name not in effective_map:
+            vg = vgroups.get(src_name)
+            if vg is not None:
+                vgroups.remove(vg)
+            continue
+
+        target_name = effective_map.get(src_name)
+        if not target_name or target_name == src_name:
+            continue
+
+        src_vg = vgroups.get(src_name)
+        if src_vg is None:
+            continue
+
+        # Переименование 1:1, если целевая группа еще не существует и нет конфликтов
+        tgt_vg = vgroups.get(target_name)
+        if tgt_vg is None:
+            src_vg.name = target_name
+            continue
+
+        # Аддитивное слияние весов из src_vg в tgt_vg
+        src_idx = src_vg.index
+        for vert in mesh_obj.data.vertices:
+            src_weight = 0.0
+            for g in vert.groups:
+                if g.group == src_idx:
+                    src_weight = g.weight
+                    break
+            if src_weight <= 0.0:
+                continue
+
+            prev_tgt = 0.0
+            for g in vert.groups:
+                if g.group == tgt_vg.index:
+                    prev_tgt = g.weight
+                    break
+            merged_weight = min(1.0, prev_tgt + src_weight)
+            tgt_vg.add([vert.index], merged_weight, "REPLACE")
+
+        vgroups.remove(src_vg)
+
+    # Проверяем оставшиеся немаппированные группы
+    valid_targets = set(effective_map.values())
+    unmapped = [vg.name for vg in vgroups if vg.name not in valid_targets]
+
+    # Ограничение влияний на вершину до max_influences (UE5 = 4) + Normalize All
+    activate_object(mesh_obj)
+    if len(vgroups) > 0:
+        bpy.ops.object.vertex_group_limit_total(group_select_mode="ALL", limit=max(1, max_influences))
+        bpy.ops.object.vertex_group_normalize_all(group_select_mode="ALL", lock_active=False)
+
+    return unmapped
+
+
+def remap_armature_bones(
+    armature_obj: bpy.types.Object,
+    effective_map: dict[str, str],
+    direction: str,
+    mapping_doc: dict,
+    utility_bones: set[str],
+) -> list[str]:
+    """
+    Переименовывает основные кости скелета согласно effective_map, удаляет лишние
+    twist/corrective/utility кости (с переподключением детей к целевому родителю),
+    а для ToModKit гарантирует имя арматуры 'root' и корень 'root' в (0, 0, 0).
+    """
+    unmapped_bones: list[str] = []
+    valid_targets = set(effective_map.values())
+
+    # 1. Имя объекта арматуры
+    if direction == "ToDaz":
+        armature_obj.name = "Genesis8Female"
+        armature_obj.data.name = "Genesis8Female"
+    else:
+        armature_obj.name = "root"
+        armature_obj.data.name = "root"
+
+    activate_object(armature_obj)
+    bpy.ops.object.mode_set(mode="EDIT")
+    edit_bones = armature_obj.data.edit_bones
+
+    # Для ToModKit: создаем/проверяем корневую кость 'root' в (0, 0, 0)
+    if direction != "ToDaz":
+        root_eb = edit_bones.get("root")
+        if root_eb is None:
+            root_eb = edit_bones.new("root")
+            root_eb.head = Vector((0.0, 0.0, 0.0))
+            root_eb.tail = Vector((0.0, 0.0, 10.0))
+            root_eb.use_deform = False
+        else:
+            root_eb.head = Vector((0.0, 0.0, 0.0))
+            if (root_eb.tail - root_eb.head).length < 1e-4:
+                root_eb.tail = Vector((0.0, 0.0, 10.0))
+
+    # Находим уникальные прямые переименования (где target еще не занят другой костью)
+    direct_map = (
+        mapping_doc.get("toDaz", {}).get("directBoneMap", {})
+        if direction == "ToDaz"
+        else mapping_doc.get("toModKit", {}).get("directBoneMap", {})
+    )
+
+    # Сначала переименовываем прямые пары 1:1
+    for src_name, dst_name in direct_map.items():
+        if src_name == dst_name:
+            continue
+        # Если пользователь принудительно включил слияние twist или pectoral, effective_map перезаписал target
+        if effective_map.get(src_name) != dst_name:
+            continue
+        eb = edit_bones.get(src_name)
+        if eb is not None and edit_bones.get(dst_name) is None:
+            eb.name = dst_name
+
+    # Особый случай ToModKit: в DAZ есть hip -> pelvis; если hip не переименован напрямую, а слит в pelvis
+    # Удаляем лишние/слитые кости, переводя их детей на целевую кость
+    bones_snapshot = [eb.name for eb in edit_bones]
+    for b_name in bones_snapshot:
+        if direction != "ToDaz" and b_name == "root":
+            continue
+        eb = edit_bones.get(b_name)
+        if eb is None:
+            continue
+
+        if b_name in valid_targets:
+            continue
+
+        if b_name in utility_bones:
+            # Перепривязываем детей к родителю utility-кости перед удалением
+            parent_eb = eb.parent
+            for child in list(eb.children):
+                child.parent = parent_eb
+            edit_bones.remove(eb)
+            continue
+
+        target_name = effective_map.get(b_name)
+        if target_name and target_name != b_name:
+            target_eb = edit_bones.get(target_name)
+            if target_eb is None:
+                # Переименовываем кость в целевую, если целевой еще нет
+                eb.name = target_name
+            else:
+                # Перепривязываем детей к target_eb и удаляем лишнюю кость
+                for child in list(eb.children):
+                    if child != target_eb:
+                        child.parent = target_eb
+                edit_bones.remove(eb)
+        else:
+            unmapped_bones.append(b_name)
+
+    # Привязываем верхние корневые кости к 'root' (для ToModKit)
+    if direction != "ToDaz":
+        root_eb = edit_bones.get("root")
+        pelvis_eb = edit_bones.get("pelvis")
+        if root_eb is not None:
+            for eb in list(edit_bones):
+                if eb.name != "root" and eb.parent is None:
+                    eb.parent = root_eb
+            if pelvis_eb is not None and pelvis_eb.parent != root_eb:
+                pelvis_eb.parent = root_eb
+    else:
+        # Для ToDaz: если корень был 'root' без геометрии, переводим детей 'pelvis'/'hip' и удаляем 'root'
+        root_eb = edit_bones.get("root")
+        if root_eb is not None:
+            for child in list(root_eb.children):
+                child.parent = None
+            edit_bones.remove(root_eb)
+
+    bpy.ops.object.mode_set(mode="OBJECT")
+    return sorted(set(unmapped_bones))
+
+
+# ---------------------------------------------------------------------------
+# Авто-посадка одежды и перенос весов с референсного меша Zoi (ZoiFemale / ZoiMale)
+# ---------------------------------------------------------------------------
+
+def pick_zoi_reference_body(manifest: dict) -> Path | None:
+    ref_cfg = manifest.get("referenceMeshes", {})
+    cur_skel = str(manifest.get("currentSkeleton", ""))
+    prompt = str(manifest.get("aiDirectives", {}).get("userPrompt", "")).lower()
+
+    is_male = "male" in cur_skel.lower() and "female" not in cur_skel.lower()
+    if "male" in prompt and "female" not in prompt:
+        is_male = True
+
+    candidate_str = ref_cfg.get("zoiMaleBodyFbxPath" if is_male else "zoiFemaleBodyFbxPath", "")
+    if candidate_str and Path(candidate_str).exists():
+        return Path(candidate_str)
+
+    # Fallback на женское тело, если мужское не найдено
+    fallback_str = ref_cfg.get("zoiFemaleBodyFbxPath", "")
+    if fallback_str and Path(fallback_str).exists():
+        return Path(fallback_str)
+
+    return None
+
+
+def autofit_clothing_to_zoi_reference(
+    clothing_meshes: list[bpy.types.Object],
+    target_armature: bpy.types.Object | None,
+    ref_body_fbx: Path,
+    mapping_doc: dict,
+    max_influences: int,
+) -> None:
+    """
+    Импортирует эталонный меш тела Zoi, подгоняет масштаб/посадку одежды по высоте,
+    при необходимости переносит чистые веса (Data Transfer) и удаляет временный эталон.
+    """
+    log(f"Авто-посадка одежды по эталону Zoi: {ref_body_fbx}")
+    ref_imported = import_fbx_blender(ref_body_fbx, use_anim=False)
+    ref_meshes = get_meshes(ref_imported)
+    ref_armatures = get_armatures(ref_imported)
+
+    if not ref_meshes:
+        log("Предупреждение: в эталонном FBX Zoi не найдено мешей. Очистка временных объектов.")
+        for obj in ref_imported:
+            bpy.data.objects.remove(obj, do_unlink=True)
+        return
+
+    ensure_centimeter_scale(ref_imported)
+    ref_body = max(ref_meshes, key=lambda m: len(m.data.vertices))
+
+    # Проверяем соотношение роста по Z для корректного выравнивания высоты одежды (0.944)
+    scale_factor = float(mapping_doc.get("coordinateSystem", {}).get("uniformHeightScaleToModKit", 0.944))
+    if abs(scale_factor - 1.0) > 1e-3 and clothing_meshes:
+        if target_armature is not None:
+            target_armature.scale = target_armature.scale * scale_factor
+            apply_object_transforms(target_armature, location=False, rotation=False, scale=True)
+        for m in clothing_meshes:
+            if m.parent != target_armature:
+                m.scale = m.scale * scale_factor
+            apply_object_transforms(m, location=False, rotation=False, scale=True)
+
+    # Если у целевой одежды отсутствуют веса (например, статичный меш одежды без рига) — переносим Data Transfer
+    for cloth in clothing_meshes:
+        if len(cloth.vertex_groups) == 0 and len(ref_body.vertex_groups) > 0:
+            log(f"Перенос весов (DATA_TRANSFER) с эталона Zoi на одежду {cloth.name}...")
+            activate_object(cloth)
+            dt_mod = cloth.modifiers.new(name="ZoiWeightTransfer", type="DATA_TRANSFER")
+            dt_mod.object = ref_body
+            dt_mod.use_vert_data = True
+            dt_mod.data_types_verts = {"VGROUP_WEIGHTS"}
+            dt_mod.vert_mapping = "POLYINTERP_NEAREST"
+            bpy.ops.object.datalayout_transfer(modifier=dt_mod.name)
+            bpy.ops.object.modifier_apply(modifier=dt_mod.name)
+
+            bpy.ops.object.vertex_group_limit_total(group_select_mode="ALL", limit=max(1, max_influences))
+            bpy.ops.object.vertex_group_normalize_all(group_select_mode="ALL", lock_active=False)
+
+    # Если у эталона есть скелет Zoi, перепривязываем недостающие кости/модификатор к эталонному скелету при отсутствии target_armature
+    if target_armature is None and ref_armatures:
+        kept_armature = ref_armatures[0]
+        kept_armature.name = "root"
+        kept_armature.data.name = "root"
+        for cloth in clothing_meshes:
+            cloth.parent = kept_armature
+            if not any(m.type == "ARMATURE" for m in cloth.modifiers):
+                arm_mod = cloth.modifiers.new(name="Armature", type="ARMATURE")
+                arm_mod.object = kept_armature
+        ref_imported = [obj for obj in ref_imported if obj != kept_armature]
+
+    # Удаляем временные объекты эталонного тела
+    for obj in ref_imported:
+        if obj.name in bpy.data.objects:
+            bpy.data.objects.remove(obj, do_unlink=True)
+
+
+# ---------------------------------------------------------------------------
+# Статичные объекты (StaticProp): нормали, UV1 Lightmap, коллизия UCX_ и Decimate
+# ---------------------------------------------------------------------------
+
+def process_static_prop_geometry(meshes: list[bpy.types.Object], user_prompt: str) -> None:
+    prompt_lower = user_prompt.lower()
+    want_decimate = any(k in prompt_lower for k in ("decimate", "уменьши полигон", "лоупол", "lowpoly", "оптимиз"))
+    decimate_ratio = 0.7 if "30%" in prompt_lower else 0.5
+
+    for mesh_obj in list(meshes):
+        if mesh_obj.name.startswith("UCX_"):
+            continue
+
+        activate_object(mesh_obj)
+
+        # 1. Выворачивание нормалей наружу (Recalculate Outside)
+        bpy.ops.object.mode_set(mode="EDIT")
+        bpy.ops.mesh.select_all(action="SELECT")
+        bpy.ops.mesh.normals_make_consistent(inside=False)
+        bpy.ops.object.mode_set(mode="OBJECT")
+
+        # 2. Опциональный Decimate при превышении бюджета или по запросу пользователя
+        poly_count = len(mesh_obj.data.polygons)
+        if (want_decimate or poly_count > 50000) and poly_count > 1500:
+            ratio = decimate_ratio if want_decimate else min(0.5, 25000.0 / poly_count)
+            dec = mesh_obj.modifiers.new(name="HubDecimate", type="DECIMATE")
+            dec.ratio = max(0.15, min(0.95, ratio))
+            bpy.ops.object.modifier_apply(modifier=dec.name)
+            log(f"Decimate на {mesh_obj.name}: {poly_count} -> {len(mesh_obj.data.polygons)} полигонов.")
+
+        # 3. Проверка и генерация UV1 (Lightmap UV в пределах [0..1] без перекрытий)
+        uv_layers = mesh_obj.data.uv_layers
+        if len(uv_layers) == 0:
+            uv_layers.new(name="UVMap")
+        if len(uv_layers) < 2:
+            uv1 = uv_layers.new(name="UV1_Lightmap")
+            uv_layers.active = uv1
+            bpy.ops.object.mode_set(mode="EDIT")
+            bpy.ops.mesh.select_all(action="SELECT")
+            try:
+                bpy.ops.uv.lightmap_pack(PREF_CONTEXT="ALL_FACES", PREF_PACK_IN_ONE=True, PREF_BOX_DIV=12, PREF_MARGIN_DIV=0.1)
+            except Exception:
+                bpy.ops.uv.smart_project(angle_limit=math.radians(66.0), island_margin=0.02)
+            bpy.ops.object.mode_set(mode="OBJECT")
+            uv_layers.active_index = 0
+            log(f"Сгенерирована карта UV1_Lightmap для {mesh_obj.name}.")
+
+        # 4. Генерация упрощенной выпуклой коллизии UCX_<MeshName>
+        ucx_name = f"UCX_{mesh_obj.name}"
+        if bpy.data.objects.get(ucx_name) is None:
+            bm = bmesh.new()
+            bm.from_mesh(mesh_obj.data)
+            res = bmesh.ops.convex_hull(bm, input=bm.verts)
+            # Удаляем внутреннюю геометрию, не вошедшую в выпуклую оболочку
+            geom_hull = set(res.get("geom", []))
+            for v in list(bm.verts):
+                if v not in geom_hull:
+                    bm.verts.remove(v)
+            ucx_mesh = bpy.data.meshes.new(ucx_name)
+            bm.to_mesh(ucx_mesh)
+            bm.free()
+
+            ucx_obj = bpy.data.objects.new(ucx_name, ucx_mesh)
+            ucx_obj.matrix_world = mesh_obj.matrix_world.copy()
+            bpy.context.collection.objects.link(ucx_obj)
+            ucx_obj.data.materials.clear()
+            log(f"Создан меш коллизии UE5: {ucx_name} ({len(ucx_mesh.polygons)} граней).")
+
+
+# ---------------------------------------------------------------------------
+# Нормализация слотов материалов (ModKit требует латиницу без пробелов)
+# ---------------------------------------------------------------------------
+
+def sanitize_material_slots(meshes: list[bpy.types.Object]) -> list[str]:
+    collected_slots: list[str] = []
+    for mesh_obj in meshes:
+        if mesh_obj.name.startswith("UCX_"):
+            continue
+        for slot in mesh_obj.material_slots:
+            mat = slot.material
+            if mat is None:
+                continue
+            clean = re.sub(r"[^A-Za-z0-9_]+", "_", mat.name.strip()).strip("_")
+            if not clean:
+                clean = "Material_Main"
+            if not clean.startswith("MI_"):
+                clean = f"MI_{clean}"
+            if mat.name != clean:
+                mat.name = clean
+            if clean not in collected_slots:
+                collected_slots.append(clean)
+    return collected_slots
+
+
+# ---------------------------------------------------------------------------
+# Рендер 2–3 превью-скриншотов для VLM-инспектора (LocalAiService)
+# ---------------------------------------------------------------------------
+
+def render_vlm_previews(job_dir: Path, meshes: list[bpy.types.Object]) -> list[str]:
+    if not meshes:
+        return []
+
+    previews_dir = job_dir / "Previews"
+    previews_dir.mkdir(parents=True, exist_ok=True)
+
+    # Скрываем UCX_-коллизии при рендере превью
+    hidden_ucx = []
+    visible_meshes = []
+    for m in meshes:
+        if m.name.startswith("UCX_"):
+            hidden_ucx.append((m, m.hide_render))
+            m.hide_render = True
+        else:
+            visible_meshes.append(m)
+
+    if not visible_meshes:
+        visible_meshes = meshes
+
+    # Вычисляем общий bounding box сцены
+    all_pts = []
+    for m in visible_meshes:
+        all_pts.extend([m.matrix_world @ Vector(c) for c in m.bound_box])
+
+    min_v = Vector((min(p.x for p in all_pts), min(p.y for p in all_pts), min(p.z for p in all_pts)))
+    max_v = Vector((max(p.x for p in all_pts), max(p.y for p in all_pts), max(p.z for p in all_pts)))
+    center = (min_v + max_v) * 0.5
+    radius = max((max_v - min_v).length * 0.5, 25.0)
+    dist = radius * 2.15
+
+    scene = bpy.context.scene
+    # Выбираем доступный рендерер (Workbench идеален и стабилен в --background без проблем с VRAM)
+    if "BLENDER_WORKBENCH" in bpy.types.RenderSettings.bl_rna.properties["engine"].enum_items.keys():
+        scene.render.engine = "BLENDER_WORKBENCH"
+    else:
+        scene.render.engine = "BLENDER_EEVEE_NEXT" if "BLENDER_EEVEE_NEXT" in bpy.types.RenderSettings.bl_rna.properties["engine"].enum_items.keys() else "BLENDER_EEVEE"
+
+    scene.render.resolution_x = 896
+    scene.render.resolution_y = 896
+    scene.render.resolution_percentage = 100
+    scene.render.image_settings.file_format = "PNG"
+
+    # Настройка базового освещения и камеры
+    cam_data = bpy.data.cameras.new("HubVlmCamera")
+    cam_data.clip_start = 0.5
+    cam_data.clip_end = max(5000.0, dist * 10.0)
+    cam_obj = bpy.data.objects.new("HubVlmCamera", cam_data)
+    bpy.context.collection.objects.link(cam_obj)
+    scene.camera = cam_obj
+
+    light_data = bpy.data.lights.new("HubVlmKeyLight", type="SUN")
+    light_data.energy = 2.5
+    light_obj = bpy.data.objects.new("HubVlmKeyLight", light_data)
+    light_obj.rotation_euler = Euler((math.radians(55.0), 0.0, math.radians(-35.0)), "XYZ")
+    bpy.context.collection.objects.link(light_obj)
+
+    view_angles = [
+        ("preview_front.png", Vector((0.0, -dist, radius * 0.15))),
+        ("preview_34.png", Vector((dist * 0.65, -dist * 0.75, radius * 0.35))),
+        ("preview_back.png", Vector((0.0, dist, radius * 0.15))),
+    ]
+
+    rendered_paths: list[str] = []
+    for filename, offset in view_angles:
+        cam_pos = center + offset
+        cam_obj.location = cam_pos
+        direction_vec = (center - cam_pos).normalized()
+        cam_obj.rotation_euler = direction_vec.to_track_quat("-Z", "Y").to_euler()
+
+        out_path = previews_dir / filename
+        scene.render.filepath = str(out_path)
+        try:
+            bpy.ops.render.render(write_still=True)
+            if out_path.exists():
+                rendered_paths.append(str(out_path))
+        except Exception as exc:
+            log(f"Предупреждение при рендере превью {filename}: {exc}")
+
+    # Удаляем служебную камеру и свет, возвращаем видимость UCX
+    bpy.data.objects.remove(cam_obj, do_unlink=True)
+    bpy.data.objects.remove(light_obj, do_unlink=True)
+    for m, prev in hidden_ucx:
+        m.hide_render = prev
+
+    log(f"Создано VLM-превью: {len(rendered_paths)} шт.")
+    return rendered_paths
+
+
+# ---------------------------------------------------------------------------
+# Основной конвейер обработки manifest.json
+# ---------------------------------------------------------------------------
+
+def main() -> int:
+    manifest_path = get_manifest_path()
+    manifest = load_json(manifest_path)
+
+    job_dir = manifest_path.parent
+    operation = os.environ.get("HUB_OPERATION", "import_and_process").strip()
+    mode = os.environ.get("HUB_MODE", "Auto").strip()
+    direction = str(manifest.get("direction", "ToModKit"))
+    asset_type = str(manifest.get("assetType", "Clothing"))
+    rigging_opts = manifest.get("riggingOptions", {})
+    max_influences = int(rigging_opts.get("maxBoneInfluencesPerVertex", 4))
+    target_fps = int(rigging_opts.get("targetAnimationFps", 30))
+
+    bone_mapping_path = Path(manifest.get("boneMappingPath", ""))
+    if not bone_mapping_path.exists():
+        bone_mapping_path = Path(__file__).resolve().parent.parent / "bone_mapping.json"
+    if not bone_mapping_path.exists():
+        raise FileNotFoundError(f"Файл bone_mapping.json не найден: {bone_mapping_path}")
+
+    mapping_doc = load_json(bone_mapping_path)
+
+    fbx_path = Path(manifest["fbxFilePath"])
+    if not fbx_path.exists():
+        if operation == "export" and mode == "Manual":
+            log(f"Режим Manual Export: исходный FBX еще не создан ({fbx_path}). Открыта пустая сцена.")
+            return 0
+        raise FileNotFoundError(f"Рабочий FBX не найден: {fbx_path}")
+
+    clear_scene()
+    imported = import_fbx_blender(fbx_path, use_anim=(asset_type == "Animation"))
+    ensure_centimeter_scale(imported)
+
+    armatures = get_armatures()
+    meshes = get_meshes()
+    primary_armature = armatures[0] if armatures else None
+
+    # В GUI Manual-режиме загружаем сцену и выходим, не закрывая окно Blender
+    if mode == "Manual" and not bpy.app.background:
+        if asset_type in ("Clothing", "Hair") and direction != "ToDaz":
+            ref_body = pick_zoi_reference_body(manifest)
+            if ref_body is not None:
+                ref_objs = import_fbx_blender(ref_body, use_anim=False)
+                for obj in ref_objs:
+                    obj.display_type = "WIRE"
+                    obj.hide_select = True
+        log(f"Manual режим: сцена загружена. После правки экспортируйте FBX в {fbx_path}.")
+        return 0
+
+    # Применяем отложенные модификаторы перед обработкой геометрии и весов
+    for m in meshes:
+        apply_all_mesh_modifiers_except_armature(m)
+
+    # 1. Выравнивание координатных осей (+90° ToModKit / -90° ToDaz)
+    align_coordinate_axes(direction, primary_armature, meshes, mapping_doc)
+
+    # 2. Обработка StaticProp vs Skeletal (Clothing / Hair / Character / Animation)
+    if asset_type == "StaticProp":
+        process_static_prop_geometry(meshes, str(manifest.get("aiDirectives", {}).get("userPrompt", "")))
+        manifest["unmappedBones"] = []
+    else:
+        # Коррекция дельты A-позы (локоть +19.78°, бедро -5.45°)
+        if primary_armature is not None:
+            apply_a_pose_correction(primary_armature, meshes, mapping_doc, direction, asset_type)
+
+        # Авто-посадка одежды по референсу Zoi (ToModKit)
+        if direction != "ToDaz" and asset_type in ("Clothing", "Hair"):
+            ref_body = pick_zoi_reference_body(manifest)
+            if ref_body is not None:
+                autofit_clothing_to_zoi_reference(meshes, primary_armature, ref_body, mapping_doc, max_influences)
+                armatures = get_armatures()
+                primary_armature = armatures[0] if armatures else None
+
+        # Слияние весов и перестройка скелета по bone_mapping.json v1.1.0
+        effective_map = get_effective_bone_map(mapping_doc, direction, rigging_opts)
+        utility_bones = (
+            set(mapping_doc.get("toDaz", {}).get("nonDeformingUtilityBones", []))
+            if direction == "ToDaz"
+            else set()
+        )
+
+        unmapped_all: set[str] = set()
+        for m in meshes:
+            unmapped_mesh = merge_vertex_groups_on_mesh(m, effective_map, utility_bones, max_influences)
+            unmapped_all.update(unmapped_mesh)
+
+        if primary_armature is not None:
+            unmapped_arm = remap_armature_bones(primary_armature, effective_map, direction, mapping_doc, utility_bones)
+            unmapped_all.update(unmapped_arm)
+
+        manifest["unmappedBones"] = sorted(unmapped_all)
+
+    # 3. Анимация: ресемплинг FPS (30 fps) и удаление мешей для ToModKit Animation FBX
+    if asset_type == "Animation":
+        bpy.context.scene.render.fps = target_fps
+        if direction != "ToDaz":
+            for m in list(get_meshes()):
+                bpy.data.objects.remove(m, do_unlink=True)
+            meshes = []
+
+    # 4. Санитизация слотов материалов и сбор статистики для manifest.json
+    manifest["materialSlots"] = sanitize_material_slots(meshes)
+
+    # 5. Рендер 2–3 превью-скриншотов для VLM-инспектора (LocalAiService)
+    if meshes:
+        manifest["previewRenders"] = render_vlm_previews(job_dir, meshes)
+
+    # 6. Финальный экспорт FBX обратно в current.fbx
+    is_anim = asset_type == "Animation"
+    if direction == "ToDaz":
+        export_fbx_for_daz(fbx_path, export_anim=is_anim, use_selection=False)
+    else:
+        export_fbx_for_ue5(fbx_path, export_anim=is_anim, bake_anim=is_anim, use_selection=False)
+
+    # Сохраняем обновленный manifest.json
+    save_json(manifest_path, manifest)
+    log("Обработка в Blender завершена успешно.")
+    return 0
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(main())
+    except Exception as exc:
+        print(f"[blender_worker FATAL] {exc}", file=sys.stderr, flush=True)
+        sys.exit(1)

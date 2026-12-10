@@ -1,0 +1,2405 @@
+{
+  "source": "DAZ_Studio_Genesis8Female",
+  "armature_name": "Genesis8Female",
+  "bone_count": 170,
+  "bones": [
+    {
+      "name": "hip",
+      "parent": null,
+      "head": [
+        0.0,
+        105.1781,
+        1.8248
+      ],
+      "tail": [
+        0.0,
+        107.2636,
+        1.8248
+      ]
+    },
+    {
+      "name": "pelvis",
+      "parent": "hip",
+      "head": [
+        0.0,
+        107.0423,
+        1.8735
+      ],
+      "tail": [
+        0.0,
+        120.3719,
+        1.8735
+      ]
+    },
+    {
+      "name": "lThighBend",
+      "parent": "pelvis",
+      "head": [
+        7.9092,
+        96.4156,
+        0.3914
+      ],
+      "tail": [
+        7.9092,
+        117.3667,
+        0.3914
+      ]
+    },
+    {
+      "name": "lThighTwist",
+      "parent": "lThighBend",
+      "head": [
+        10.7846,
+        75.6673,
+        -0.0435
+      ],
+      "tail": [
+        10.7846,
+        101.0046,
+        -0.0435
+      ]
+    },
+    {
+      "name": "lShin",
+      "parent": "lThighTwist",
+      "head": [
+        14.2975,
+        50.6339,
+        -1.7641
+      ],
+      "tail": [
+        14.2975,
+        93.4983,
+        -1.7641
+      ]
+    },
+    {
+      "name": "lFoot",
+      "parent": "lShin",
+      "head": [
+        20.5079,
+        8.32,
+        -4.65
+      ],
+      "tail": [
+        20.5079,
+        9.2696,
+        -4.65
+      ]
+    },
+    {
+      "name": "lMetatarsals",
+      "parent": "lFoot",
+      "head": [
+        20.6199,
+        7.7766,
+        -5.4207
+      ],
+      "tail": [
+        20.6199,
+        21.6824,
+        -5.4207
+      ]
+    },
+    {
+      "name": "lToe",
+      "parent": "lMetatarsals",
+      "head": [
+        24.6321,
+        3.0884,
+        7.0409
+      ],
+      "tail": [
+        24.6321,
+        5.3007,
+        7.0409
+      ]
+    },
+    {
+      "name": "lSmallToe4",
+      "parent": "lToe",
+      "head": [
+        27.9474,
+        3.114,
+        5.988
+      ],
+      "tail": [
+        27.9474,
+        4.2542,
+        5.988
+      ]
+    },
+    {
+      "name": "lSmallToe4_2",
+      "parent": "lSmallToe4",
+      "head": [
+        28.1922,
+        2.6877,
+        7.0168
+      ],
+      "tail": [
+        28.1922,
+        3.8279,
+        7.0168
+      ]
+    },
+    {
+      "name": "lSmallToe3",
+      "parent": "lToe",
+      "head": [
+        26.4687,
+        3.3159,
+        6.881
+      ],
+      "tail": [
+        26.4687,
+        4.818,
+        6.881
+      ]
+    },
+    {
+      "name": "lSmallToe3_2",
+      "parent": "lSmallToe3",
+      "head": [
+        26.9396,
+        2.7701,
+        8.1989
+      ],
+      "tail": [
+        26.9396,
+        4.2722,
+        8.1989
+      ]
+    },
+    {
+      "name": "lSmallToe2",
+      "parent": "lToe",
+      "head": [
+        25.4298,
+        3.58,
+        7.6263
+      ],
+      "tail": [
+        25.4298,
+        5.5294,
+        7.6263
+      ]
+    },
+    {
+      "name": "lSmallToe2_2",
+      "parent": "lSmallToe2",
+      "head": [
+        26.0147,
+        2.9368,
+        9.3711
+      ],
+      "tail": [
+        26.0147,
+        4.8862,
+        9.3711
+      ]
+    },
+    {
+      "name": "lSmallToe1",
+      "parent": "lToe",
+      "head": [
+        23.8663,
+        3.5244,
+        8.023
+      ],
+      "tail": [
+        23.8663,
+        5.7545,
+        8.023
+      ]
+    },
+    {
+      "name": "lSmallToe1_2",
+      "parent": "lSmallToe1",
+      "head": [
+        24.6331,
+        2.9434,
+        10.035
+      ],
+      "tail": [
+        24.6331,
+        5.1735,
+        10.035
+      ]
+    },
+    {
+      "name": "lBigToe",
+      "parent": "lToe",
+      "head": [
+        21.5116,
+        3.1915,
+        8.1126
+      ],
+      "tail": [
+        21.5116,
+        5.7785,
+        8.1126
+      ]
+    },
+    {
+      "name": "lBigToe_2",
+      "parent": "lBigToe",
+      "head": [
+        22.4314,
+        2.5163,
+        10.4344
+      ],
+      "tail": [
+        22.4314,
+        5.1033,
+        10.4344
+      ]
+    },
+    {
+      "name": "rThighBend",
+      "parent": "pelvis",
+      "head": [
+        -7.9092,
+        96.4156,
+        0.3914
+      ],
+      "tail": [
+        -7.9092,
+        117.3667,
+        0.3914
+      ]
+    },
+    {
+      "name": "rThighTwist",
+      "parent": "rThighBend",
+      "head": [
+        -10.7846,
+        75.6673,
+        -0.0435
+      ],
+      "tail": [
+        -10.7846,
+        101.0046,
+        -0.0435
+      ]
+    },
+    {
+      "name": "rShin",
+      "parent": "rThighTwist",
+      "head": [
+        -14.2975,
+        50.6339,
+        -1.7641
+      ],
+      "tail": [
+        -14.2975,
+        93.4983,
+        -1.7641
+      ]
+    },
+    {
+      "name": "rFoot",
+      "parent": "rShin",
+      "head": [
+        -20.5079,
+        8.32,
+        -4.65
+      ],
+      "tail": [
+        -20.5079,
+        9.2696,
+        -4.65
+      ]
+    },
+    {
+      "name": "rMetatarsals",
+      "parent": "rFoot",
+      "head": [
+        -20.6199,
+        7.7766,
+        -5.4207
+      ],
+      "tail": [
+        -20.6199,
+        21.6824,
+        -5.4207
+      ]
+    },
+    {
+      "name": "rToe",
+      "parent": "rMetatarsals",
+      "head": [
+        -24.6321,
+        3.0884,
+        7.0409
+      ],
+      "tail": [
+        -24.6321,
+        5.3007,
+        7.0409
+      ]
+    },
+    {
+      "name": "rSmallToe4",
+      "parent": "rToe",
+      "head": [
+        -27.9474,
+        3.114,
+        5.988
+      ],
+      "tail": [
+        -27.9474,
+        4.2542,
+        5.988
+      ]
+    },
+    {
+      "name": "rSmallToe4_2",
+      "parent": "rSmallToe4",
+      "head": [
+        -28.1922,
+        2.6877,
+        7.0168
+      ],
+      "tail": [
+        -28.1922,
+        3.8279,
+        7.0168
+      ]
+    },
+    {
+      "name": "rSmallToe3",
+      "parent": "rToe",
+      "head": [
+        -26.4687,
+        3.3159,
+        6.881
+      ],
+      "tail": [
+        -26.4687,
+        4.818,
+        6.881
+      ]
+    },
+    {
+      "name": "rSmallToe3_2",
+      "parent": "rSmallToe3",
+      "head": [
+        -26.9396,
+        2.7701,
+        8.1989
+      ],
+      "tail": [
+        -26.9396,
+        4.2722,
+        8.1989
+      ]
+    },
+    {
+      "name": "rSmallToe2",
+      "parent": "rToe",
+      "head": [
+        -25.4298,
+        3.58,
+        7.6263
+      ],
+      "tail": [
+        -25.4298,
+        5.5294,
+        7.6263
+      ]
+    },
+    {
+      "name": "rSmallToe2_2",
+      "parent": "rSmallToe2",
+      "head": [
+        -26.0147,
+        2.9368,
+        9.3711
+      ],
+      "tail": [
+        -26.0147,
+        4.8862,
+        9.3711
+      ]
+    },
+    {
+      "name": "rSmallToe1",
+      "parent": "rToe",
+      "head": [
+        -23.8663,
+        3.5244,
+        8.023
+      ],
+      "tail": [
+        -23.8663,
+        5.7545,
+        8.023
+      ]
+    },
+    {
+      "name": "rSmallToe1_2",
+      "parent": "rSmallToe1",
+      "head": [
+        -24.6331,
+        2.9434,
+        10.035
+      ],
+      "tail": [
+        -24.6331,
+        5.1735,
+        10.035
+      ]
+    },
+    {
+      "name": "rBigToe",
+      "parent": "rToe",
+      "head": [
+        -21.5116,
+        3.1915,
+        8.1126
+      ],
+      "tail": [
+        -21.5116,
+        5.7785,
+        8.1126
+      ]
+    },
+    {
+      "name": "rBigToe_2",
+      "parent": "rBigToe",
+      "head": [
+        -22.4314,
+        2.5163,
+        10.4344
+      ],
+      "tail": [
+        -22.4314,
+        5.1033,
+        10.4344
+      ]
+    },
+    {
+      "name": "abdomenLower",
+      "parent": "hip",
+      "head": [
+        0.0,
+        106.9446,
+        0.3423
+      ],
+      "tail": [
+        0.0,
+        115.1816,
+        0.3423
+      ]
+    },
+    {
+      "name": "abdomenUpper",
+      "parent": "abdomenLower",
+      "head": [
+        0.0,
+        115.0947,
+        1.5357
+      ],
+      "tail": [
+        0.0,
+        123.01,
+        1.5357
+      ]
+    },
+    {
+      "name": "chestLower",
+      "parent": "abdomenUpper",
+      "head": [
+        0.0,
+        123.0,
+        1.1383
+      ],
+      "tail": [
+        0.0,
+        135.9641,
+        1.1383
+      ]
+    },
+    {
+      "name": "chestUpper",
+      "parent": "chestLower",
+      "head": [
+        0.0,
+        136.0765,
+        -2.4797
+      ],
+      "tail": [
+        0.0,
+        149.8749,
+        -2.4797
+      ]
+    },
+    {
+      "name": "lCollar",
+      "parent": "chestUpper",
+      "head": [
+        3.4652,
+        146.9626,
+        -4.1103
+      ],
+      "tail": [
+        3.4652,
+        159.0086,
+        -4.1103
+      ]
+    },
+    {
+      "name": "lShldrBend",
+      "parent": "lCollar",
+      "head": [
+        15.4098,
+        145.627,
+        -4.9169
+      ],
+      "tail": [
+        15.4098,
+        157.2813,
+        -4.9169
+      ]
+    },
+    {
+      "name": "lShldrTwist",
+      "parent": "lShldrBend",
+      "head": [
+        23.163,
+        136.9295,
+        -4.667
+      ],
+      "tail": [
+        23.163,
+        151.3817,
+        -4.667
+      ]
+    },
+    {
+      "name": "lForearmBend",
+      "parent": "lShldrTwist",
+      "head": [
+        32.8527,
+        126.2099,
+        -4.9238
+      ],
+      "tail": [
+        32.8527,
+        138.3371,
+        -4.9238
+      ]
+    },
+    {
+      "name": "lForearmTwist",
+      "parent": "lForearmBend",
+      "head": [
+        41.2053,
+        118.1169,
+        -1.4878
+      ],
+      "tail": [
+        41.2053,
+        132.3431,
+        -1.4878
+      ]
+    },
+    {
+      "name": "lHand",
+      "parent": "lForearmTwist",
+      "head": [
+        50.965,
+        108.4512,
+        2.2148
+      ],
+      "tail": [
+        50.965,
+        109.9261,
+        2.2148
+      ]
+    },
+    {
+      "name": "lThumb1",
+      "parent": "lHand",
+      "head": [
+        51.4728,
+        106.9388,
+        3.7958
+      ],
+      "tail": [
+        51.4728,
+        111.0151,
+        3.7958
+      ]
+    },
+    {
+      "name": "lThumb2",
+      "parent": "lThumb1",
+      "head": [
+        52.4894,
+        104.7749,
+        7.0973
+      ],
+      "tail": [
+        52.4894,
+        107.7561,
+        7.0973
+      ]
+    },
+    {
+      "name": "lThumb3",
+      "parent": "lThumb2",
+      "head": [
+        53.354,
+        102.3976,
+        8.6747
+      ],
+      "tail": [
+        53.354,
+        105.3788,
+        8.6747
+      ]
+    },
+    {
+      "name": "lCarpal1",
+      "parent": "lHand",
+      "head": [
+        51.5413,
+        108.4491,
+        3.3422
+      ],
+      "tail": [
+        51.5413,
+        116.0324,
+        3.3422
+      ]
+    },
+    {
+      "name": "lIndex1",
+      "parent": "lCarpal1",
+      "head": [
+        56.4468,
+        103.0041,
+        5.2901
+      ],
+      "tail": [
+        56.4468,
+        106.9412,
+        5.2901
+      ]
+    },
+    {
+      "name": "lIndex2",
+      "parent": "lIndex1",
+      "head": [
+        58.9259,
+        99.9989,
+        5.8587
+      ],
+      "tail": [
+        58.9259,
+        102.0867,
+        5.8587
+      ]
+    },
+    {
+      "name": "lIndex3",
+      "parent": "lIndex2",
+      "head": [
+        60.2256,
+        98.3754,
+        6.0434
+      ],
+      "tail": [
+        60.2256,
+        100.4632,
+        6.0434
+      ]
+    },
+    {
+      "name": "lCarpal2",
+      "parent": "lHand",
+      "head": [
+        51.7403,
+        108.2764,
+        2.4598
+      ],
+      "tail": [
+        51.7403,
+        115.7633,
+        2.4598
+      ]
+    },
+    {
+      "name": "lMid1",
+      "parent": "lCarpal2",
+      "head": [
+        56.8706,
+        102.8805,
+        3.2466
+      ],
+      "tail": [
+        56.8706,
+        107.233,
+        3.2466
+      ]
+    },
+    {
+      "name": "lMid2",
+      "parent": "lMid1",
+      "head": [
+        59.8057,
+        99.6766,
+        3.4996
+      ],
+      "tail": [
+        59.8057,
+        102.199,
+        3.4996
+      ]
+    },
+    {
+      "name": "lMid3",
+      "parent": "lMid2",
+      "head": [
+        61.2869,
+        97.642,
+        3.6703
+      ],
+      "tail": [
+        61.2869,
+        100.1644,
+        3.6703
+      ]
+    },
+    {
+      "name": "lCarpal3",
+      "parent": "lHand",
+      "head": [
+        51.8098,
+        108.2366,
+        1.4653
+      ],
+      "tail": [
+        51.8098,
+        115.1245,
+        1.4653
+      ]
+    },
+    {
+      "name": "lRing1",
+      "parent": "lCarpal3",
+      "head": [
+        56.4881,
+        103.1822,
+        1.3666
+      ],
+      "tail": [
+        56.4881,
+        107.208,
+        1.3666
+      ]
+    },
+    {
+      "name": "lRing2",
+      "parent": "lRing1",
+      "head": [
+        59.0924,
+        100.1196,
+        1.154
+      ],
+      "tail": [
+        59.0924,
+        102.3067,
+        1.154
+      ]
+    },
+    {
+      "name": "lRing3",
+      "parent": "lRing2",
+      "head": [
+        60.488,
+        98.4382,
+        1.0604
+      ],
+      "tail": [
+        60.488,
+        100.6254,
+        1.0604
+      ]
+    },
+    {
+      "name": "lCarpal4",
+      "parent": "lHand",
+      "head": [
+        51.821,
+        108.256,
+        0.5514
+      ],
+      "tail": [
+        51.821,
+        114.7537,
+        0.5514
+      ]
+    },
+    {
+      "name": "lPinky1",
+      "parent": "lCarpal4",
+      "head": [
+        55.7071,
+        103.1928,
+        -0.666
+      ],
+      "tail": [
+        55.7071,
+        105.9838,
+        -0.666
+      ]
+    },
+    {
+      "name": "lPinky2",
+      "parent": "lPinky1",
+      "head": [
+        57.5279,
+        101.0978,
+        -0.9583
+      ],
+      "tail": [
+        57.5279,
+        102.7824,
+        -0.9583
+      ]
+    },
+    {
+      "name": "lPinky3",
+      "parent": "lPinky2",
+      "head": [
+        58.6306,
+        99.8388,
+        -1.15
+      ],
+      "tail": [
+        58.6306,
+        101.5234,
+        -1.15
+      ]
+    },
+    {
+      "name": "rCollar",
+      "parent": "chestUpper",
+      "head": [
+        -3.4652,
+        146.9626,
+        -4.1103
+      ],
+      "tail": [
+        -3.4652,
+        159.0086,
+        -4.1103
+      ]
+    },
+    {
+      "name": "rShldrBend",
+      "parent": "rCollar",
+      "head": [
+        -15.4098,
+        145.627,
+        -4.9169
+      ],
+      "tail": [
+        -15.4098,
+        157.2813,
+        -4.9169
+      ]
+    },
+    {
+      "name": "rShldrTwist",
+      "parent": "rShldrBend",
+      "head": [
+        -23.163,
+        136.9295,
+        -4.667
+      ],
+      "tail": [
+        -23.163,
+        151.3817,
+        -4.667
+      ]
+    },
+    {
+      "name": "rForearmBend",
+      "parent": "rShldrTwist",
+      "head": [
+        -32.8527,
+        126.2099,
+        -4.9238
+      ],
+      "tail": [
+        -32.8527,
+        138.3371,
+        -4.9238
+      ]
+    },
+    {
+      "name": "rForearmTwist",
+      "parent": "rForearmBend",
+      "head": [
+        -41.2053,
+        118.1169,
+        -1.4878
+      ],
+      "tail": [
+        -41.2053,
+        132.3431,
+        -1.4878
+      ]
+    },
+    {
+      "name": "rHand",
+      "parent": "rForearmTwist",
+      "head": [
+        -50.965,
+        108.4512,
+        2.2148
+      ],
+      "tail": [
+        -50.965,
+        109.9261,
+        2.2148
+      ]
+    },
+    {
+      "name": "rThumb1",
+      "parent": "rHand",
+      "head": [
+        -51.4728,
+        106.9388,
+        3.7958
+      ],
+      "tail": [
+        -51.4728,
+        111.0151,
+        3.7958
+      ]
+    },
+    {
+      "name": "rThumb2",
+      "parent": "rThumb1",
+      "head": [
+        -52.4894,
+        104.7749,
+        7.0973
+      ],
+      "tail": [
+        -52.4894,
+        107.7561,
+        7.0973
+      ]
+    },
+    {
+      "name": "rThumb3",
+      "parent": "rThumb2",
+      "head": [
+        -53.354,
+        102.3976,
+        8.6747
+      ],
+      "tail": [
+        -53.354,
+        105.3788,
+        8.6747
+      ]
+    },
+    {
+      "name": "rCarpal1",
+      "parent": "rHand",
+      "head": [
+        -51.5413,
+        108.4491,
+        3.3422
+      ],
+      "tail": [
+        -51.5413,
+        116.0324,
+        3.3422
+      ]
+    },
+    {
+      "name": "rIndex1",
+      "parent": "rCarpal1",
+      "head": [
+        -56.4468,
+        103.0041,
+        5.2901
+      ],
+      "tail": [
+        -56.4468,
+        106.9412,
+        5.2901
+      ]
+    },
+    {
+      "name": "rIndex2",
+      "parent": "rIndex1",
+      "head": [
+        -58.9259,
+        99.9989,
+        5.8587
+      ],
+      "tail": [
+        -58.9259,
+        102.0867,
+        5.8587
+      ]
+    },
+    {
+      "name": "rIndex3",
+      "parent": "rIndex2",
+      "head": [
+        -60.2256,
+        98.3754,
+        6.0434
+      ],
+      "tail": [
+        -60.2256,
+        100.4632,
+        6.0434
+      ]
+    },
+    {
+      "name": "rCarpal2",
+      "parent": "rHand",
+      "head": [
+        -51.7403,
+        108.2764,
+        2.4598
+      ],
+      "tail": [
+        -51.7403,
+        115.7633,
+        2.4598
+      ]
+    },
+    {
+      "name": "rMid1",
+      "parent": "rCarpal2",
+      "head": [
+        -56.8706,
+        102.8805,
+        3.2466
+      ],
+      "tail": [
+        -56.8706,
+        107.233,
+        3.2466
+      ]
+    },
+    {
+      "name": "rMid2",
+      "parent": "rMid1",
+      "head": [
+        -59.8057,
+        99.6766,
+        3.4996
+      ],
+      "tail": [
+        -59.8057,
+        102.199,
+        3.4996
+      ]
+    },
+    {
+      "name": "rMid3",
+      "parent": "rMid2",
+      "head": [
+        -61.2869,
+        97.642,
+        3.6703
+      ],
+      "tail": [
+        -61.2869,
+        100.1644,
+        3.6703
+      ]
+    },
+    {
+      "name": "rCarpal3",
+      "parent": "rHand",
+      "head": [
+        -51.8098,
+        108.2366,
+        1.4653
+      ],
+      "tail": [
+        -51.8098,
+        115.1245,
+        1.4653
+      ]
+    },
+    {
+      "name": "rRing1",
+      "parent": "rCarpal3",
+      "head": [
+        -56.4881,
+        103.1822,
+        1.3666
+      ],
+      "tail": [
+        -56.4881,
+        107.208,
+        1.3666
+      ]
+    },
+    {
+      "name": "rRing2",
+      "parent": "rRing1",
+      "head": [
+        -59.0924,
+        100.1196,
+        1.154
+      ],
+      "tail": [
+        -59.0924,
+        102.3067,
+        1.154
+      ]
+    },
+    {
+      "name": "rRing3",
+      "parent": "rRing2",
+      "head": [
+        -60.488,
+        98.4382,
+        1.0604
+      ],
+      "tail": [
+        -60.488,
+        100.6254,
+        1.0604
+      ]
+    },
+    {
+      "name": "rCarpal4",
+      "parent": "rHand",
+      "head": [
+        -51.821,
+        108.256,
+        0.5514
+      ],
+      "tail": [
+        -51.821,
+        114.7537,
+        0.5514
+      ]
+    },
+    {
+      "name": "rPinky1",
+      "parent": "rCarpal4",
+      "head": [
+        -55.7071,
+        103.1928,
+        -0.666
+      ],
+      "tail": [
+        -55.7071,
+        105.9838,
+        -0.666
+      ]
+    },
+    {
+      "name": "rPinky2",
+      "parent": "rPinky1",
+      "head": [
+        -57.5279,
+        101.0978,
+        -0.9583
+      ],
+      "tail": [
+        -57.5279,
+        102.7824,
+        -0.9583
+      ]
+    },
+    {
+      "name": "rPinky3",
+      "parent": "rPinky2",
+      "head": [
+        -58.6306,
+        99.8388,
+        -1.15
+      ],
+      "tail": [
+        -58.6306,
+        101.5234,
+        -1.15
+      ]
+    },
+    {
+      "name": "neckLower",
+      "parent": "chestUpper",
+      "head": [
+        0.0,
+        154.33,
+        -3.98
+      ],
+      "tail": [
+        0.0,
+        158.1613,
+        -3.98
+      ]
+    },
+    {
+      "name": "neckUpper",
+      "parent": "neckLower",
+      "head": [
+        0.0,
+        157.61,
+        -2.0
+      ],
+      "tail": [
+        0.0,
+        162.5528,
+        -2.0
+      ]
+    },
+    {
+      "name": "head",
+      "parent": "neckUpper",
+      "head": [
+        0.0,
+        162.5502,
+        -1.8406
+      ],
+      "tail": [
+        0.0,
+        169.3359,
+        -1.8406
+      ]
+    },
+    {
+      "name": "upperTeeth",
+      "parent": "head",
+      "head": [
+        0.0,
+        162.6658,
+        5.9147
+      ],
+      "tail": [
+        0.0,
+        169.4515,
+        5.9147
+      ]
+    },
+    {
+      "name": "lowerJaw",
+      "parent": "head",
+      "head": [
+        0.0,
+        164.1132,
+        0.0942
+      ],
+      "tail": [
+        0.0,
+        167.1756,
+        0.0942
+      ]
+    },
+    {
+      "name": "lowerTeeth",
+      "parent": "lowerJaw",
+      "head": [
+        0.0,
+        161.5753,
+        5.6685
+      ],
+      "tail": [
+        0.0,
+        163.7672,
+        5.6685
+      ]
+    },
+    {
+      "name": "tongue01",
+      "parent": "lowerTeeth",
+      "head": [
+        0.0,
+        160.3393,
+        3.8583
+      ],
+      "tail": [
+        0.0,
+        161.6488,
+        3.8583
+      ]
+    },
+    {
+      "name": "tongue02",
+      "parent": "tongue01",
+      "head": [
+        0.0,
+        161.2002,
+        4.845
+      ],
+      "tail": [
+        0.0,
+        162.4196,
+        4.845
+      ]
+    },
+    {
+      "name": "tongue03",
+      "parent": "tongue02",
+      "head": [
+        0.0,
+        161.4243,
+        6.0436
+      ],
+      "tail": [
+        0.0,
+        162.5811,
+        6.0436
+      ]
+    },
+    {
+      "name": "tongue04",
+      "parent": "tongue03",
+      "head": [
+        0.0,
+        161.399,
+        7.2001
+      ],
+      "tail": [
+        0.0,
+        162.5558,
+        7.2001
+      ]
+    },
+    {
+      "name": "lowerFaceRig",
+      "parent": "lowerJaw",
+      "head": [
+        0.0,
+        164.1132,
+        0.0942
+      ],
+      "tail": [
+        0.0,
+        172.4766,
+        0.0942
+      ]
+    },
+    {
+      "name": "lNasolabialLower",
+      "parent": "lowerFaceRig",
+      "head": [
+        3.008,
+        159.6345,
+        6.5759
+      ],
+      "tail": [
+        3.008,
+        167.9979,
+        6.5759
+      ]
+    },
+    {
+      "name": "rNasolabialLower",
+      "parent": "lowerFaceRig",
+      "head": [
+        -3.008,
+        159.6345,
+        6.5759
+      ],
+      "tail": [
+        -3.008,
+        167.9979,
+        6.5759
+      ]
+    },
+    {
+      "name": "lNasolabialMouthCorner",
+      "parent": "lowerFaceRig",
+      "head": [
+        4.2467,
+        161.8622,
+        6.7818
+      ],
+      "tail": [
+        4.2467,
+        170.2256,
+        6.7818
+      ]
+    },
+    {
+      "name": "rNasolabialMouthCorner",
+      "parent": "lowerFaceRig",
+      "head": [
+        -4.2467,
+        161.8622,
+        6.7818
+      ],
+      "tail": [
+        -4.2467,
+        170.2256,
+        6.7818
+      ]
+    },
+    {
+      "name": "lLipCorner",
+      "parent": "lowerFaceRig",
+      "head": [
+        3.2568,
+        161.7079,
+        7.3316
+      ],
+      "tail": [
+        3.2568,
+        170.0713,
+        7.3316
+      ]
+    },
+    {
+      "name": "lLipLowerOuter",
+      "parent": "lowerFaceRig",
+      "head": [
+        2.1276,
+        161.1172,
+        8.1271
+      ],
+      "tail": [
+        2.1276,
+        169.4806,
+        8.1271
+      ]
+    },
+    {
+      "name": "lLipLowerInner",
+      "parent": "lowerFaceRig",
+      "head": [
+        1.0897,
+        160.9406,
+        8.398
+      ],
+      "tail": [
+        1.0897,
+        169.304,
+        8.398
+      ]
+    },
+    {
+      "name": "LipLowerMiddle",
+      "parent": "lowerFaceRig",
+      "head": [
+        0.0,
+        160.705,
+        8.6925
+      ],
+      "tail": [
+        0.0,
+        169.0684,
+        8.6925
+      ]
+    },
+    {
+      "name": "rLipLowerInner",
+      "parent": "lowerFaceRig",
+      "head": [
+        -1.0897,
+        160.9406,
+        8.398
+      ],
+      "tail": [
+        -1.0897,
+        169.304,
+        8.398
+      ]
+    },
+    {
+      "name": "rLipLowerOuter",
+      "parent": "lowerFaceRig",
+      "head": [
+        -2.1276,
+        161.1172,
+        8.1271
+      ],
+      "tail": [
+        -2.1276,
+        169.4806,
+        8.1271
+      ]
+    },
+    {
+      "name": "rLipCorner",
+      "parent": "lowerFaceRig",
+      "head": [
+        -3.2568,
+        161.7079,
+        7.3316
+      ],
+      "tail": [
+        -3.2568,
+        170.0713,
+        7.3316
+      ]
+    },
+    {
+      "name": "LipBelow",
+      "parent": "lowerFaceRig",
+      "head": [
+        0.0,
+        159.588,
+        8.4216
+      ],
+      "tail": [
+        0.0,
+        167.9514,
+        8.4216
+      ]
+    },
+    {
+      "name": "Chin",
+      "parent": "lowerFaceRig",
+      "head": [
+        0.0,
+        158.3418,
+        7.4461
+      ],
+      "tail": [
+        0.0,
+        166.7052,
+        7.4461
+      ]
+    },
+    {
+      "name": "lCheekLower",
+      "parent": "lowerFaceRig",
+      "head": [
+        5.4907,
+        162.0978,
+        5.1711
+      ],
+      "tail": [
+        5.4907,
+        170.4612,
+        5.1711
+      ]
+    },
+    {
+      "name": "rCheekLower",
+      "parent": "lowerFaceRig",
+      "head": [
+        -5.4907,
+        162.0978,
+        5.1711
+      ],
+      "tail": [
+        -5.4907,
+        170.4612,
+        5.1711
+      ]
+    },
+    {
+      "name": "BelowJaw",
+      "parent": "lowerFaceRig",
+      "head": [
+        0.0,
+        157.1052,
+        4.735
+      ],
+      "tail": [
+        0.0,
+        165.4686,
+        4.735
+      ]
+    },
+    {
+      "name": "lJawClench",
+      "parent": "lowerFaceRig",
+      "head": [
+        6.0708,
+        161.7958,
+        0.7882
+      ],
+      "tail": [
+        6.0708,
+        170.1592,
+        0.7882
+      ]
+    },
+    {
+      "name": "rJawClench",
+      "parent": "lowerFaceRig",
+      "head": [
+        -6.0708,
+        161.7958,
+        0.7882
+      ],
+      "tail": [
+        -6.0708,
+        170.1592,
+        0.7882
+      ]
+    },
+    {
+      "name": "upperFaceRig",
+      "parent": "head",
+      "head": [
+        0.0,
+        162.5502,
+        -1.8406
+      ],
+      "tail": [
+        0.0,
+        173.8063,
+        -1.8406
+      ]
+    },
+    {
+      "name": "rBrowInner",
+      "parent": "upperFaceRig",
+      "head": [
+        -1.95,
+        170.4,
+        8.75
+      ],
+      "tail": [
+        -1.95,
+        181.6561,
+        8.75
+      ]
+    },
+    {
+      "name": "rBrowMid",
+      "parent": "upperFaceRig",
+      "head": [
+        -3.8566,
+        170.6706,
+        8.5
+      ],
+      "tail": [
+        -3.8566,
+        181.9267,
+        8.5
+      ]
+    },
+    {
+      "name": "rBrowOuter",
+      "parent": "upperFaceRig",
+      "head": [
+        -5.4691,
+        170.0714,
+        7.25
+      ],
+      "tail": [
+        -5.4691,
+        181.3275,
+        7.25
+      ]
+    },
+    {
+      "name": "lBrowInner",
+      "parent": "upperFaceRig",
+      "head": [
+        1.95,
+        170.4,
+        8.75
+      ],
+      "tail": [
+        1.95,
+        181.6561,
+        8.75
+      ]
+    },
+    {
+      "name": "lBrowMid",
+      "parent": "upperFaceRig",
+      "head": [
+        3.8566,
+        170.6706,
+        8.5
+      ],
+      "tail": [
+        3.8566,
+        181.9267,
+        8.5
+      ]
+    },
+    {
+      "name": "lBrowOuter",
+      "parent": "upperFaceRig",
+      "head": [
+        5.4691,
+        170.0714,
+        7.25
+      ],
+      "tail": [
+        5.4691,
+        181.3275,
+        7.25
+      ]
+    },
+    {
+      "name": "CenterBrow",
+      "parent": "upperFaceRig",
+      "head": [
+        0.0,
+        170.31,
+        9.2241
+      ],
+      "tail": [
+        0.0,
+        181.5661,
+        9.2241
+      ]
+    },
+    {
+      "name": "MidNoseBridge",
+      "parent": "upperFaceRig",
+      "head": [
+        0.0,
+        168.34,
+        9.0
+      ],
+      "tail": [
+        0.0,
+        179.5961,
+        9.0
+      ]
+    },
+    {
+      "name": "lEyelidInner",
+      "parent": "upperFaceRig",
+      "head": [
+        3.2652,
+        168.6169,
+        6.2292
+      ],
+      "tail": [
+        3.2652,
+        179.873,
+        6.2292
+      ]
+    },
+    {
+      "name": "lEyelidUpperInner",
+      "parent": "upperFaceRig",
+      "head": [
+        3.2601,
+        168.635,
+        6.2436
+      ],
+      "tail": [
+        3.2601,
+        179.8911,
+        6.2436
+      ]
+    },
+    {
+      "name": "lEyelidUpper",
+      "parent": "upperFaceRig",
+      "head": [
+        3.2906,
+        168.635,
+        6.2436
+      ],
+      "tail": [
+        3.2906,
+        179.8911,
+        6.2436
+      ]
+    },
+    {
+      "name": "lEyelidUpperOuter",
+      "parent": "upperFaceRig",
+      "head": [
+        3.3198,
+        168.635,
+        6.2436
+      ],
+      "tail": [
+        3.3198,
+        179.8911,
+        6.2436
+      ]
+    },
+    {
+      "name": "lEyelidOuter",
+      "parent": "upperFaceRig",
+      "head": [
+        3.311,
+        168.6169,
+        6.23
+      ],
+      "tail": [
+        3.311,
+        179.873,
+        6.23
+      ]
+    },
+    {
+      "name": "lEyelidLowerOuter",
+      "parent": "upperFaceRig",
+      "head": [
+        3.3188,
+        168.601,
+        6.2423
+      ],
+      "tail": [
+        3.3188,
+        179.8571,
+        6.2423
+      ]
+    },
+    {
+      "name": "lEyelidLower",
+      "parent": "upperFaceRig",
+      "head": [
+        3.2906,
+        168.601,
+        6.2423
+      ],
+      "tail": [
+        3.2906,
+        179.8571,
+        6.2423
+      ]
+    },
+    {
+      "name": "lEyelidLowerInner",
+      "parent": "upperFaceRig",
+      "head": [
+        3.2609,
+        168.601,
+        6.2423
+      ],
+      "tail": [
+        3.2609,
+        179.8571,
+        6.2423
+      ]
+    },
+    {
+      "name": "rEyelidInner",
+      "parent": "upperFaceRig",
+      "head": [
+        -3.2652,
+        168.6169,
+        6.2292
+      ],
+      "tail": [
+        -3.2652,
+        179.873,
+        6.2292
+      ]
+    },
+    {
+      "name": "rEyelidUpperInner",
+      "parent": "upperFaceRig",
+      "head": [
+        -3.2601,
+        168.635,
+        6.2436
+      ],
+      "tail": [
+        -3.2601,
+        179.8911,
+        6.2436
+      ]
+    },
+    {
+      "name": "rEyelidUpper",
+      "parent": "upperFaceRig",
+      "head": [
+        -3.2906,
+        168.635,
+        6.2436
+      ],
+      "tail": [
+        -3.2906,
+        179.8911,
+        6.2436
+      ]
+    },
+    {
+      "name": "rEyelidUpperOuter",
+      "parent": "upperFaceRig",
+      "head": [
+        -3.3198,
+        168.635,
+        6.2436
+      ],
+      "tail": [
+        -3.3198,
+        179.8911,
+        6.2436
+      ]
+    },
+    {
+      "name": "rEyelidOuter",
+      "parent": "upperFaceRig",
+      "head": [
+        -3.311,
+        168.6169,
+        6.23
+      ],
+      "tail": [
+        -3.311,
+        179.873,
+        6.23
+      ]
+    },
+    {
+      "name": "rEyelidLowerOuter",
+      "parent": "upperFaceRig",
+      "head": [
+        -3.3188,
+        168.601,
+        6.2423
+      ],
+      "tail": [
+        -3.3188,
+        179.8571,
+        6.2423
+      ]
+    },
+    {
+      "name": "rEyelidLower",
+      "parent": "upperFaceRig",
+      "head": [
+        -3.2906,
+        168.601,
+        6.2423
+      ],
+      "tail": [
+        -3.2906,
+        179.8571,
+        6.2423
+      ]
+    },
+    {
+      "name": "rEyelidLowerInner",
+      "parent": "upperFaceRig",
+      "head": [
+        -3.2609,
+        168.601,
+        6.2423
+      ],
+      "tail": [
+        -3.2609,
+        179.8571,
+        6.2423
+      ]
+    },
+    {
+      "name": "lSquintInner",
+      "parent": "upperFaceRig",
+      "head": [
+        2.7382,
+        167.3127,
+        7.687
+      ],
+      "tail": [
+        2.7382,
+        178.5688,
+        7.687
+      ]
+    },
+    {
+      "name": "lSquintOuter",
+      "parent": "upperFaceRig",
+      "head": [
+        5.0603,
+        167.6247,
+        6.958
+      ],
+      "tail": [
+        5.0603,
+        178.8808,
+        6.958
+      ]
+    },
+    {
+      "name": "rSquintInner",
+      "parent": "upperFaceRig",
+      "head": [
+        -2.7382,
+        167.3127,
+        7.687
+      ],
+      "tail": [
+        -2.7382,
+        178.5688,
+        7.687
+      ]
+    },
+    {
+      "name": "rSquintOuter",
+      "parent": "upperFaceRig",
+      "head": [
+        -5.0603,
+        167.6247,
+        6.958
+      ],
+      "tail": [
+        -5.0603,
+        178.8808,
+        6.958
+      ]
+    },
+    {
+      "name": "lCheekUpper",
+      "parent": "upperFaceRig",
+      "head": [
+        5.464,
+        165.6674,
+        6.802
+      ],
+      "tail": [
+        5.464,
+        176.9235,
+        6.802
+      ]
+    },
+    {
+      "name": "rCheekUpper",
+      "parent": "upperFaceRig",
+      "head": [
+        -5.464,
+        165.6674,
+        6.802
+      ],
+      "tail": [
+        -5.464,
+        176.9235,
+        6.802
+      ]
+    },
+    {
+      "name": "Nose",
+      "parent": "upperFaceRig",
+      "head": [
+        0.0,
+        164.8733,
+        10.3531
+      ],
+      "tail": [
+        0.0,
+        176.1294,
+        10.3531
+      ]
+    },
+    {
+      "name": "lNostril",
+      "parent": "upperFaceRig",
+      "head": [
+        1.0907,
+        164.5528,
+        9.6085
+      ],
+      "tail": [
+        1.0907,
+        175.8089,
+        9.6085
+      ]
+    },
+    {
+      "name": "rNostril",
+      "parent": "upperFaceRig",
+      "head": [
+        -1.0907,
+        164.5528,
+        9.6085
+      ],
+      "tail": [
+        -1.0907,
+        175.8089,
+        9.6085
+      ]
+    },
+    {
+      "name": "lLipBelowNose",
+      "parent": "upperFaceRig",
+      "head": [
+        1.2585,
+        163.3366,
+        8.5933
+      ],
+      "tail": [
+        1.2585,
+        174.5927,
+        8.5933
+      ]
+    },
+    {
+      "name": "rLipBelowNose",
+      "parent": "upperFaceRig",
+      "head": [
+        -1.2585,
+        163.3366,
+        8.5933
+      ],
+      "tail": [
+        -1.2585,
+        174.5927,
+        8.5933
+      ]
+    },
+    {
+      "name": "lLipNasolabialCrease",
+      "parent": "upperFaceRig",
+      "head": [
+        2.5486,
+        162.8419,
+        8.5933
+      ],
+      "tail": [
+        2.5486,
+        174.098,
+        8.5933
+      ]
+    },
+    {
+      "name": "rLipNasolabialCrease",
+      "parent": "upperFaceRig",
+      "head": [
+        -2.5486,
+        162.8419,
+        8.5933
+      ],
+      "tail": [
+        -2.5486,
+        174.098,
+        8.5933
+      ]
+    },
+    {
+      "name": "lNasolabialUpper",
+      "parent": "upperFaceRig",
+      "head": [
+        1.6859,
+        166.3484,
+        8.5933
+      ],
+      "tail": [
+        1.6859,
+        177.6045,
+        8.5933
+      ]
+    },
+    {
+      "name": "rNasolabialUpper",
+      "parent": "upperFaceRig",
+      "head": [
+        -1.6859,
+        166.3484,
+        8.5933
+      ],
+      "tail": [
+        -1.6859,
+        177.6045,
+        8.5933
+      ]
+    },
+    {
+      "name": "lNasolabialMiddle",
+      "parent": "upperFaceRig",
+      "head": [
+        2.9282,
+        164.4825,
+        8.2296
+      ],
+      "tail": [
+        2.9282,
+        175.7386,
+        8.2296
+      ]
+    },
+    {
+      "name": "rNasolabialMiddle",
+      "parent": "upperFaceRig",
+      "head": [
+        -2.9282,
+        164.4825,
+        8.2296
+      ],
+      "tail": [
+        -2.9282,
+        175.7386,
+        8.2296
+      ]
+    },
+    {
+      "name": "LipUpperMiddle",
+      "parent": "upperFaceRig",
+      "head": [
+        0.0,
+        162.5266,
+        9.2116
+      ],
+      "tail": [
+        0.0,
+        173.7827,
+        9.2116
+      ]
+    },
+    {
+      "name": "lLipUpperOuter",
+      "parent": "upperFaceRig",
+      "head": [
+        2.1024,
+        162.0561,
+        8.5285
+      ],
+      "tail": [
+        2.1024,
+        173.3122,
+        8.5285
+      ]
+    },
+    {
+      "name": "lLipUpperInner",
+      "parent": "upperFaceRig",
+      "head": [
+        1.0936,
+        162.2439,
+        8.8288
+      ],
+      "tail": [
+        1.0936,
+        173.5,
+        8.8288
+      ]
+    },
+    {
+      "name": "rLipUpperInner",
+      "parent": "upperFaceRig",
+      "head": [
+        -1.0936,
+        162.2439,
+        8.8288
+      ],
+      "tail": [
+        -1.0936,
+        173.5,
+        8.8288
+      ]
+    },
+    {
+      "name": "rLipUpperOuter",
+      "parent": "upperFaceRig",
+      "head": [
+        -2.1024,
+        162.0561,
+        8.5285
+      ],
+      "tail": [
+        -2.1024,
+        173.3122,
+        8.5285
+      ]
+    },
+    {
+      "name": "lEye",
+      "parent": "head",
+      "head": [
+        3.2908,
+        168.6187,
+        6.2012
+      ],
+      "tail": [
+        3.2908,
+        175.4044,
+        6.2012
+      ]
+    },
+    {
+      "name": "rEye",
+      "parent": "head",
+      "head": [
+        -3.2908,
+        168.6187,
+        6.2012
+      ],
+      "tail": [
+        -3.2908,
+        175.4044,
+        6.2012
+      ]
+    },
+    {
+      "name": "lEar",
+      "parent": "head",
+      "head": [
+        6.8913,
+        166.6339,
+        -1.2819
+      ],
+      "tail": [
+        6.8913,
+        173.4196,
+        -1.2819
+      ]
+    },
+    {
+      "name": "rEar",
+      "parent": "head",
+      "head": [
+        -6.8913,
+        166.6339,
+        -1.2819
+      ],
+      "tail": [
+        -6.8913,
+        173.4196,
+        -1.2819
+      ]
+    },
+    {
+      "name": "lPectoral",
+      "parent": "chestLower",
+      "head": [
+        3.1218,
+        131.7603,
+        -7.4549
+      ],
+      "tail": [
+        3.1218,
+        144.7244,
+        -7.4549
+      ]
+    },
+    {
+      "name": "rPectoral",
+      "parent": "chestLower",
+      "head": [
+        -3.1218,
+        131.7603,
+        -7.4549
+      ],
+      "tail": [
+        -3.1218,
+        144.7244,
+        -7.4549
+      ]
+    }
+  ],
+  "material_slots": [
+    "EyeMoisture",
+    "Pupils",
+    "Teeth",
+    "Toenails",
+    "Irises",
+    "EyeSocket",
+    "Face",
+    "Mouth",
+    "Torso",
+    "Legs",
+    "Arms",
+    "Lips",
+    "Sclera",
+    "Fingernails",
+    "Cornea",
+    "Ears"
+  ]
+}

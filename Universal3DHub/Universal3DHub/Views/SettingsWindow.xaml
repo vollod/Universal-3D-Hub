@@ -1,0 +1,211 @@
+<Window x:Class="Universal3DHub.Views.SettingsWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Настройки Universal 3D Hub"
+        Width="780"
+        Height="640"
+        MinWidth="680"
+        MinHeight="520"
+        Background="{DynamicResource AppBgBrush}"
+        TextElement.Foreground="{DynamicResource PrimaryTextBrush}"
+        WindowStartupLocation="CenterOwner">
+    <Grid Margin="16">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="*" />
+            <RowDefinition Height="Auto" />
+        </Grid.RowDefinitions>
+
+        <TabControl Grid.Row="0" Background="{DynamicResource CardBgBrush}" BorderBrush="{DynamicResource BorderBrushToken}">
+            <!-- Вкладка 1: Программы, Тема и Workspace -->
+            <TabItem Header="Программы и Workspace">
+                <ScrollViewer VerticalScrollBarVisibility="Auto" Padding="14">
+                    <Grid>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="190" />
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="Auto" />
+                        </Grid.RowDefinitions>
+
+                        <TextBlock Grid.Row="0" Grid.Column="0" Text="Тема интерфейса" VerticalAlignment="Center" Margin="0,0,8,8" />
+                        <ComboBox Grid.Row="0" Grid.Column="1"
+                                  ItemsSource="{Binding AvailableThemes}"
+                                  DisplayMemberPath="Label"
+                                  SelectedValuePath="Mode"
+                                  SelectedValue="{Binding EditableSettings.ThemeMode}"
+                                  Margin="0,0,6,8" />
+
+                        <TextBlock Grid.Row="1" Grid.Column="0" Text="Рабочая папка (Workspace)" VerticalAlignment="Center" Margin="0,0,8,8" />
+                        <TextBox Grid.Row="1" Grid.Column="1" Text="{Binding EditableSettings.WorkspaceRoot}" Margin="0,0,6,8" />
+                        <Button Grid.Row="1" Grid.Column="2" Content="..." Command="{Binding BrowseFolderCommand}" CommandParameter="WorkspaceRoot" Margin="0,0,0,8" />
+
+                        <TextBlock Grid.Row="2" Grid.Column="0" Text="Папка скриптов (Scripts)" VerticalAlignment="Center" Margin="0,0,8,8" />
+                        <TextBox Grid.Row="2" Grid.Column="1" Text="{Binding EditableSettings.ScriptsDirectory}" Margin="0,0,6,8" />
+                        <Button Grid.Row="2" Grid.Column="2" Content="..." Command="{Binding BrowseFolderCommand}" CommandParameter="ScriptsDirectory" Margin="0,0,0,8" />
+
+                        <TextBlock Grid.Row="3" Grid.Column="0" Text="Файл bone_mapping.json" VerticalAlignment="Center" Margin="0,0,8,8" />
+                        <TextBox Grid.Row="3" Grid.Column="1" Text="{Binding EditableSettings.BoneMappingFilePath}" Margin="0,0,6,8" />
+                        <Button Grid.Row="3" Grid.Column="2" Content="..." Command="{Binding BrowseFileCommand}" CommandParameter="BoneMappingFilePath" Margin="0,0,0,8" />
+
+                        <TextBlock Grid.Row="4" Grid.Column="0" Text="DAZStudio.exe" VerticalAlignment="Center" Margin="0,0,8,8" />
+                        <TextBox Grid.Row="4" Grid.Column="1" Text="{Binding EditableSettings.DazExePath}" Margin="0,0,6,8" />
+                        <Button Grid.Row="4" Grid.Column="2" Content="..." Command="{Binding BrowseFileCommand}" CommandParameter="DazExePath" Margin="0,0,0,8" />
+
+                        <TextBlock Grid.Row="5" Grid.Column="0" Text="blender.exe" VerticalAlignment="Center" Margin="0,0,8,8" />
+                        <TextBox Grid.Row="5" Grid.Column="1" Text="{Binding EditableSettings.BlenderExePath}" Margin="0,0,6,8" />
+                        <Button Grid.Row="5" Grid.Column="2" Content="..." Command="{Binding BrowseFileCommand}" CommandParameter="BlenderExePath" Margin="0,0,0,8" />
+
+                        <TextBlock Grid.Row="6" Grid.Column="0" Text="3dsmax.exe (GUI)" VerticalAlignment="Center" Margin="0,0,8,8" />
+                        <TextBox Grid.Row="6" Grid.Column="1" Text="{Binding EditableSettings.MaxExePath}" Margin="0,0,6,8" />
+                        <Button Grid.Row="6" Grid.Column="2" Content="..." Command="{Binding BrowseFileCommand}" CommandParameter="MaxExePath" Margin="0,0,0,8" />
+
+                        <TextBlock Grid.Row="7" Grid.Column="0" Text="3dsmaxbatch.exe (CLI)" VerticalAlignment="Center" Margin="0,0,8,8" />
+                        <TextBox Grid.Row="7" Grid.Column="1" Text="{Binding EditableSettings.MaxBatchExePath}" Margin="0,0,6,8" />
+                        <Button Grid.Row="7" Grid.Column="2" Content="..." Command="{Binding BrowseFileCommand}" CommandParameter="MaxBatchExePath" Margin="0,0,0,8" />
+
+                        <TextBlock Grid.Row="8" Grid.Column="0" Text="Проекты inZOI ModKit" VerticalAlignment="Center" Margin="0,0,8,8" />
+                        <TextBox Grid.Row="8" Grid.Column="1" Text="{Binding EditableSettings.ModKitProjectsDir}" Margin="0,0,6,8" />
+                        <Button Grid.Row="8" Grid.Column="2" Content="..." Command="{Binding BrowseFolderCommand}" CommandParameter="ModKitProjectsDir" Margin="0,0,0,8" />
+                    </Grid>
+                </ScrollViewer>
+            </TabItem>
+
+            <!-- Вкладка 2: Эталонные меши Zoi и Риггинг -->
+            <TabItem Header="Эталонные меши Zoi и Риггинг">
+                <ScrollViewer VerticalScrollBarVisibility="Auto" Padding="14">
+                    <StackPanel>
+                        <TextBlock Text="Эталонные FBX Zoi для автоподгонки одежды и переноса весов (Этап 3)" FontWeight="SemiBold" Margin="0,0,0,10" />
+                        <Grid Margin="0,0,0,16">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="190" />
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <Grid.RowDefinitions>
+                                <RowDefinition Height="Auto" />
+                                <RowDefinition Height="Auto" />
+                                <RowDefinition Height="Auto" />
+                            </Grid.RowDefinitions>
+
+                            <TextBlock Grid.Row="0" Grid.Column="0" Text="Женское тело Zoi (FBX)" VerticalAlignment="Center" Margin="0,0,8,8" />
+                            <TextBox Grid.Row="0" Grid.Column="1" Text="{Binding EditableSettings.ZoiFemaleBodyFbxPath}" Margin="0,0,6,8" />
+                            <Button Grid.Row="0" Grid.Column="2" Content="..." Command="{Binding BrowseFileCommand}" CommandParameter="ZoiFemaleBodyFbxPath" Margin="0,0,0,8" />
+
+                            <TextBlock Grid.Row="1" Grid.Column="0" Text="Мужское тело Zoi (FBX)" VerticalAlignment="Center" Margin="0,0,8,8" />
+                            <TextBox Grid.Row="1" Grid.Column="1" Text="{Binding EditableSettings.ZoiMaleBodyFbxPath}" Margin="0,0,6,8" />
+                            <Button Grid.Row="1" Grid.Column="2" Content="..." Command="{Binding BrowseFileCommand}" CommandParameter="ZoiMaleBodyFbxPath" Margin="0,0,0,8" />
+
+                            <TextBlock Grid.Row="2" Grid.Column="0" Text="Базовый скелет Zoi (FBX)" VerticalAlignment="Center" Margin="0,0,8,8" />
+                            <TextBox Grid.Row="2" Grid.Column="1" Text="{Binding EditableSettings.ZoiBaseSkeletonFbxPath}" Margin="0,0,6,8" />
+                            <Button Grid.Row="2" Grid.Column="2" Content="..." Command="{Binding BrowseFileCommand}" CommandParameter="ZoiBaseSkeletonFbxPath" Margin="0,0,0,8" />
+                        </Grid>
+
+                        <TextBlock Text="Правила переноса костей и весов" FontWeight="SemiBold" Margin="0,0,0,10" />
+                        <CheckBox Content="Принудительно сливать Twist в родителя (для простых моделей; иначе перенос 1:1)"
+                                  IsChecked="{Binding EditableSettings.ForceMergeTwistToParent}"
+                                  Margin="0,0,0,8" />
+                        <CheckBox Content="Сохранять грудные кости 1:1 (clavicle_pec_l/r; по умолчанию слияние в spine_05)"
+                                  IsChecked="{Binding EditableSettings.PreservePectoralBones}"
+                                  Margin="0,0,0,8" />
+                        <CheckBox Content="Авто-конвертация текстур в PBR UE5 (T_*_D, DirectX _N с инверсией Y, упаковка _ORM)"
+                                  IsChecked="{Binding EditableSettings.AutoConvertTexturesToUe5Pbr}"
+                                  Margin="0,0,0,14" />
+
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="220" />
+                                <ColumnDefinition Width="100" />
+                            </Grid.ColumnDefinitions>
+                            <Grid.RowDefinitions>
+                                <RowDefinition Height="Auto" />
+                                <RowDefinition Height="Auto" />
+                            </Grid.RowDefinitions>
+                            <TextBlock Grid.Row="0" Grid.Column="0" Text="Макс. влияний на вершину (UE5)" VerticalAlignment="Center" Margin="0,0,8,8" />
+                            <TextBox Grid.Row="0" Grid.Column="1" Text="{Binding EditableSettings.MaxBoneInfluencesPerVertex}" Margin="0,0,0,8" />
+
+                            <TextBlock Grid.Row="1" Grid.Column="0" Text="Целевой FPS анимаций" VerticalAlignment="Center" Margin="0,0,8,8" />
+                            <TextBox Grid.Row="1" Grid.Column="1" Text="{Binding EditableSettings.TargetAnimationFps}" Margin="0,0,0,8" />
+                        </Grid>
+                    </StackPanel>
+                </ScrollViewer>
+            </TabItem>
+
+            <!-- Вкладка 3: Локальный ИИ и VRAM -->
+            <TabItem Header="Локальный ИИ и VRAM">
+                <ScrollViewer VerticalScrollBarVisibility="Auto" Padding="14">
+                    <StackPanel>
+                        <Grid Margin="0,0,0,12">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="210" />
+                                <ColumnDefinition Width="*" />
+                            </Grid.ColumnDefinitions>
+                            <Grid.RowDefinitions>
+                                <RowDefinition Height="Auto" />
+                                <RowDefinition Height="Auto" />
+                                <RowDefinition Height="Auto" />
+                                <RowDefinition Height="Auto" />
+                                <RowDefinition Height="Auto" />
+                                <RowDefinition Height="Auto" />
+                                <RowDefinition Height="Auto" />
+                                <RowDefinition Height="Auto" />
+                                <RowDefinition Height="Auto" />
+                            </Grid.RowDefinitions>
+
+                            <TextBlock Grid.Row="0" Grid.Column="0" Text="Base URL (OpenAI-compatible)" VerticalAlignment="Center" Margin="0,0,8,8" />
+                            <TextBox Grid.Row="0" Grid.Column="1" Text="{Binding EditableSettings.LocalAiBaseUrl}" Margin="0,0,0,8" />
+
+                            <TextBlock Grid.Row="1" Grid.Column="0" Text="Текстовая модель (bpy/pymxs)" VerticalAlignment="Center" Margin="0,0,8,8" />
+                            <TextBox Grid.Row="1" Grid.Column="1" Text="{Binding EditableSettings.TextModelName}" Margin="0,0,0,8" />
+
+                            <TextBlock Grid.Row="2" Grid.Column="0" Text="VLM модель (анализ рендеров)" VerticalAlignment="Center" Margin="0,0,8,8" />
+                            <TextBox Grid.Row="2" Grid.Column="1" Text="{Binding EditableSettings.VlmModelName}" Margin="0,0,0,8" />
+
+                            <TextBlock Grid.Row="3" Grid.Column="0" Text="API Key (опционально)" VerticalAlignment="Center" Margin="0,0,8,8" />
+                            <TextBox Grid.Row="3" Grid.Column="1" Text="{Binding EditableSettings.LocalAiApiKey}" Margin="0,0,0,8" />
+
+                            <TextBlock Grid.Row="4" Grid.Column="0" Text="Custom VRAM Unload URL" VerticalAlignment="Center" Margin="0,0,8,8" />
+                            <TextBox Grid.Row="4" Grid.Column="1" Text="{Binding EditableSettings.CustomUnloadEndpointUrl}" Margin="0,0,0,8" />
+
+                            <TextBlock Grid.Row="5" Grid.Column="0" Text="Таймаут запроса (сек.)" VerticalAlignment="Center" Margin="0,0,8,8" />
+                            <TextBox Grid.Row="5" Grid.Column="1" Text="{Binding EditableSettings.AiTimeoutSeconds}" Margin="0,0,0,8" />
+
+                            <TextBlock Grid.Row="6" Grid.Column="0" Text="Повторов при сбое JSON" VerticalAlignment="Center" Margin="0,0,8,8" />
+                            <TextBox Grid.Row="6" Grid.Column="1" Text="{Binding EditableSettings.MaxAiRetries}" Margin="0,0,0,8" />
+
+                            <TextBlock Grid.Row="7" Grid.Column="0" Text="Blender Live Bridge Port" VerticalAlignment="Center" Margin="0,0,8,8" />
+                            <TextBox Grid.Row="7" Grid.Column="1" Text="{Binding EditableSettings.BlenderLivePort}" Margin="0,0,0,8" />
+
+                            <TextBlock Grid.Row="8" Grid.Column="0" Text="3ds Max Live Bridge Port" VerticalAlignment="Center" Margin="0,0,8,8" />
+                            <TextBox Grid.Row="8" Grid.Column="1" Text="{Binding EditableSettings.MaxLivePort}" Margin="0,0,0,8" />
+                        </Grid>
+
+                        <CheckBox Content="Выгружать ИИ-модель из VRAM перед запуском тяжелых 3D-шагов (Blender / 3ds Max / ModKit)"
+                                  IsChecked="{Binding EditableSettings.UnloadModelBeforeHeavy3DStep}"
+                                  Margin="0,0,0,14" />
+
+                        <StackPanel Orientation="Horizontal">
+                            <Button Content="Проверить подключение ИИ" Command="{Binding TestAiConnectionCommand}" Margin="0,0,10,0" />
+                            <TextBlock Text="{Binding AiTestResult}" VerticalAlignment="Center" Foreground="{DynamicResource BodyTextBrush}" />
+                        </StackPanel>
+                    </StackPanel>
+                </ScrollViewer>
+            </TabItem>
+        </TabControl>
+
+        <!-- Кнопки диалога -->
+        <StackPanel Grid.Row="1" Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,12,0,0">
+            <Button Content="Отмена" IsCancel="True" Margin="0,0,8,0" />
+            <Button Content="Сохранить" IsDefault="True" Click="OnSaveClick" Background="#2563EB" Foreground="#FFFFFF" BorderBrush="#2563EB" FontWeight="SemiBold" />
+        </StackPanel>
+    </Grid>
+</Window>

@@ -1,0 +1,89 @@
+export interface RawBone {
+  name: string;
+  parent: string | null;
+  head: [number, number, number];
+  tail: [number, number, number];
+}
+
+export interface RawSkeletonSpec {
+  source: string;
+  armature_name: string;
+  bone_count: number;
+  bones: RawBone[];
+  material_slots: string[];
+}
+
+export interface PrimaryPair {
+  daz: string;
+  inzoi: string;
+  category: string;
+  notes: string;
+}
+
+export interface WeightMergeRule {
+  targetBone: string;
+  category: string;
+  reason: string;
+}
+
+export interface BoneMappingData {
+  schemaVersion: string;
+  sourceSkeleton: string;
+  targetSkeleton: string;
+  sourceBoneCount: number;
+  targetBoneCount: number;
+  coordinateSystem: {
+    daz: {
+      upAxis: string;
+      forwardAxis: string;
+      leftAxis: string;
+      units: string;
+      armatureName: string;
+      rootBone: string;
+    };
+    inzoi: {
+      upAxis: string;
+      forwardAxis: string;
+      leftAxis: string;
+      units: string;
+      armatureName: string;
+      rootBone: string;
+      pelvisHeightCm: number;
+      headHeightCm: number;
+    };
+    toModKitAxisRotationDeg: { x: number; y: number; z: number };
+    toDazAxisRotationDeg: { x: number; y: number; z: number };
+    uniformHeightScaleToModKit: number;
+    uniformHeightScaleToDaz: number;
+  };
+  referencePoseDelta: {
+    dazPose: string;
+    inzoiPose: string;
+    upperArmDownFromHorizontalDeg: { daz: number; inzoi: number; deltaToModKit: number };
+    elbowForwardBendDeg: { daz: number; inzoi: number; deltaToModKit: number };
+    thighOutwardSplayDeg: { daz: number; inzoi: number; deltaToModKit: number };
+  };
+  animationRootMapping: {
+    dazRootMotionBone: string;
+    inzoiRootBone: string;
+    inzoiPelvisBone: string;
+    note: string;
+  };
+  primaryPairs: PrimaryPair[];
+  toModKit: {
+    directBoneMap: Record<string, string>;
+    weightMergeRules: Record<string, WeightMergeRule>;
+    optionalStripTwistToParent: Record<string, string>;
+    optionalPreservePectoralMap?: Record<string, string>;
+    preserveZeroWeightBonesInHierarchy: string[];
+    maxBoneInfluencesPerVertex: number;
+    unmappedPolicy: string;
+  };
+  toDaz: {
+    directBoneMap: Record<string, string>;
+    weightMergeRules: Record<string, WeightMergeRule>;
+    nonDeformingUtilityBones: string[];
+    utilityBoneFallback: Record<string, string>;
+    unmappedPolicy: string;
+  };
+}

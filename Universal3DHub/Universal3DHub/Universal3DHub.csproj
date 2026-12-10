@@ -1,0 +1,23 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net9.0-windows</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <UseWPF>true</UseWPF>
+    <PlatformTarget>x64</PlatformTarget>
+    <RuntimeIdentifier>win-x64</RuntimeIdentifier>
+    <AssemblyName>Universal3DHub</AssemblyName>
+    <RootNamespace>Universal3DHub</RootNamespace>
+    <ApplicationTitle>Universal 3D Hub</ApplicationTitle>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <None Include="..\..\bone_mapping.json" Link="bone_mapping.json" CopyToOutputDirectory="PreserveNewest" Condition="Exists('..\..\bone_mapping.json')" />
+    <None Include="..\..\bone_mapping_spec.md" Link="bone_mapping_spec.md" CopyToOutputDirectory="PreserveNewest" Condition="Exists('..\..\bone_mapping_spec.md')" />
+    <None Include="..\..\Scripts\**\*" Link="Scripts\%(RecursiveDir)%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" Condition="Exists('..\..\Scripts')" />
+    <None Include="..\..\Docs\**\*" Link="Docs\%(RecursiveDir)%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" Condition="Exists('..\..\Docs')" />
+  </ItemGroup>
+
+</Project>

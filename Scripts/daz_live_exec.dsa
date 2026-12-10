@@ -1,0 +1,152 @@
+// Universal 3D Hub — Live Command Executor for DAZ Studio (Этап 4)
+//
+// Как работает:
+// - Читает команду из %LOCALAPPDATA%/Universal3DHub/LiveBridge/daz_command.json
+// - Оборачивает выполнение в beginUndo() / acceptUndo("Universal3DHub AI") (cancelUndo при ошибке)
+// - Записывает результат и stdout/ошибки в daz_result.json
+// - Если запущен в интерактивном режиме из DAZ Studio без ожидающей команды,
+//   открывает компактное окно "Live Watch" на таймере (DzTimer) с пульсом daz_heartbeat.txt,
+//   чтобы команды из AI-Копилота исполнялись мгновенно без перезапуска DAZ Studio.
+
+(function () {
+
+    function getBridgeDir() {
+        var sLocalApp = (typeof System !== "undefined" && typeof System.getenv === "function")
+            ? (System.getenv("LOCALAPPDATA") || "")
+            : "";
+        if (!sLocalApp) {
+            return "";
+        }
+        var sDir = sLocalApp + "/Universal3DHub/LiveBridge";
+        var oDir = new DzDir(sDir);
+        if (!oDir.exists()) {
+            oDir.mkpath(sDir);
+        }
+        return sDir;
+    }
+
+    function readJsonFile(sPath) {
+        var oFile = new DzFile(sPath);
+        if (!oFile.open(DzFile.ReadOnly)) return null;
+        var sText = oFile.read();
+        oFile.close();
+        try {
+            return JSON.parse(sText);
+        } catch (e) {
+            return null;
+        }
+    }
+
+    function writeJsonFile(sPath, oData) {
+        var oFile = new DzFile(sPath);
+        if (!oFile.open(DzFile.WriteOnly)) return false;
+        oFile.write(JSON.stringify(oData, null, 2));
+        oFile.close();
+        return true;
+    }
+
+    function writeHeartbeat(sBridgeDir) {
+        var oFile = new DzFile(sBridgeDir + "/daz_heartbeat.txt");
+        if (oFile.open(DzFile.WriteOnly)) {
+            oFile.write(String(Date.now()));
+            oFile.close();
+        }
+    }
+
+    function executePendingCommand(sBridgeDir) {
+        var sCmdPath = sBridgeDir + "/daz_command.json";
+        var oInfo = new DzFileInfo(sCmdPath);
+        if (!oInfo.exists()) {
+            return false;
+        }
+
+        var oPayload = readJsonFile(sCmdPath);
+        // Удаляем файл команды сразу, чтобы избежать повторного запуска
+        var oDel = new DzFile(sCmdPath);
+        oDel.remove();
+
+        if (!oPayload || !oPayload.code) {
+            return false;
+        }
+
+        var aLogs = [];
+        var oRes = {
+            id: oPayload.id || "",
+            ok: true,
+            output: "",
+            error: ""
+        };
+
+        var hubPrint = function (msg) {
+            aLogs.push(String(msg));
+            print("[DAZ Live] " + String(msg));
+        };
+
+        // Обязательный шаг Undo перед выполнением AI-скрипта
+        beginUndo();
+        try {
+            var fn = new Function("hubPrint", "Scene", "App", String(oPayload.code));
+            fn(hubPrint, Scene, App);
+            acceptUndo("Universal3DHub AI Command");
+            oRes.output = aLogs.join("\n");
+            if (!oRes.output) {
+                oRes.output = "Скрипт DAZ выполнен успешно (Undo сохранен).";
+            }
+        } catch (err) {
+            cancelUndo();
+            oRes.ok = false;
+            oRes.output = aLogs.join("\n");
+            oRes.error = String(err);
+        }
+
+        writeJsonFile(sBridgeDir + "/daz_result.json", oRes);
+        return true;
+    }
+
+    function runInteractiveWatchDialog(sBridgeDir) {
+        var oDlg = new DzBasicDialog();
+        oDlg.caption = "Universal 3D Hub — DAZ Live Bridge";
+
+        var oLabel = new DzLabel(oDlg);
+        oLabel.text = "Live Watch активен.\nОжидание команд из AI-Копилота (каждые 500 мс)...\nНе закрывайте окно, пока работаете в режиме Live.";
+        oDlg.addWidget(oLabel);
+
+        var oStatus = new DzLabel(oDlg);
+        oStatus.text = "Выполнено команд: 0";
+        oDlg.addWidget(oStatus);
+
+        var nCount = 0;
+        var oTimer = new DzTimer();
+        oTimer.interval = 500;
+        oTimer.timeout.connect(function () {
+            writeHeartbeat(sBridgeDir);
+            if (executePendingCommand(sBridgeDir)) {
+                nCount++;
+                oStatus.text = "Выполнено команд: " + nCount + " (последняя в " + (new Date()).toLocaleTimeString() + ")";
+            }
+        });
+
+        writeHeartbeat(sBridgeDir);
+        oTimer.start();
+        oDlg.exec();
+        oTimer.stop();
+    }
+
+    function main() {
+        var sBridgeDir = getBridgeDir();
+        if (!sBridgeDir) {
+            print("ERROR: LOCALAPPDATA not available for daz_live_exec.dsa.");
+            return;
+        }
+
+        // Если команда уже лежит в очереди — выполняем сразу (CLI или одиночный вызов)
+        if (executePendingCommand(sBridgeDir)) {
+            return;
+        }
+
+        // Иначе запускаем интерактивное окно Live Watch с DzTimer
+        runInteractiveWatchDialog(sBridgeDir);
+    }
+
+    main();
+})();

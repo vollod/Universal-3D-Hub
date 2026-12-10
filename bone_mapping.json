@@ -1,0 +1,2900 @@
+{
+  "schemaVersion": "1.1.0",
+  "sourceSkeleton": "Genesis8Female",
+  "targetSkeleton": "InzoiBase",
+  "sourceBoneCount": 170,
+  "targetBoneCount": 363,
+  "coordinateSystem": {
+    "daz": {
+      "upAxis": "+Y",
+      "forwardAxis": "+Z",
+      "leftAxis": "+X",
+      "units": "cm",
+      "armatureName": "Genesis8Female",
+      "rootBone": "hip"
+    },
+    "inzoi": {
+      "upAxis": "+Z",
+      "forwardAxis": "-Y",
+      "leftAxis": "+X",
+      "units": "cm",
+      "armatureName": "root",
+      "rootBone": "root",
+      "pelvisHeightCm": 93.9788,
+      "headHeightCm": 153.4474
+    },
+    "toModKitAxisRotationDeg": {
+      "x": 90.0,
+      "y": 0.0,
+      "z": 0.0
+    },
+    "toDazAxisRotationDeg": {
+      "x": -90.0,
+      "y": 0.0,
+      "z": 0.0
+    },
+    "uniformHeightScaleToModKit": 0.944,
+    "uniformHeightScaleToDaz": 1.0593
+  },
+  "referencePoseDelta": {
+    "dazPose": "A-Pose",
+    "inzoiPose": "A-Pose",
+    "upperArmDownFromHorizontalDeg": {
+      "daz": -48.07,
+      "inzoi": -49.97,
+      "deltaToModKit": -1.9
+    },
+    "elbowForwardBendDeg": {
+      "daz": 16.14,
+      "inzoi": 35.92,
+      "deltaToModKit": 19.78
+    },
+    "thighOutwardSplayDeg": {
+      "daz": 7.94,
+      "inzoi": 2.5,
+      "deltaToModKit": -5.45
+    }
+  },
+  "animationRootMapping": {
+    "dazRootMotionBone": "hip",
+    "inzoiRootBone": "root",
+    "inzoiPelvisBone": "pelvis",
+    "note": "In animation retargeting, DAZ hip global translation/rotation maps to InzoiBase pelvis (while InzoiBase root stays at 0,0,0 unless root motion is baked)."
+  },
+  "primaryPairs": [
+    {
+      "daz": "pelvis",
+      "inzoi": "pelvis",
+      "category": "torso",
+      "notes": "Skin weights on pelvis; see animationRootMapping for DAZ hip <-> inZOI pelvis root motion"
+    },
+    {
+      "daz": "abdomenLower",
+      "inzoi": "spine_01",
+      "category": "torso",
+      "notes": "Lower abdomen"
+    },
+    {
+      "daz": "abdomenUpper",
+      "inzoi": "spine_03",
+      "category": "torso",
+      "notes": "Upper abdomen"
+    },
+    {
+      "daz": "chestLower",
+      "inzoi": "spine_04",
+      "category": "torso",
+      "notes": "Lower chest"
+    },
+    {
+      "daz": "chestUpper",
+      "inzoi": "spine_05",
+      "category": "torso",
+      "notes": "Upper chest"
+    },
+    {
+      "daz": "neckLower",
+      "inzoi": "neck_01",
+      "category": "head_neck",
+      "notes": "Lower neck"
+    },
+    {
+      "daz": "neckUpper",
+      "inzoi": "neck_02",
+      "category": "head_neck",
+      "notes": "Upper neck"
+    },
+    {
+      "daz": "head",
+      "inzoi": "head",
+      "category": "head_neck",
+      "notes": "Head (receives all DAZ facial/eye/mouth/ear weights in ToModKit)"
+    },
+    {
+      "daz": "lCollar",
+      "inzoi": "clavicle_l",
+      "category": "arm",
+      "notes": "Left clavicle"
+    },
+    {
+      "daz": "lShldrBend",
+      "inzoi": "upperarm_l",
+      "category": "arm",
+      "notes": "Left upper arm bend"
+    },
+    {
+      "daz": "lShldrTwist",
+      "inzoi": "upperarm_twist_02_l",
+      "category": "arm_twist",
+      "notes": "Left upper arm twist (1:1 default)"
+    },
+    {
+      "daz": "lForearmBend",
+      "inzoi": "lowerarm_l",
+      "category": "arm",
+      "notes": "Left forearm bend"
+    },
+    {
+      "daz": "lForearmTwist",
+      "inzoi": "lowerarm_twist_01_l",
+      "category": "arm_twist",
+      "notes": "Left forearm twist (1:1 default, distal near wrist)"
+    },
+    {
+      "daz": "lHand",
+      "inzoi": "hand_l",
+      "category": "hand",
+      "notes": "Left hand"
+    },
+    {
+      "daz": "lThumb1",
+      "inzoi": "thumb_01_l",
+      "category": "finger",
+      "notes": "Left thumb 1"
+    },
+    {
+      "daz": "lThumb2",
+      "inzoi": "thumb_02_l",
+      "category": "finger",
+      "notes": "Left thumb 2"
+    },
+    {
+      "daz": "lThumb3",
+      "inzoi": "thumb_03_l",
+      "category": "finger",
+      "notes": "Left thumb 3"
+    },
+    {
+      "daz": "lCarpal1",
+      "inzoi": "index_metacarpal_l",
+      "category": "hand_carpal",
+      "notes": "Left index metacarpal"
+    },
+    {
+      "daz": "lIndex1",
+      "inzoi": "index_01_l",
+      "category": "finger",
+      "notes": "Left index 1"
+    },
+    {
+      "daz": "lIndex2",
+      "inzoi": "index_02_l",
+      "category": "finger",
+      "notes": "Left index 2"
+    },
+    {
+      "daz": "lIndex3",
+      "inzoi": "index_03_l",
+      "category": "finger",
+      "notes": "Left index 3"
+    },
+    {
+      "daz": "lCarpal2",
+      "inzoi": "middle_metacarpal_l",
+      "category": "hand_carpal",
+      "notes": "Left middle metacarpal"
+    },
+    {
+      "daz": "lMid1",
+      "inzoi": "middle_01_l",
+      "category": "finger",
+      "notes": "Left middle 1"
+    },
+    {
+      "daz": "lMid2",
+      "inzoi": "middle_02_l",
+      "category": "finger",
+      "notes": "Left middle 2"
+    },
+    {
+      "daz": "lMid3",
+      "inzoi": "middle_03_l",
+      "category": "finger",
+      "notes": "Left middle 3"
+    },
+    {
+      "daz": "lCarpal3",
+      "inzoi": "ring_metacarpal_l",
+      "category": "hand_carpal",
+      "notes": "Left ring metacarpal"
+    },
+    {
+      "daz": "lRing1",
+      "inzoi": "ring_01_l",
+      "category": "finger",
+      "notes": "Left ring 1"
+    },
+    {
+      "daz": "lRing2",
+      "inzoi": "ring_02_l",
+      "category": "finger",
+      "notes": "Left ring 2"
+    },
+    {
+      "daz": "lRing3",
+      "inzoi": "ring_03_l",
+      "category": "finger",
+      "notes": "Left ring 3"
+    },
+    {
+      "daz": "lCarpal4",
+      "inzoi": "pinky_metacarpal_l",
+      "category": "hand_carpal",
+      "notes": "Left pinky metacarpal"
+    },
+    {
+      "daz": "lPinky1",
+      "inzoi": "pinky_01_l",
+      "category": "finger",
+      "notes": "Left pinky 1"
+    },
+    {
+      "daz": "lPinky2",
+      "inzoi": "pinky_02_l",
+      "category": "finger",
+      "notes": "Left pinky 2"
+    },
+    {
+      "daz": "lPinky3",
+      "inzoi": "pinky_03_l",
+      "category": "finger",
+      "notes": "Left pinky 3"
+    },
+    {
+      "daz": "lThighBend",
+      "inzoi": "thigh_l",
+      "category": "leg",
+      "notes": "Left thigh bend"
+    },
+    {
+      "daz": "lThighTwist",
+      "inzoi": "thigh_twist_02_l",
+      "category": "leg_twist",
+      "notes": "Left thigh twist (1:1 default)"
+    },
+    {
+      "daz": "lShin",
+      "inzoi": "calf_l",
+      "category": "leg",
+      "notes": "Left shin / calf"
+    },
+    {
+      "daz": "lFoot",
+      "inzoi": "foot_l",
+      "category": "foot",
+      "notes": "Left foot / ankle"
+    },
+    {
+      "daz": "lToe",
+      "inzoi": "ball_l",
+      "category": "foot",
+      "notes": "Left ball of foot"
+    },
+    {
+      "daz": "lBigToe",
+      "inzoi": "bigtoe_01_l",
+      "category": "toe",
+      "notes": "Left big toe 1"
+    },
+    {
+      "daz": "lBigToe_2",
+      "inzoi": "bigtoe_02_l",
+      "category": "toe",
+      "notes": "Left big toe 2"
+    },
+    {
+      "daz": "lSmallToe1",
+      "inzoi": "indextoe_01_l",
+      "category": "toe",
+      "notes": "Left index toe 1"
+    },
+    {
+      "daz": "lSmallToe1_2",
+      "inzoi": "indextoe_02_l",
+      "category": "toe",
+      "notes": "Left index toe 2"
+    },
+    {
+      "daz": "lSmallToe2",
+      "inzoi": "middletoe_01_l",
+      "category": "toe",
+      "notes": "Left middle toe 1"
+    },
+    {
+      "daz": "lSmallToe2_2",
+      "inzoi": "middletoe_02_l",
+      "category": "toe",
+      "notes": "Left middle toe 2"
+    },
+    {
+      "daz": "lSmallToe3",
+      "inzoi": "ringtoe_01_l",
+      "category": "toe",
+      "notes": "Left ring toe 1"
+    },
+    {
+      "daz": "lSmallToe3_2",
+      "inzoi": "ringtoe_02_l",
+      "category": "toe",
+      "notes": "Left ring toe 2"
+    },
+    {
+      "daz": "lSmallToe4",
+      "inzoi": "littletoe_01_l",
+      "category": "toe",
+      "notes": "Left little toe 1"
+    },
+    {
+      "daz": "lSmallToe4_2",
+      "inzoi": "littletoe_02_l",
+      "category": "toe",
+      "notes": "Left little toe 2"
+    },
+    {
+      "daz": "rCollar",
+      "inzoi": "clavicle_r",
+      "category": "arm",
+      "notes": "Right clavicle"
+    },
+    {
+      "daz": "rShldrBend",
+      "inzoi": "upperarm_r",
+      "category": "arm",
+      "notes": "Right upper arm bend"
+    },
+    {
+      "daz": "rShldrTwist",
+      "inzoi": "upperarm_twist_02_r",
+      "category": "arm_twist",
+      "notes": "Right upper arm twist (1:1 default)"
+    },
+    {
+      "daz": "rForearmBend",
+      "inzoi": "lowerarm_r",
+      "category": "arm",
+      "notes": "Right forearm bend"
+    },
+    {
+      "daz": "rForearmTwist",
+      "inzoi": "lowerarm_twist_01_r",
+      "category": "arm_twist",
+      "notes": "Right forearm twist (1:1 default, distal near wrist)"
+    },
+    {
+      "daz": "rHand",
+      "inzoi": "hand_r",
+      "category": "hand",
+      "notes": "Right hand"
+    },
+    {
+      "daz": "rThumb1",
+      "inzoi": "thumb_01_r",
+      "category": "finger",
+      "notes": "Right thumb 1"
+    },
+    {
+      "daz": "rThumb2",
+      "inzoi": "thumb_02_r",
+      "category": "finger",
+      "notes": "Right thumb 2"
+    },
+    {
+      "daz": "rThumb3",
+      "inzoi": "thumb_03_r",
+      "category": "finger",
+      "notes": "Right thumb 3"
+    },
+    {
+      "daz": "rCarpal1",
+      "inzoi": "index_metacarpal_r",
+      "category": "hand_carpal",
+      "notes": "Right index metacarpal"
+    },
+    {
+      "daz": "rIndex1",
+      "inzoi": "index_01_r",
+      "category": "finger",
+      "notes": "Right index 1"
+    },
+    {
+      "daz": "rIndex2",
+      "inzoi": "index_02_r",
+      "category": "finger",
+      "notes": "Right index 2"
+    },
+    {
+      "daz": "rIndex3",
+      "inzoi": "index_03_r",
+      "category": "finger",
+      "notes": "Right index 3"
+    },
+    {
+      "daz": "rCarpal2",
+      "inzoi": "middle_metacarpal_r",
+      "category": "hand_carpal",
+      "notes": "Right middle metacarpal"
+    },
+    {
+      "daz": "rMid1",
+      "inzoi": "middle_01_r",
+      "category": "finger",
+      "notes": "Right middle 1"
+    },
+    {
+      "daz": "rMid2",
+      "inzoi": "middle_02_r",
+      "category": "finger",
+      "notes": "Right middle 2"
+    },
+    {
+      "daz": "rMid3",
+      "inzoi": "middle_03_r",
+      "category": "finger",
+      "notes": "Right middle 3"
+    },
+    {
+      "daz": "rCarpal3",
+      "inzoi": "ring_metacarpal_r",
+      "category": "hand_carpal",
+      "notes": "Right ring metacarpal"
+    },
+    {
+      "daz": "rRing1",
+      "inzoi": "ring_01_r",
+      "category": "finger",
+      "notes": "Right ring 1"
+    },
+    {
+      "daz": "rRing2",
+      "inzoi": "ring_02_r",
+      "category": "finger",
+      "notes": "Right ring 2"
+    },
+    {
+      "daz": "rRing3",
+      "inzoi": "ring_03_r",
+      "category": "finger",
+      "notes": "Right ring 3"
+    },
+    {
+      "daz": "rCarpal4",
+      "inzoi": "pinky_metacarpal_r",
+      "category": "hand_carpal",
+      "notes": "Right pinky metacarpal"
+    },
+    {
+      "daz": "rPinky1",
+      "inzoi": "pinky_01_r",
+      "category": "finger",
+      "notes": "Right pinky 1"
+    },
+    {
+      "daz": "rPinky2",
+      "inzoi": "pinky_02_r",
+      "category": "finger",
+      "notes": "Right pinky 2"
+    },
+    {
+      "daz": "rPinky3",
+      "inzoi": "pinky_03_r",
+      "category": "finger",
+      "notes": "Right pinky 3"
+    },
+    {
+      "daz": "rThighBend",
+      "inzoi": "thigh_r",
+      "category": "leg",
+      "notes": "Right thigh bend"
+    },
+    {
+      "daz": "rThighTwist",
+      "inzoi": "thigh_twist_02_r",
+      "category": "leg_twist",
+      "notes": "Right thigh twist (1:1 default)"
+    },
+    {
+      "daz": "rShin",
+      "inzoi": "calf_r",
+      "category": "leg",
+      "notes": "Right shin / calf"
+    },
+    {
+      "daz": "rFoot",
+      "inzoi": "foot_r",
+      "category": "foot",
+      "notes": "Right foot / ankle"
+    },
+    {
+      "daz": "rToe",
+      "inzoi": "ball_r",
+      "category": "foot",
+      "notes": "Right ball of foot"
+    },
+    {
+      "daz": "rBigToe",
+      "inzoi": "bigtoe_01_r",
+      "category": "toe",
+      "notes": "Right big toe 1"
+    },
+    {
+      "daz": "rBigToe_2",
+      "inzoi": "bigtoe_02_r",
+      "category": "toe",
+      "notes": "Right big toe 2"
+    },
+    {
+      "daz": "rSmallToe1",
+      "inzoi": "indextoe_01_r",
+      "category": "toe",
+      "notes": "Right index toe 1"
+    },
+    {
+      "daz": "rSmallToe1_2",
+      "inzoi": "indextoe_02_r",
+      "category": "toe",
+      "notes": "Right index toe 2"
+    },
+    {
+      "daz": "rSmallToe2",
+      "inzoi": "middletoe_01_r",
+      "category": "toe",
+      "notes": "Right middle toe 1"
+    },
+    {
+      "daz": "rSmallToe2_2",
+      "inzoi": "middletoe_02_r",
+      "category": "toe",
+      "notes": "Right middle toe 2"
+    },
+    {
+      "daz": "rSmallToe3",
+      "inzoi": "ringtoe_01_r",
+      "category": "toe",
+      "notes": "Right ring toe 1"
+    },
+    {
+      "daz": "rSmallToe3_2",
+      "inzoi": "ringtoe_02_r",
+      "category": "toe",
+      "notes": "Right ring toe 2"
+    },
+    {
+      "daz": "rSmallToe4",
+      "inzoi": "littletoe_01_r",
+      "category": "toe",
+      "notes": "Right little toe 1"
+    },
+    {
+      "daz": "rSmallToe4_2",
+      "inzoi": "littletoe_02_r",
+      "category": "toe",
+      "notes": "Right little toe 2"
+    }
+  ],
+  "toModKit": {
+    "directBoneMap": {
+      "pelvis": "pelvis",
+      "abdomenLower": "spine_01",
+      "abdomenUpper": "spine_03",
+      "chestLower": "spine_04",
+      "chestUpper": "spine_05",
+      "neckLower": "neck_01",
+      "neckUpper": "neck_02",
+      "head": "head",
+      "lCollar": "clavicle_l",
+      "lShldrBend": "upperarm_l",
+      "lShldrTwist": "upperarm_twist_02_l",
+      "lForearmBend": "lowerarm_l",
+      "lForearmTwist": "lowerarm_twist_01_l",
+      "lHand": "hand_l",
+      "lThumb1": "thumb_01_l",
+      "lThumb2": "thumb_02_l",
+      "lThumb3": "thumb_03_l",
+      "lCarpal1": "index_metacarpal_l",
+      "lIndex1": "index_01_l",
+      "lIndex2": "index_02_l",
+      "lIndex3": "index_03_l",
+      "lCarpal2": "middle_metacarpal_l",
+      "lMid1": "middle_01_l",
+      "lMid2": "middle_02_l",
+      "lMid3": "middle_03_l",
+      "lCarpal3": "ring_metacarpal_l",
+      "lRing1": "ring_01_l",
+      "lRing2": "ring_02_l",
+      "lRing3": "ring_03_l",
+      "lCarpal4": "pinky_metacarpal_l",
+      "lPinky1": "pinky_01_l",
+      "lPinky2": "pinky_02_l",
+      "lPinky3": "pinky_03_l",
+      "lThighBend": "thigh_l",
+      "lThighTwist": "thigh_twist_02_l",
+      "lShin": "calf_l",
+      "lFoot": "foot_l",
+      "lToe": "ball_l",
+      "lBigToe": "bigtoe_01_l",
+      "lBigToe_2": "bigtoe_02_l",
+      "lSmallToe1": "indextoe_01_l",
+      "lSmallToe1_2": "indextoe_02_l",
+      "lSmallToe2": "middletoe_01_l",
+      "lSmallToe2_2": "middletoe_02_l",
+      "lSmallToe3": "ringtoe_01_l",
+      "lSmallToe3_2": "ringtoe_02_l",
+      "lSmallToe4": "littletoe_01_l",
+      "lSmallToe4_2": "littletoe_02_l",
+      "rCollar": "clavicle_r",
+      "rShldrBend": "upperarm_r",
+      "rShldrTwist": "upperarm_twist_02_r",
+      "rForearmBend": "lowerarm_r",
+      "rForearmTwist": "lowerarm_twist_01_r",
+      "rHand": "hand_r",
+      "rThumb1": "thumb_01_r",
+      "rThumb2": "thumb_02_r",
+      "rThumb3": "thumb_03_r",
+      "rCarpal1": "index_metacarpal_r",
+      "rIndex1": "index_01_r",
+      "rIndex2": "index_02_r",
+      "rIndex3": "index_03_r",
+      "rCarpal2": "middle_metacarpal_r",
+      "rMid1": "middle_01_r",
+      "rMid2": "middle_02_r",
+      "rMid3": "middle_03_r",
+      "rCarpal3": "ring_metacarpal_r",
+      "rRing1": "ring_01_r",
+      "rRing2": "ring_02_r",
+      "rRing3": "ring_03_r",
+      "rCarpal4": "pinky_metacarpal_r",
+      "rPinky1": "pinky_01_r",
+      "rPinky2": "pinky_02_r",
+      "rPinky3": "pinky_03_r",
+      "rThighBend": "thigh_r",
+      "rThighTwist": "thigh_twist_02_r",
+      "rShin": "calf_r",
+      "rFoot": "foot_r",
+      "rToe": "ball_r",
+      "rBigToe": "bigtoe_01_r",
+      "rBigToe_2": "bigtoe_02_r",
+      "rSmallToe1": "indextoe_01_r",
+      "rSmallToe1_2": "indextoe_02_r",
+      "rSmallToe2": "middletoe_01_r",
+      "rSmallToe2_2": "middletoe_02_r",
+      "rSmallToe3": "ringtoe_01_r",
+      "rSmallToe3_2": "ringtoe_02_r",
+      "rSmallToe4": "littletoe_01_r",
+      "rSmallToe4_2": "littletoe_02_r"
+    },
+    "weightMergeRules": {
+      "hip": {
+        "targetBone": "pelvis",
+        "category": "root_hip",
+        "reason": "DAZ separates hip (root) and pelvis; ModKit uses pelvis under root(0,0,0)"
+      },
+      "lMetatarsals": {
+        "targetBone": "foot_l",
+        "category": "foot_arch",
+        "reason": "Midfoot arch bone absent in InzoiBase; merge into foot_l"
+      },
+      "rMetatarsals": {
+        "targetBone": "foot_r",
+        "category": "foot_arch",
+        "reason": "Midfoot arch bone absent in InzoiBase; merge into foot_r"
+      },
+      "upperTeeth": {
+        "targetBone": "head",
+        "category": "jaw_mouth",
+        "reason": "InzoiBase body skeleton has no child facial/eye/mouth bones under head; merge weights into head"
+      },
+      "lowerJaw": {
+        "targetBone": "head",
+        "category": "jaw_mouth",
+        "reason": "InzoiBase body skeleton has no child facial/eye/mouth bones under head; merge weights into head"
+      },
+      "lowerTeeth": {
+        "targetBone": "head",
+        "category": "jaw_mouth",
+        "reason": "InzoiBase body skeleton has no child facial/eye/mouth bones under head; merge weights into head"
+      },
+      "tongue01": {
+        "targetBone": "head",
+        "category": "jaw_mouth",
+        "reason": "InzoiBase body skeleton has no child facial/eye/mouth bones under head; merge weights into head"
+      },
+      "tongue02": {
+        "targetBone": "head",
+        "category": "jaw_mouth",
+        "reason": "InzoiBase body skeleton has no child facial/eye/mouth bones under head; merge weights into head"
+      },
+      "tongue03": {
+        "targetBone": "head",
+        "category": "jaw_mouth",
+        "reason": "InzoiBase body skeleton has no child facial/eye/mouth bones under head; merge weights into head"
+      },
+      "tongue04": {
+        "targetBone": "head",
+        "category": "jaw_mouth",
+        "reason": "InzoiBase body skeleton has no child facial/eye/mouth bones under head; merge weights into head"
+      },
+      "lowerFaceRig": {
+        "targetBone": "head",
+        "category": "facial_rig",
+        "reason": "InzoiBase body skeleton has no child facial/eye/mouth bones under head; merge weights into head"
+      },
+      "lNasolabialLower": {
+        "targetBone": "head",
+        "category": "facial_rig",
+        "reason": "InzoiBase body skeleton has no child facial/eye/mouth bones under head; merge weights into head"
+      },
+      "rNasolabialLower": {
+        "targetBone": "head",
+        "category": "facial_rig",
+        "reason": "InzoiBase body skeleton has no child facial/eye/mouth bones under head; merge weights into head"
+      },
+      "lNasolabialMouthCorner": {
+        "targetBone": "head",
+        "category": "facial_rig",
+        "reason": "InzoiBase body skeleton has no child facial/eye/mouth bones under head; merge weights into head"
+      },
+      "rNasolabialMouthCorner": {
+        "targetBone": "head",
+        "category": "facial_rig",
+        "reason": "InzoiBase body skeleton has no child facial/eye/mouth bones under head; merge weights into head"
+      },
+      "lLipCorner": {
+        "targetBone": "head",
+        "category": "facial_rig",
+        "reason": "InzoiBase body skeleton has no child facial/eye/mouth bones under head; merge weights into head"
+      },
+      "lLipLowerOuter": {
+        "targetBone": "head",
+        "category": "facial_rig",
+        "reason": "InzoiBase body skeleton has no child facial/eye/mouth bones under head; merge weights into head"
+      },
+      "lLipLowerInner": {
+        "targetBone": "head",
+        "category": "facial_rig",
+        "reason": "InzoiBase body skeleton has no child facial/eye/mouth bones under head; merge weights into head"
+      },
+      "LipLowerMiddle": {
+        "targetBone": "head",
+        "category": "facial_rig",
+        "reason": "InzoiBase body skeleton has no child facial/eye/mouth bones under head; merge weights into head"
+      },
+      "rLipLowerInner": {
+        "targetBone": "head",
+        "category": "facial_rig",
+        "reason": "InzoiBase body skeleton has no child facial/eye/mouth bones under head; merge weights into head"
+      },
+      "rLipLowerOuter": {
+        "targetBone": "head",
+        "category": "facial_rig",
+        "reason": "InzoiBase body skeleton has no child facial/eye/mouth bones under head; merge weights into head"
+      },
+      "rLipCorner": {
+        "targetBone": "head",
+        "category": "facial_rig",
+        "reason": "InzoiBase body skeleton has no child facial/eye/mouth bones under head; merge weights into head"
+      },
+      "LipBelow": {
+        "targetBone": "head",
+        "category": "facial_rig",
+        "reason": "InzoiBase body skeleton has no child facial/eye/mouth bones under head; merge weights into head"
+      },
+      "Chin": {
+        "targetBone": "head",
+        "category": "facial_rig",
+        "reason": "InzoiBase body skeleton has no child facial/eye/mouth bones under head; merge weights into head"
+      },
+      "lCheekLower": {
+        "targetBone": "head",
+        "category": "facial_rig",
+        "reason": "InzoiBase body skeleton has no child facial/eye/mouth bones under head; merge weights into head"
+      },
+      "rCheekLower": {
+        "targetBone": "head",
+        "category": "facial_rig",
+        "reason": "InzoiBase body skeleton has no child facial/eye/mouth bones under head; merge weights into head"
+      },
+      "BelowJaw": {
+        "targetBone": "head",
+        "category": "jaw_mouth",
+        "reason": "InzoiBase body skeleton has no child facial/eye/mouth bones under head; merge weights into head"
+      },
+      "lJawClench": {
+        "targetBone": "head",
+        "category": "jaw_mouth",
+        "reason": "InzoiBase body skeleton has no child facial/eye/mouth bones under head; merge weights into head"
+      },
+      "rJawClench": {
+        "targetBone": "head",
+        "category": "jaw_mouth",
+        "reason": "InzoiBase body skeleton has no child facial/eye/mouth bones under head; merge weights into head"
+      },
+      "upperFaceRig": {
+        "targetBone": "head",
+        "category": "facial_rig",
+        "reason": "InzoiBase body skeleton has no child facial/eye/mouth bones under head; merge weights into head"
+      },
+      "rBrowInner": {
+        "targetBone": "head",
+        "category": "facial_rig",
+        "reason": "InzoiBase body skeleton has no child facial/eye/mouth bones under head; merge weights into head"
+      },
+      "rBrowMid": {
+        "targetBone": "head",
+        "category": "facial_rig",
+        "reason": "InzoiBase body skeleton has no child facial/eye/mouth bones under head; merge weights into head"
+      },
+      "rBrowOuter": {
+        "targetBone": "head",
+        "category": "facial_rig",
+        "reason": "InzoiBase body skeleton has no child facial/eye/mouth bones under head; merge weights into head"
+      },
+      "lBrowInner": {
+        "targetBone": "head",
+        "category": "facial_rig",
+        "reason": "InzoiBase body skeleton has no child facial/eye/mouth bones under head; merge weights into head"
+      },
+      "lBrowMid": {
+        "targetBone": "head",
+        "category": "facial_rig",
+        "reason": "InzoiBase body skeleton has no child facial/eye/mouth bones under head; merge weights into head"
+      },
+      "lBrowOuter": {
+        "targetBone": "head",
+        "category": "facial_rig",
+        "reason": "InzoiBase body skeleton has no child facial/eye/mouth bones under head; merge weights into head"
+      },
+      "CenterBrow": {
+        "targetBone": "head",
+        "category": "facial_rig",
+        "reason": "InzoiBase body skeleton has no child facial/eye/mouth bones under head; merge weights into head"
+      },
+      "MidNoseBridge": {
+        "targetBone": "head",
+        "category": "facial_rig",
+        "reason": "InzoiBase body skeleton has no child facial/eye/mouth bones under head; merge weights into head"
+      },
+      "lEyelidInner": {
+        "targetBone": "head",
+        "category": "facial_rig",
+        "reason": "InzoiBase body skeleton has no child facial/eye/mouth bones under head; merge weights into head"
+      },
+      "lEyelidUpperInner": {
+        "targetBone": "head",
+        "category": "facial_rig",
+        "reason": "InzoiBase body skeleton has no child facial/eye/mouth bones under head; merge weights into head"
+      },
+      "lEyelidUpper": {
+        "targetBone": "head",
+        "category": "facial_rig",
+        "reason": "InzoiBase body skeleton has no child facial/eye/mouth bones under head; merge weights into head"
+      },
+      "lEyelidUpperOuter": {
+        "targetBone": "head",
+        "category": "facial_rig",
+        "reason": "InzoiBase body skeleton has no child facial/eye/mouth bones under head; merge weights into head"
+      },
+      "lEyelidOuter": {
+        "targetBone": "head",
+        "category": "facial_rig",
+        "reason": "InzoiBase body skeleton has no child facial/eye/mouth bones under head; merge weights into head"
+      },
+      "lEyelidLowerOuter": {
+        "targetBone": "head",
+        "category": "facial_rig",
+        "reason": "InzoiBase body skeleton has no child facial/eye/mouth bones under head; merge weights into head"
+      },
+      "lEyelidLower": {
+        "targetBone": "head",
+        "category": "facial_rig",
+        "reason": "InzoiBase body skeleton has no child facial/eye/mouth bones under head; merge weights into head"
+      },
+      "lEyelidLowerInner": {
+        "targetBone": "head",
+        "category": "facial_rig",
+        "reason": "InzoiBase body skeleton has no child facial/eye/mouth bones under head; merge weights into head"
+      },
+      "rEyelidInner": {
+        "targetBone": "head",
+        "category": "facial_rig",
+        "reason": "InzoiBase body skeleton has no child facial/eye/mouth bones under head; merge weights into head"
+      },
+      "rEyelidUpperInner": {
+        "targetBone": "head",
+        "category": "facial_rig",
+        "reason": "InzoiBase body skeleton has no child facial/eye/mouth bones under head; merge weights into head"
+      },
+      "rEyelidUpper": {
+        "targetBone": "head",
+        "category": "facial_rig",
+        "reason": "InzoiBase body skeleton has no child facial/eye/mouth bones under head; merge weights into head"
+      },
+      "rEyelidUpperOuter": {
+        "targetBone": "head",
+        "category": "facial_rig",
+        "reason": "InzoiBase body skeleton has no child facial/eye/mouth bones under head; merge weights into head"
+      },
+      "rEyelidOuter": {
+        "targetBone": "head",
+        "category": "facial_rig",
+        "reason": "InzoiBase body skeleton has no child facial/eye/mouth bones under head; merge weights into head"
+      },
+      "rEyelidLowerOuter": {
+        "targetBone": "head",
+        "category": "facial_rig",
+        "reason": "InzoiBase body skeleton has no child facial/eye/mouth bones under head; merge weights into head"
+      },
+      "rEyelidLower": {
+        "targetBone": "head",
+        "category": "facial_rig",
+        "reason": "InzoiBase body skeleton has no child facial/eye/mouth bones under head; merge weights into head"
+      },
+      "rEyelidLowerInner": {
+        "targetBone": "head",
+        "category": "facial_rig",
+        "reason": "InzoiBase body skeleton has no child facial/eye/mouth bones under head; merge weights into head"
+      },
+      "lSquintInner": {
+        "targetBone": "head",
+        "category": "facial_rig",
+        "reason": "InzoiBase body skeleton has no child facial/eye/mouth bones under head; merge weights into head"
+      },
+      "lSquintOuter": {
+        "targetBone": "head",
+        "category": "facial_rig",
+        "reason": "InzoiBase body skeleton has no child facial/eye/mouth bones under head; merge weights into head"
+      },
+      "rSquintInner": {
+        "targetBone": "head",
+        "category": "facial_rig",
+        "reason": "InzoiBase body skeleton has no child facial/eye/mouth bones under head; merge weights into head"
+      },
+      "rSquintOuter": {
+        "targetBone": "head",
+        "category": "facial_rig",
+        "reason": "InzoiBase body skeleton has no child facial/eye/mouth bones under head; merge weights into head"
+      },
+      "lCheekUpper": {
+        "targetBone": "head",
+        "category": "facial_rig",
+        "reason": "InzoiBase body skeleton has no child facial/eye/mouth bones under head; merge weights into head"
+      },
+      "rCheekUpper": {
+        "targetBone": "head",
+        "category": "facial_rig",
+        "reason": "InzoiBase body skeleton has no child facial/eye/mouth bones under head; merge weights into head"
+      },
+      "Nose": {
+        "targetBone": "head",
+        "category": "facial_rig",
+        "reason": "InzoiBase body skeleton has no child facial/eye/mouth bones under head; merge weights into head"
+      },
+      "lNostril": {
+        "targetBone": "head",
+        "category": "facial_rig",
+        "reason": "InzoiBase body skeleton has no child facial/eye/mouth bones under head; merge weights into head"
+      },
+      "rNostril": {
+        "targetBone": "head",
+        "category": "facial_rig",
+        "reason": "InzoiBase body skeleton has no child facial/eye/mouth bones under head; merge weights into head"
+      },
+      "lLipBelowNose": {
+        "targetBone": "head",
+        "category": "facial_rig",
+        "reason": "InzoiBase body skeleton has no child facial/eye/mouth bones under head; merge weights into head"
+      },
+      "rLipBelowNose": {
+        "targetBone": "head",
+        "category": "facial_rig",
+        "reason": "InzoiBase body skeleton has no child facial/eye/mouth bones under head; merge weights into head"
+      },
+      "lLipNasolabialCrease": {
+        "targetBone": "head",
+        "category": "facial_rig",
+        "reason": "InzoiBase body skeleton has no child facial/eye/mouth bones under head; merge weights into head"
+      },
+      "rLipNasolabialCrease": {
+        "targetBone": "head",
+        "category": "facial_rig",
+        "reason": "InzoiBase body skeleton has no child facial/eye/mouth bones under head; merge weights into head"
+      },
+      "lNasolabialUpper": {
+        "targetBone": "head",
+        "category": "facial_rig",
+        "reason": "InzoiBase body skeleton has no child facial/eye/mouth bones under head; merge weights into head"
+      },
+      "rNasolabialUpper": {
+        "targetBone": "head",
+        "category": "facial_rig",
+        "reason": "InzoiBase body skeleton has no child facial/eye/mouth bones under head; merge weights into head"
+      },
+      "lNasolabialMiddle": {
+        "targetBone": "head",
+        "category": "facial_rig",
+        "reason": "InzoiBase body skeleton has no child facial/eye/mouth bones under head; merge weights into head"
+      },
+      "rNasolabialMiddle": {
+        "targetBone": "head",
+        "category": "facial_rig",
+        "reason": "InzoiBase body skeleton has no child facial/eye/mouth bones under head; merge weights into head"
+      },
+      "LipUpperMiddle": {
+        "targetBone": "head",
+        "category": "facial_rig",
+        "reason": "InzoiBase body skeleton has no child facial/eye/mouth bones under head; merge weights into head"
+      },
+      "lLipUpperOuter": {
+        "targetBone": "head",
+        "category": "facial_rig",
+        "reason": "InzoiBase body skeleton has no child facial/eye/mouth bones under head; merge weights into head"
+      },
+      "lLipUpperInner": {
+        "targetBone": "head",
+        "category": "facial_rig",
+        "reason": "InzoiBase body skeleton has no child facial/eye/mouth bones under head; merge weights into head"
+      },
+      "rLipUpperInner": {
+        "targetBone": "head",
+        "category": "facial_rig",
+        "reason": "InzoiBase body skeleton has no child facial/eye/mouth bones under head; merge weights into head"
+      },
+      "rLipUpperOuter": {
+        "targetBone": "head",
+        "category": "facial_rig",
+        "reason": "InzoiBase body skeleton has no child facial/eye/mouth bones under head; merge weights into head"
+      },
+      "lEye": {
+        "targetBone": "head",
+        "category": "eye",
+        "reason": "InzoiBase body skeleton has no child facial/eye/mouth bones under head; merge weights into head"
+      },
+      "rEye": {
+        "targetBone": "head",
+        "category": "eye",
+        "reason": "InzoiBase body skeleton has no child facial/eye/mouth bones under head; merge weights into head"
+      },
+      "lEar": {
+        "targetBone": "head",
+        "category": "ear",
+        "reason": "InzoiBase body skeleton has no child facial/eye/mouth bones under head; merge weights into head"
+      },
+      "rEar": {
+        "targetBone": "head",
+        "category": "ear",
+        "reason": "InzoiBase body skeleton has no child facial/eye/mouth bones under head; merge weights into head"
+      },
+      "lPectoral": {
+        "targetBone": "spine_05",
+        "category": "pectoral_default_merge",
+        "reason": "Default merge into spine_05 to prevent clothing deformation artifacts in-game (optional 1:1 -> clavicle_pec_l/r)"
+      },
+      "rPectoral": {
+        "targetBone": "spine_05",
+        "category": "pectoral_default_merge",
+        "reason": "Default merge into spine_05 to prevent clothing deformation artifacts in-game (optional 1:1 -> clavicle_pec_l/r)"
+      }
+    },
+    "optionalStripTwistToParent": {
+      "lShldrTwist": "upperarm_l",
+      "rShldrTwist": "upperarm_r",
+      "lForearmTwist": "lowerarm_l",
+      "rForearmTwist": "lowerarm_r",
+      "lThighTwist": "thigh_l",
+      "rThighTwist": "thigh_r"
+    },
+    "preserveZeroWeightBonesInHierarchy": [
+      "pelvis",
+      "spine_01",
+      "spine_02",
+      "spine_03",
+      "spine_04",
+      "spine_05",
+      "neck_01",
+      "neck_02",
+      "head",
+      "clavicle_l",
+      "upperarm_l",
+      "lowerarm_l",
+      "lowerarm_twist_02_l",
+      "lowerarm_twist_01_l",
+      "lowerarm_correctiveRoot_l",
+      "lowerarm_in_l",
+      "lowerarm_out_l",
+      "lowerarm_fwd_l",
+      "lowerarm_bck_l",
+      "hand_l",
+      "middle_metacarpal_l",
+      "middle_01_l",
+      "middle_02_l",
+      "middle_03_l",
+      "middle_03_half_l",
+      "middle_03_in_l",
+      "middle_02_dip_l",
+      "middle_03_bulge_l",
+      "middle_02_side_inn_l",
+      "middle_02_side_out_l",
+      "middle_02_half_l",
+      "middle_02_in_l",
+      "middle_02_pip_l",
+      "middle_02_bulge_l",
+      "middle_01_side_inn_l",
+      "middle_01_side_out_l",
+      "middle_01_half_l",
+      "middle_01_palm_l",
+      "middle_01_mcp_l",
+      "middle_01_bulge_l",
+      "middle_01_palmMid_l",
+      "middle_metacarpal_slide_l",
+      "pinky_metacarpal_l",
+      "pinky_01_l",
+      "pinky_02_l",
+      "pinky_03_l",
+      "pinky_03_half_l",
+      "pinky_03_in_l",
+      "pinky_02_dip_l",
+      "pinky_03_bulge_l",
+      "pinky_02_half_l",
+      "pinky_02_in_l",
+      "pinky_02_pip_l",
+      "pinky_02_bulge_l",
+      "pinky_02_side_out_l",
+      "pinky_02_side_inn_l",
+      "pinky_01_side_inn_l",
+      "pinky_01_side_out_l",
+      "pinky_01_half_l",
+      "pinky_01_palm_l",
+      "pinky_01_mcp_l",
+      "pinky_01_bulge_l",
+      "pinky_01_palmMid_l",
+      "pinky_metacarpal_slide_l",
+      "ring_metacarpal_l",
+      "ring_01_l",
+      "ring_02_l",
+      "ring_03_l",
+      "ring_03_half_l",
+      "ring_03_in_l",
+      "ring_02_dip_l",
+      "ring_03_bulge_l",
+      "ring_02_half_l",
+      "ring_02_in_l",
+      "ring_02_pip_l",
+      "ring_02_bulge_l",
+      "ring_02_side_out_l",
+      "ring_02_side_inn_l",
+      "ring_01_half_l",
+      "ring_01_palm_l",
+      "ring_01_mcp_l",
+      "ring_01_bulge_l",
+      "ring_01_side_out_l",
+      "ring_01_side_inn_l",
+      "ring_01_palmMid_l",
+      "ring_metacarpal_slide_l",
+      "thumb_01_l",
+      "thumb_02_l",
+      "thumb_03_l",
+      "thumb_03_half_l",
+      "thumb_03_pip_l",
+      "thumb_03_in_l",
+      "thumb_03_side_out_l",
+      "thumb_03_side_inn_l",
+      "thumb_03_bulge_l",
+      "thumb_02_half_l",
+      "thumb_02_mcp_l",
+      "thumb_02_in_l",
+      "thumb_02_side_out_l",
+      "thumb_02_side_inn_l",
+      "thumb_02_bulge_l",
+      "thumb_01_side_out_l",
+      "thumb_01_side_inn_l",
+      "index_metacarpal_l",
+      "index_01_l",
+      "index_02_l",
+      "index_03_l",
+      "index_03_half_l",
+      "index_03_in_l",
+      "index_02_dip_l",
+      "index_03_bulge_l",
+      "index_02_side_inn_l",
+      "index_02_side_out_l",
+      "index_02_half_l",
+      "index_02_in_l",
+      "index_02_pip_l",
+      "index_02_bulge_l",
+      "index_01_side_out_l",
+      "index_01_side_inn_l",
+      "index_01_half_l",
+      "index_01_palm_l",
+      "index_01_mcp_l",
+      "index_01_bulge_l",
+      "index_01_palmMid_l",
+      "index_metacarpal_slide_l",
+      "wrist_inner_l",
+      "wrist_outer_l",
+      "SOC_catch_l",
+      "upperarm_twist_01_l",
+      "upperarm_twistCor_01_l",
+      "upperarm_twist_02_l",
+      "upperarm_tricep_l",
+      "upperarm_bicep_l",
+      "upperarm_twistCor_02_l",
+      "upperarm_correctiveRoot_l",
+      "upperarm_bck_l",
+      "upperarm_fwd_l",
+      "upperarm_in_l",
+      "upperarm_out_l",
+      "clavicle_out_l",
+      "clavicle_scap_l",
+      "clavicle_r",
+      "upperarm_r",
+      "lowerarm_r",
+      "lowerarm_twist_02_r",
+      "lowerarm_twist_01_r",
+      "lowerarm_correctiveRoot_r",
+      "lowerarm_out_r",
+      "lowerarm_in_r",
+      "lowerarm_fwd_r",
+      "lowerarm_bck_r",
+      "hand_r",
+      "middle_metacarpal_r",
+      "middle_01_r",
+      "middle_02_r",
+      "middle_03_r",
+      "middle_03_half_r",
+      "middle_03_in_r",
+      "middle_02_dip_r",
+      "middle_03_bulge_r",
+      "middle_02_side_inn_r",
+      "middle_02_side_out_r",
+      "middle_02_half_r",
+      "middle_02_in_r",
+      "middle_02_pip_r",
+      "middle_02_bulge_r",
+      "middle_01_side_inn_r",
+      "middle_01_side_out_r",
+      "middle_01_half_r",
+      "middle_01_palm_r",
+      "middle_01_mcp_r",
+      "middle_01_bulge_r",
+      "middle_01_palmMid_r",
+      "middle_metacarpal_slide_r",
+      "pinky_metacarpal_r",
+      "pinky_01_r",
+      "pinky_02_r",
+      "pinky_03_r",
+      "pinky_03_half_r",
+      "pinky_03_in_r",
+      "pinky_02_dip_r",
+      "pinky_03_bulge_r",
+      "pinky_02_half_r",
+      "pinky_02_in_r",
+      "pinky_02_pip_r",
+      "pinky_02_bulge_r",
+      "pinky_02_side_out_r",
+      "pinky_02_side_inn_r",
+      "pinky_01_side_inn_r",
+      "pinky_01_side_out_r",
+      "pinky_01_half_r",
+      "pinky_01_palm_r",
+      "pinky_01_mcp_r",
+      "pinky_01_bulge_r",
+      "pinky_01_palmMid_r",
+      "pinky_metacarpal_slide_r",
+      "ring_metacarpal_r",
+      "ring_01_r",
+      "ring_02_r",
+      "ring_03_r",
+      "ring_03_half_r",
+      "ring_03_in_r",
+      "ring_02_dip_r",
+      "ring_03_bulge_r",
+      "ring_02_half_r",
+      "ring_02_in_r",
+      "ring_02_pip_r",
+      "ring_02_bulge_r",
+      "ring_02_side_out_r",
+      "ring_02_side_inn_r",
+      "ring_01_half_r",
+      "ring_01_palm_r",
+      "ring_01_mcp_r",
+      "ring_01_bulge_r",
+      "ring_01_side_out_r",
+      "ring_01_side_inn_r",
+      "ring_01_palmMid_r",
+      "ring_metacarpal_slide_r",
+      "thumb_01_r",
+      "thumb_02_r",
+      "thumb_03_r",
+      "thumb_03_half_r",
+      "thumb_03_pip_r",
+      "thumb_03_in_r",
+      "thumb_03_side_out_r",
+      "thumb_03_side_inn_r",
+      "thumb_03_bulge_r",
+      "thumb_02_half_r",
+      "thumb_02_mcp_r",
+      "thumb_02_in_r",
+      "thumb_02_side_out_r",
+      "thumb_02_side_inn_r",
+      "thumb_02_bulge_r",
+      "thumb_01_side_out_r",
+      "thumb_01_side_inn_r",
+      "index_metacarpal_r",
+      "index_01_r",
+      "index_02_r",
+      "index_03_r",
+      "index_03_half_r",
+      "index_03_in_r",
+      "index_02_dip_r",
+      "index_03_bulge_r",
+      "index_02_side_inn_r",
+      "index_02_side_out_r",
+      "index_02_half_r",
+      "index_02_in_r",
+      "index_02_pip_r",
+      "index_02_bulge_r",
+      "index_01_side_out_r",
+      "index_01_side_inn_r",
+      "index_01_half_r",
+      "index_01_palm_r",
+      "index_01_mcp_r",
+      "index_01_bulge_r",
+      "index_01_palmMid_r",
+      "index_metacarpal_slide_r",
+      "wrist_inner_r",
+      "wrist_outer_r",
+      "SOC_catch_r",
+      "upperarm_twist_01_r",
+      "upperarm_twistCor_01_r",
+      "upperarm_twist_02_r",
+      "upperarm_tricep_r",
+      "upperarm_bicep_r",
+      "upperarm_twistCor_02_r",
+      "upperarm_correctiveRoot_r",
+      "upperarm_bck_r",
+      "upperarm_in_r",
+      "upperarm_fwd_r",
+      "upperarm_out_r",
+      "clavicle_out_r",
+      "clavicle_scap_r",
+      "clavicle_pec_r",
+      "spine_04_latissimus_l",
+      "spine_04_latissimus_r",
+      "clavicle_pec_l",
+      "stomach_fwd",
+      "stomach_r",
+      "stomach_l",
+      "thigh_r",
+      "calf_r",
+      "foot_r",
+      "ball_r",
+      "indextoe_01_r",
+      "indextoe_02_r",
+      "bigtoe_01_r",
+      "bigtoe_02_r",
+      "littletoe_01_r",
+      "littletoe_02_r",
+      "middletoe_01_r",
+      "middletoe_02_r",
+      "ringtoe_01_r",
+      "ringtoe_02_r",
+      "ankle_bck_r",
+      "ankle_fwd_r",
+      "calf_twist_02_r",
+      "calf_twistCor_02_r",
+      "calf_twist_01_r",
+      "calf_correctiveRoot_r",
+      "calf_kneeBack_r",
+      "calf_knee_r",
+      "thigh_twist_01_r",
+      "thigh_twistCor_01_r",
+      "thigh_twist_02_r",
+      "thigh_twistCor_02_r",
+      "thigh_correctiveRoot_r",
+      "thigh_fwd_r",
+      "thigh_bck_r",
+      "thigh_out_r",
+      "thigh_in_r",
+      "thigh_bck_lwr_r",
+      "thigh_fwd_lwr_r",
+      "thigh_l",
+      "calf_l",
+      "foot_l",
+      "ball_l",
+      "indextoe_01_l",
+      "indextoe_02_l",
+      "bigtoe_01_l",
+      "bigtoe_02_l",
+      "ringtoe_01_l",
+      "ringtoe_02_l",
+      "middletoe_01_l",
+      "middletoe_02_l",
+      "littletoe_01_l",
+      "littletoe_02_l",
+      "ankle_bck_l",
+      "ankle_fwd_l",
+      "calf_twist_02_l",
+      "calf_twistCor_02_l",
+      "calf_twist_01_l",
+      "calf_correctiveRoot_l",
+      "calf_kneeBack_l",
+      "calf_knee_l",
+      "thigh_twist_01_l",
+      "thigh_twistCor_01_l",
+      "thigh_twist_02_l",
+      "thigh_twistCor_02_l",
+      "thigh_correctiveRoot_l",
+      "thigh_bck_l",
+      "thigh_fwd_l",
+      "thigh_out_l",
+      "thigh_bck_lwr_l",
+      "thigh_in_l",
+      "thigh_fwd_lwr_l",
+      "ik_foot_root",
+      "ik_foot_r",
+      "ik_foot_l",
+      "ik_hand_root",
+      "ik_hand_gun",
+      "ik_hand_r",
+      "ik_hand_l",
+      "interaction_pelvis_target",
+      "interaction_pelvis_source",
+      "interaction_hand_l_target",
+      "interaction_hand_l_source",
+      "interaction_hand_r_target",
+      "interaction_hand_r_source",
+      "interaction_foot_l_target",
+      "interaction_foot_l_source",
+      "interaction_foot_r_target",
+      "interaction_foot_r_source"
+    ],
+    "maxBoneInfluencesPerVertex": 4,
+    "unmappedPolicy": "merge_to_nearest_mapped_parent",
+    "optionalPreservePectoralMap": {
+      "lPectoral": "clavicle_pec_l",
+      "rPectoral": "clavicle_pec_r"
+    }
+  },
+  "toDaz": {
+    "directBoneMap": {
+      "pelvis": "pelvis",
+      "spine_01": "abdomenLower",
+      "spine_03": "abdomenUpper",
+      "spine_04": "chestLower",
+      "spine_05": "chestUpper",
+      "neck_01": "neckLower",
+      "neck_02": "neckUpper",
+      "head": "head",
+      "clavicle_l": "lCollar",
+      "upperarm_l": "lShldrBend",
+      "upperarm_twist_02_l": "lShldrTwist",
+      "lowerarm_l": "lForearmBend",
+      "lowerarm_twist_01_l": "lForearmTwist",
+      "hand_l": "lHand",
+      "thumb_01_l": "lThumb1",
+      "thumb_02_l": "lThumb2",
+      "thumb_03_l": "lThumb3",
+      "index_metacarpal_l": "lCarpal1",
+      "index_01_l": "lIndex1",
+      "index_02_l": "lIndex2",
+      "index_03_l": "lIndex3",
+      "middle_metacarpal_l": "lCarpal2",
+      "middle_01_l": "lMid1",
+      "middle_02_l": "lMid2",
+      "middle_03_l": "lMid3",
+      "ring_metacarpal_l": "lCarpal3",
+      "ring_01_l": "lRing1",
+      "ring_02_l": "lRing2",
+      "ring_03_l": "lRing3",
+      "pinky_metacarpal_l": "lCarpal4",
+      "pinky_01_l": "lPinky1",
+      "pinky_02_l": "lPinky2",
+      "pinky_03_l": "lPinky3",
+      "thigh_l": "lThighBend",
+      "thigh_twist_02_l": "lThighTwist",
+      "calf_l": "lShin",
+      "foot_l": "lFoot",
+      "ball_l": "lToe",
+      "bigtoe_01_l": "lBigToe",
+      "bigtoe_02_l": "lBigToe_2",
+      "indextoe_01_l": "lSmallToe1",
+      "indextoe_02_l": "lSmallToe1_2",
+      "middletoe_01_l": "lSmallToe2",
+      "middletoe_02_l": "lSmallToe2_2",
+      "ringtoe_01_l": "lSmallToe3",
+      "ringtoe_02_l": "lSmallToe3_2",
+      "littletoe_01_l": "lSmallToe4",
+      "littletoe_02_l": "lSmallToe4_2",
+      "clavicle_r": "rCollar",
+      "upperarm_r": "rShldrBend",
+      "upperarm_twist_02_r": "rShldrTwist",
+      "lowerarm_r": "rForearmBend",
+      "lowerarm_twist_01_r": "rForearmTwist",
+      "hand_r": "rHand",
+      "thumb_01_r": "rThumb1",
+      "thumb_02_r": "rThumb2",
+      "thumb_03_r": "rThumb3",
+      "index_metacarpal_r": "rCarpal1",
+      "index_01_r": "rIndex1",
+      "index_02_r": "rIndex2",
+      "index_03_r": "rIndex3",
+      "middle_metacarpal_r": "rCarpal2",
+      "middle_01_r": "rMid1",
+      "middle_02_r": "rMid2",
+      "middle_03_r": "rMid3",
+      "ring_metacarpal_r": "rCarpal3",
+      "ring_01_r": "rRing1",
+      "ring_02_r": "rRing2",
+      "ring_03_r": "rRing3",
+      "pinky_metacarpal_r": "rCarpal4",
+      "pinky_01_r": "rPinky1",
+      "pinky_02_r": "rPinky2",
+      "pinky_03_r": "rPinky3",
+      "thigh_r": "rThighBend",
+      "thigh_twist_02_r": "rThighTwist",
+      "calf_r": "rShin",
+      "foot_r": "rFoot",
+      "ball_r": "rToe",
+      "bigtoe_01_r": "rBigToe",
+      "bigtoe_02_r": "rBigToe_2",
+      "indextoe_01_r": "rSmallToe1",
+      "indextoe_02_r": "rSmallToe1_2",
+      "middletoe_01_r": "rSmallToe2",
+      "middletoe_02_r": "rSmallToe2_2",
+      "ringtoe_01_r": "rSmallToe3",
+      "ringtoe_02_r": "rSmallToe3_2",
+      "littletoe_01_r": "rSmallToe4",
+      "littletoe_02_r": "rSmallToe4_2"
+    },
+    "weightMergeRules": {
+      "spine_02": {
+        "targetBone": "abdomenLower",
+        "category": "spine_extra",
+        "reason": "InzoiBase has 5 spine segments vs 4 torso bones in DAZ; merge spine_02 into abdomenLower"
+      },
+      "lowerarm_twist_02_l": {
+        "targetBone": "lForearmTwist",
+        "category": "twist_corrective",
+        "reason": "Proximal forearm twist helper merges into lForearmTwist"
+      },
+      "lowerarm_correctiveRoot_l": {
+        "targetBone": "lForearmBend",
+        "category": "limb_corrective",
+        "reason": "UE5 corrective/helper bone merges into mapped parent (lowerarm_l -> lForearmBend)"
+      },
+      "lowerarm_in_l": {
+        "targetBone": "lForearmBend",
+        "category": "limb_corrective",
+        "reason": "UE5 corrective/helper bone merges into mapped parent (lowerarm_l -> lForearmBend)"
+      },
+      "lowerarm_out_l": {
+        "targetBone": "lForearmBend",
+        "category": "limb_corrective",
+        "reason": "UE5 corrective/helper bone merges into mapped parent (lowerarm_l -> lForearmBend)"
+      },
+      "lowerarm_fwd_l": {
+        "targetBone": "lForearmBend",
+        "category": "limb_corrective",
+        "reason": "UE5 corrective/helper bone merges into mapped parent (lowerarm_l -> lForearmBend)"
+      },
+      "lowerarm_bck_l": {
+        "targetBone": "lForearmBend",
+        "category": "limb_corrective",
+        "reason": "UE5 corrective/helper bone merges into mapped parent (lowerarm_l -> lForearmBend)"
+      },
+      "middle_03_half_l": {
+        "targetBone": "lMid3",
+        "category": "finger_corrective",
+        "reason": "Corrective/bulge hand-finger bone merges into parent anatomical phalanx/metacarpal (middle_03_l -> lMid3)"
+      },
+      "middle_03_in_l": {
+        "targetBone": "lMid3",
+        "category": "finger_corrective",
+        "reason": "Corrective/bulge hand-finger bone merges into parent anatomical phalanx/metacarpal (middle_03_l -> lMid3)"
+      },
+      "middle_02_dip_l": {
+        "targetBone": "lMid3",
+        "category": "finger_corrective",
+        "reason": "Corrective/bulge hand-finger bone merges into parent anatomical phalanx/metacarpal (middle_03_l -> lMid3)"
+      },
+      "middle_03_bulge_l": {
+        "targetBone": "lMid3",
+        "category": "finger_corrective",
+        "reason": "Corrective/bulge hand-finger bone merges into parent anatomical phalanx/metacarpal (middle_03_l -> lMid3)"
+      },
+      "middle_02_side_inn_l": {
+        "targetBone": "lMid2",
+        "category": "finger_corrective",
+        "reason": "Corrective/bulge hand-finger bone merges into parent anatomical phalanx/metacarpal (middle_02_l -> lMid2)"
+      },
+      "middle_02_side_out_l": {
+        "targetBone": "lMid2",
+        "category": "finger_corrective",
+        "reason": "Corrective/bulge hand-finger bone merges into parent anatomical phalanx/metacarpal (middle_02_l -> lMid2)"
+      },
+      "middle_02_half_l": {
+        "targetBone": "lMid2",
+        "category": "finger_corrective",
+        "reason": "Corrective/bulge hand-finger bone merges into parent anatomical phalanx/metacarpal (middle_02_l -> lMid2)"
+      },
+      "middle_02_in_l": {
+        "targetBone": "lMid2",
+        "category": "finger_corrective",
+        "reason": "Corrective/bulge hand-finger bone merges into parent anatomical phalanx/metacarpal (middle_02_l -> lMid2)"
+      },
+      "middle_02_pip_l": {
+        "targetBone": "lMid2",
+        "category": "finger_corrective",
+        "reason": "Corrective/bulge hand-finger bone merges into parent anatomical phalanx/metacarpal (middle_02_l -> lMid2)"
+      },
+      "middle_02_bulge_l": {
+        "targetBone": "lMid2",
+        "category": "finger_corrective",
+        "reason": "Corrective/bulge hand-finger bone merges into parent anatomical phalanx/metacarpal (middle_02_l -> lMid2)"
+      },
+      "middle_01_side_inn_l": {
+        "targetBone": "lMid1",
+        "category": "finger_corrective",
+        "reason": "Corrective/bulge hand-finger bone merges into parent anatomical phalanx/metacarpal (middle_01_l -> lMid1)"
+      },
+      "middle_01_side_out_l": {
+        "targetBone": "lMid1",
+        "category": "finger_corrective",
+        "reason": "Corrective/bulge hand-finger bone merges into parent anatomical phalanx/metacarpal (middle_01_l -> lMid1)"
+      },
+      "middle_01_half_l": {
+        "targetBone": "lMid1",
+        "category": "finger_corrective",
+        "reason": "Corrective/bulge hand-finger bone merges into parent anatomical phalanx/metacarpal (middle_01_l -> lMid1)"
+      },
+      "middle_01_palm_l": {
+        "targetBone": "lMid1",
+        "category": "finger_corrective",
+        "reason": "Corrective/bulge hand-finger bone merges into parent anatomical phalanx/metacarpal (middle_01_l -> lMid1)"
+      },
+      "middle_01_mcp_l": {
+        "targetBone": "lMid1",
+        "category": "finger_corrective",
+        "reason": "Corrective/bulge hand-finger bone merges into parent anatomical phalanx/metacarpal (middle_01_l -> lMid1)"
+      },
+      "middle_01_bulge_l": {
+        "targetBone": "lMid1",
+        "category": "finger_corrective",
+        "reason": "Corrective/bulge hand-finger bone merges into parent anatomical phalanx/metacarpal (middle_01_l -> lMid1)"
+      },
+      "middle_01_palmMid_l": {
+        "targetBone": "lMid1",
+        "category": "finger_corrective",
+        "reason": "Corrective/bulge hand-finger bone merges into parent anatomical phalanx/metacarpal (middle_01_l -> lMid1)"
+      },
+      "middle_metacarpal_slide_l": {
+        "targetBone": "lCarpal2",
+        "category": "finger_corrective",
+        "reason": "Corrective/bulge hand-finger bone merges into parent anatomical phalanx/metacarpal (middle_metacarpal_l -> lCarpal2)"
+      },
+      "pinky_03_half_l": {
+        "targetBone": "lPinky3",
+        "category": "finger_corrective",
+        "reason": "Corrective/bulge hand-finger bone merges into parent anatomical phalanx/metacarpal (pinky_03_l -> lPinky3)"
+      },
+      "pinky_03_in_l": {
+        "targetBone": "lPinky3",
+        "category": "finger_corrective",
+        "reason": "Corrective/bulge hand-finger bone merges into parent anatomical phalanx/metacarpal (pinky_03_l -> lPinky3)"
+      },
+      "pinky_02_dip_l": {
+        "targetBone": "lPinky3",
+        "category": "finger_corrective",
+        "reason": "Corrective/bulge hand-finger bone merges into parent anatomical phalanx/metacarpal (pinky_03_l -> lPinky3)"
+      },
+      "pinky_03_bulge_l": {
+        "targetBone": "lPinky3",
+        "category": "finger_corrective",
+        "reason": "Corrective/bulge hand-finger bone merges into parent anatomical phalanx/metacarpal (pinky_03_l -> lPinky3)"
+      },
+      "pinky_02_half_l": {
+        "targetBone": "lPinky2",
+        "category": "finger_corrective",
+        "reason": "Corrective/bulge hand-finger bone merges into parent anatomical phalanx/metacarpal (pinky_02_l -> lPinky2)"
+      },
+      "pinky_02_in_l": {
+        "targetBone": "lPinky2",
+        "category": "finger_corrective",
+        "reason": "Corrective/bulge hand-finger bone merges into parent anatomical phalanx/metacarpal (pinky_02_l -> lPinky2)"
+      },
+      "pinky_02_pip_l": {
+        "targetBone": "lPinky2",
+        "category": "finger_corrective",
+        "reason": "Corrective/bulge hand-finger bone merges into parent anatomical phalanx/metacarpal (pinky_02_l -> lPinky2)"
+      },
+      "pinky_02_bulge_l": {
+        "targetBone": "lPinky2",
+        "category": "finger_corrective",
+        "reason": "Corrective/bulge hand-finger bone merges into parent anatomical phalanx/metacarpal (pinky_02_l -> lPinky2)"
+      },
+      "pinky_02_side_out_l": {
+        "targetBone": "lPinky2",
+        "category": "finger_corrective",
+        "reason": "Corrective/bulge hand-finger bone merges into parent anatomical phalanx/metacarpal (pinky_02_l -> lPinky2)"
+      },
+      "pinky_02_side_inn_l": {
+        "targetBone": "lPinky2",
+        "category": "finger_corrective",
+        "reason": "Corrective/bulge hand-finger bone merges into parent anatomical phalanx/metacarpal (pinky_02_l -> lPinky2)"
+      },
+      "pinky_01_side_inn_l": {
+        "targetBone": "lPinky1",
+        "category": "finger_corrective",
+        "reason": "Corrective/bulge hand-finger bone merges into parent anatomical phalanx/metacarpal (pinky_01_l -> lPinky1)"
+      },
+      "pinky_01_side_out_l": {
+        "targetBone": "lPinky1",
+        "category": "finger_corrective",
+        "reason": "Corrective/bulge hand-finger bone merges into parent anatomical phalanx/metacarpal (pinky_01_l -> lPinky1)"
+      },
+      "pinky_01_half_l": {
+        "targetBone": "lPinky1",
+        "category": "finger_corrective",
+        "reason": "Corrective/bulge hand-finger bone merges into parent anatomical phalanx/metacarpal (pinky_01_l -> lPinky1)"
+      },
+      "pinky_01_palm_l": {
+        "targetBone": "lPinky1",
+        "category": "finger_corrective",
+        "reason": "Corrective/bulge hand-finger bone merges into parent anatomical phalanx/metacarpal (pinky_01_l -> lPinky1)"
+      },
+      "pinky_01_mcp_l": {
+        "targetBone": "lPinky1",
+        "category": "finger_corrective",
+        "reason": "Corrective/bulge hand-finger bone merges into parent anatomical phalanx/metacarpal (pinky_01_l -> lPinky1)"
+      },
+      "pinky_01_bulge_l": {
+        "targetBone": "lPinky1",
+        "category": "finger_corrective",
+        "reason": "Corrective/bulge hand-finger bone merges into parent anatomical phalanx/metacarpal (pinky_01_l -> lPinky1)"
+      },
+      "pinky_01_palmMid_l": {
+        "targetBone": "lPinky1",
+        "category": "finger_corrective",
+        "reason": "Corrective/bulge hand-finger bone merges into parent anatomical phalanx/metacarpal (pinky_01_l -> lPinky1)"
+      },
+      "pinky_metacarpal_slide_l": {
+        "targetBone": "lCarpal4",
+        "category": "finger_corrective",
+        "reason": "Corrective/bulge hand-finger bone merges into parent anatomical phalanx/metacarpal (pinky_metacarpal_l -> lCarpal4)"
+      },
+      "ring_03_half_l": {
+        "targetBone": "lRing3",
+        "category": "finger_corrective",
+        "reason": "Corrective/bulge hand-finger bone merges into parent anatomical phalanx/metacarpal (ring_03_l -> lRing3)"
+      },
+      "ring_03_in_l": {
+        "targetBone": "lRing3",
+        "category": "finger_corrective",
+        "reason": "Corrective/bulge hand-finger bone merges into parent anatomical phalanx/metacarpal (ring_03_l -> lRing3)"
+      },
+      "ring_02_dip_l": {
+        "targetBone": "lRing3",
+        "category": "finger_corrective",
+        "reason": "Corrective/bulge hand-finger bone merges into parent anatomical phalanx/metacarpal (ring_03_l -> lRing3)"
+      },
+      "ring_03_bulge_l": {
+        "targetBone": "lRing3",
+        "category": "finger_corrective",
+        "reason": "Corrective/bulge hand-finger bone merges into parent anatomical phalanx/metacarpal (ring_03_l -> lRing3)"
+      },
+      "ring_02_half_l": {
+        "targetBone": "lRing2",
+        "category": "finger_corrective",
+        "reason": "Corrective/bulge hand-finger bone merges into parent anatomical phalanx/metacarpal (ring_02_l -> lRing2)"
+      },
+      "ring_02_in_l": {
+        "targetBone": "lRing2",
+        "category": "finger_corrective",
+        "reason": "Corrective/bulge hand-finger bone merges into parent anatomical phalanx/metacarpal (ring_02_l -> lRing2)"
+      },
+      "ring_02_pip_l": {
+        "targetBone": "lRing2",
+        "category": "finger_corrective",
+        "reason": "Corrective/bulge hand-finger bone merges into parent anatomical phalanx/metacarpal (ring_02_l -> lRing2)"
+      },
+      "ring_02_bulge_l": {
+        "targetBone": "lRing2",
+        "category": "finger_corrective",
+        "reason": "Corrective/bulge hand-finger bone merges into parent anatomical phalanx/metacarpal (ring_02_l -> lRing2)"
+      },
+      "ring_02_side_out_l": {
+        "targetBone": "lRing2",
+        "category": "finger_corrective",
+        "reason": "Corrective/bulge hand-finger bone merges into parent anatomical phalanx/metacarpal (ring_02_l -> lRing2)"
+      },
+      "ring_02_side_inn_l": {
+        "targetBone": "lRing2",
+        "category": "finger_corrective",
+        "reason": "Corrective/bulge hand-finger bone merges into parent anatomical phalanx/metacarpal (ring_02_l -> lRing2)"
+      },
+      "ring_01_half_l": {
+        "targetBone": "lRing1",
+        "category": "finger_corrective",
+        "reason": "Corrective/bulge hand-finger bone merges into parent anatomical phalanx/metacarpal (ring_01_l -> lRing1)"
+      },
+      "ring_01_palm_l": {
+        "targetBone": "lRing1",
+        "category": "finger_corrective",
+        "reason": "Corrective/bulge hand-finger bone merges into parent anatomical phalanx/metacarpal (ring_01_l -> lRing1)"
+      },
+      "ring_01_mcp_l": {
+        "targetBone": "lRing1",
+        "category": "finger_corrective",
+        "reason": "Corrective/bulge hand-finger bone merges into parent anatomical phalanx/metacarpal (ring_01_l -> lRing1)"
+      },
+      "ring_01_bulge_l": {
+        "targetBone": "lRing1",
+        "category": "finger_corrective",
+        "reason": "Corrective/bulge hand-finger bone merges into parent anatomical phalanx/metacarpal (ring_01_l -> lRing1)"
+      },
+      "ring_01_side_out_l": {
+        "targetBone": "lRing1",
+        "category": "finger_corrective",
+        "reason": "Corrective/bulge hand-finger bone merges into parent anatomical phalanx/metacarpal (ring_01_l -> lRing1)"
+      },
+      "ring_01_side_inn_l": {
+        "targetBone": "lRing1",
+        "category": "finger_corrective",
+        "reason": "Corrective/bulge hand-finger bone merges into parent anatomical phalanx/metacarpal (ring_01_l -> lRing1)"
+      },
+      "ring_01_palmMid_l": {
+        "targetBone": "lRing1",
+        "category": "finger_corrective",
+        "reason": "Corrective/bulge hand-finger bone merges into parent anatomical phalanx/metacarpal (ring_01_l -> lRing1)"
+      },
+      "ring_metacarpal_slide_l": {
+        "targetBone": "lCarpal3",
+        "category": "finger_corrective",
+        "reason": "Corrective/bulge hand-finger bone merges into parent anatomical phalanx/metacarpal (ring_metacarpal_l -> lCarpal3)"
+      },
+      "thumb_03_half_l": {
+        "targetBone": "lThumb3",
+        "category": "finger_corrective",
+        "reason": "Corrective/bulge hand-finger bone merges into parent anatomical phalanx/metacarpal (thumb_03_l -> lThumb3)"
+      },
+      "thumb_03_pip_l": {
+        "targetBone": "lThumb3",
+        "category": "finger_corrective",
+        "reason": "Corrective/bulge hand-finger bone merges into parent anatomical phalanx/metacarpal (thumb_03_l -> lThumb3)"
+      },
+      "thumb_03_in_l": {
+        "targetBone": "lThumb3",
+        "category": "finger_corrective",
+        "reason": "Corrective/bulge hand-finger bone merges into parent anatomical phalanx/metacarpal (thumb_03_l -> lThumb3)"
+      },
+      "thumb_03_side_out_l": {
+        "targetBone": "lThumb3",
+        "category": "finger_corrective",
+        "reason": "Corrective/bulge hand-finger bone merges into parent anatomical phalanx/metacarpal (thumb_03_l -> lThumb3)"
+      },
+      "thumb_03_side_inn_l": {
+        "targetBone": "lThumb3",
+        "category": "finger_corrective",
+        "reason": "Corrective/bulge hand-finger bone merges into parent anatomical phalanx/metacarpal (thumb_03_l -> lThumb3)"
+      },
+      "thumb_03_bulge_l": {
+        "targetBone": "lThumb3",
+        "category": "finger_corrective",
+        "reason": "Corrective/bulge hand-finger bone merges into parent anatomical phalanx/metacarpal (thumb_03_l -> lThumb3)"
+      },
+      "thumb_02_half_l": {
+        "targetBone": "lThumb2",
+        "category": "finger_corrective",
+        "reason": "Corrective/bulge hand-finger bone merges into parent anatomical phalanx/metacarpal (thumb_02_l -> lThumb2)"
+      },
+      "thumb_02_mcp_l": {
+        "targetBone": "lThumb2",
+        "category": "finger_corrective",
+        "reason": "Corrective/bulge hand-finger bone merges into parent anatomical phalanx/metacarpal (thumb_02_l -> lThumb2)"
+      },
+      "thumb_02_in_l": {
+        "targetBone": "lThumb2",
+        "category": "finger_corrective",
+        "reason": "Corrective/bulge hand-finger bone merges into parent anatomical phalanx/metacarpal (thumb_02_l -> lThumb2)"
+      },
+      "thumb_02_side_out_l": {
+        "targetBone": "lThumb2",
+        "category": "finger_corrective",
+        "reason": "Corrective/bulge hand-finger bone merges into parent anatomical phalanx/metacarpal (thumb_02_l -> lThumb2)"
+      },
+      "thumb_02_side_inn_l": {
+        "targetBone": "lThumb2",
+        "category": "finger_corrective",
+        "reason": "Corrective/bulge hand-finger bone merges into parent anatomical phalanx/metacarpal (thumb_02_l -> lThumb2)"
+      },
+      "thumb_02_bulge_l": {
+        "targetBone": "lThumb2",
+        "category": "finger_corrective",
+        "reason": "Corrective/bulge hand-finger bone merges into parent anatomical phalanx/metacarpal (thumb_02_l -> lThumb2)"
+      },
+      "thumb_01_side_out_l": {
+        "targetBone": "lThumb1",
+        "category": "finger_corrective",
+        "reason": "Corrective/bulge hand-finger bone merges into parent anatomical phalanx/metacarpal (thumb_01_l -> lThumb1)"
+      },
+      "thumb_01_side_inn_l": {
+        "targetBone": "lThumb1",
+        "category": "finger_corrective",
+        "reason": "Corrective/bulge hand-finger bone merges into parent anatomical phalanx/metacarpal (thumb_01_l -> lThumb1)"
+      },
+      "index_03_half_l": {
+        "targetBone": "lIndex3",
+        "category": "finger_corrective",
+        "reason": "Corrective/bulge hand-finger bone merges into parent anatomical phalanx/metacarpal (index_03_l -> lIndex3)"
+      },
+      "index_03_in_l": {
+        "targetBone": "lIndex3",
+        "category": "finger_corrective",
+        "reason": "Corrective/bulge hand-finger bone merges into parent anatomical phalanx/metacarpal (index_03_l -> lIndex3)"
+      },
+      "index_02_dip_l": {
+        "targetBone": "lIndex3",
+        "category": "finger_corrective",
+        "reason": "Corrective/bulge hand-finger bone merges into parent anatomical phalanx/metacarpal (index_03_l -> lIndex3)"
+      },
+      "index_03_bulge_l": {
+        "targetBone": "lIndex3",
+        "category": "finger_corrective",
+        "reason": "Corrective/bulge hand-finger bone merges into parent anatomical phalanx/metacarpal (index_03_l -> lIndex3)"
+      },
+      "index_02_side_inn_l": {
+        "targetBone": "lIndex2",
+        "category": "finger_corrective",
+        "reason": "Corrective/bulge hand-finger bone merges into parent anatomical phalanx/metacarpal (index_02_l -> lIndex2)"
+      },
+      "index_02_side_out_l": {
+        "targetBone": "lIndex2",
+        "category": "finger_corrective",
+        "reason": "Corrective/bulge hand-finger bone merges into parent anatomical phalanx/metacarpal (index_02_l -> lIndex2)"
+      },
+      "index_02_half_l": {
+        "targetBone": "lIndex2",
+        "category": "finger_corrective",
+        "reason": "Corrective/bulge hand-finger bone merges into parent anatomical phalanx/metacarpal (index_02_l -> lIndex2)"
+      },
+      "index_02_in_l": {
+        "targetBone": "lIndex2",
+        "category": "finger_corrective",
+        "reason": "Corrective/bulge hand-finger bone merges into parent anatomical phalanx/metacarpal (index_02_l -> lIndex2)"
+      },
+      "index_02_pip_l": {
+        "targetBone": "lIndex2",
+        "category": "finger_corrective",
+        "reason": "Corrective/bulge hand-finger bone merges into parent anatomical phalanx/metacarpal (index_02_l -> lIndex2)"
+      },
+      "index_02_bulge_l": {
+        "targetBone": "lIndex2",
+        "category": "finger_corrective",
+        "reason": "Corrective/bulge hand-finger bone merges into parent anatomical phalanx/metacarpal (index_02_l -> lIndex2)"
+      },
+      "index_01_side_out_l": {
+        "targetBone": "lIndex1",
+        "category": "finger_corrective",
+        "reason": "Corrective/bulge hand-finger bone merges into parent anatomical phalanx/metacarpal (index_01_l -> lIndex1)"
+      },
+      "index_01_side_inn_l": {
+        "targetBone": "lIndex1",
+        "category": "finger_corrective",
+        "reason": "Corrective/bulge hand-finger bone merges into parent anatomical phalanx/metacarpal (index_01_l -> lIndex1)"
+      },
+      "index_01_half_l": {
+        "targetBone": "lIndex1",
+        "category": "finger_corrective",
+        "reason": "Corrective/bulge hand-finger bone merges into parent anatomical phalanx/metacarpal (index_01_l -> lIndex1)"
+      },
+      "index_01_palm_l": {
+        "targetBone": "lIndex1",
+        "category": "finger_corrective",
+        "reason": "Corrective/bulge hand-finger bone merges into parent anatomical phalanx/metacarpal (index_01_l -> lIndex1)"
+      },
+      "index_01_mcp_l": {
+        "targetBone": "lIndex1",
+        "category": "finger_corrective",
+        "reason": "Corrective/bulge hand-finger bone merges into parent anatomical phalanx/metacarpal (index_01_l -> lIndex1)"
+      },
+      "index_01_bulge_l": {
+        "targetBone": "lIndex1",
+        "category": "finger_corrective",
+        "reason": "Corrective/bulge hand-finger bone merges into parent anatomical phalanx/metacarpal (index_01_l -> lIndex1)"
+      },
+      "index_01_palmMid_l": {
+        "targetBone": "lIndex1",
+        "category": "finger_corrective",
+        "reason": "Corrective/bulge hand-finger bone merges into parent anatomical phalanx/metacarpal (index_01_l -> lIndex1)"
+      },
+      "index_metacarpal_slide_l": {
+        "targetBone": "lCarpal1",
+        "category": "finger_corrective",
+        "reason": "Corrective/bulge hand-finger bone merges into parent anatomical phalanx/metacarpal (index_metacarpal_l -> lCarpal1)"
+      },
+      "wrist_inner_l": {
+        "targetBone": "lHand",
+        "category": "limb_corrective",
+        "reason": "UE5 corrective/helper bone merges into mapped parent (hand_l -> lHand)"
+      },
+      "wrist_outer_l": {
+        "targetBone": "lHand",
+        "category": "limb_corrective",
+        "reason": "UE5 corrective/helper bone merges into mapped parent (hand_l -> lHand)"
+      },
+      "SOC_catch_l": {
+        "targetBone": "lHand",
+        "category": "limb_corrective",
+        "reason": "UE5 corrective/helper bone merges into mapped parent (hand_l -> lHand)"
+      },
+      "upperarm_twist_01_l": {
+        "targetBone": "lShldrTwist",
+        "category": "twist_corrective",
+        "reason": "Upper arm twist/muscle helper merges into lShldrTwist"
+      },
+      "upperarm_twistCor_01_l": {
+        "targetBone": "lShldrTwist",
+        "category": "twist_corrective",
+        "reason": "Upper arm twist/muscle helper merges into lShldrTwist"
+      },
+      "upperarm_tricep_l": {
+        "targetBone": "lShldrTwist",
+        "category": "twist_corrective",
+        "reason": "Upper arm twist/muscle helper merges into lShldrTwist"
+      },
+      "upperarm_bicep_l": {
+        "targetBone": "lShldrTwist",
+        "category": "twist_corrective",
+        "reason": "Upper arm twist/muscle helper merges into lShldrTwist"
+      },
+      "upperarm_twistCor_02_l": {
+        "targetBone": "lShldrTwist",
+        "category": "twist_corrective",
+        "reason": "Upper arm twist/muscle helper merges into lShldrTwist"
+      },
+      "upperarm_correctiveRoot_l": {
+        "targetBone": "lShldrBend",
+        "category": "limb_corrective",
+        "reason": "UE5 corrective/helper bone merges into mapped parent (upperarm_l -> lShldrBend)"
+      },
+      "upperarm_bck_l": {
+        "targetBone": "lShldrBend",
+        "category": "limb_corrective",
+        "reason": "UE5 corrective/helper bone merges into mapped parent (upperarm_l -> lShldrBend)"
+      },
+      "upperarm_fwd_l": {
+        "targetBone": "lShldrBend",
+        "category": "limb_corrective",
+        "reason": "UE5 corrective/helper bone merges into mapped parent (upperarm_l -> lShldrBend)"
+      },
+      "upperarm_in_l": {
+        "targetBone": "lShldrBend",
+        "category": "limb_corrective",
+        "reason": "UE5 corrective/helper bone merges into mapped parent (upperarm_l -> lShldrBend)"
+      },
+      "upperarm_out_l": {
+        "targetBone": "lShldrBend",
+        "category": "limb_corrective",
+        "reason": "UE5 corrective/helper bone merges into mapped parent (upperarm_l -> lShldrBend)"
+      },
+      "clavicle_out_l": {
+        "targetBone": "lCollar",
+        "category": "limb_corrective",
+        "reason": "UE5 corrective/helper bone merges into mapped parent (clavicle_l -> lCollar)"
+      },
+      "clavicle_scap_l": {
+        "targetBone": "lCollar",
+        "category": "limb_corrective",
+        "reason": "UE5 corrective/helper bone merges into mapped parent (clavicle_l -> lCollar)"
+      },
+      "lowerarm_twist_02_r": {
+        "targetBone": "rForearmTwist",
+        "category": "twist_corrective",
+        "reason": "Proximal forearm twist helper merges into rForearmTwist"
+      },
+      "lowerarm_correctiveRoot_r": {
+        "targetBone": "rForearmBend",
+        "category": "limb_corrective",
+        "reason": "UE5 corrective/helper bone merges into mapped parent (lowerarm_r -> rForearmBend)"
+      },
+      "lowerarm_out_r": {
+        "targetBone": "rForearmBend",
+        "category": "limb_corrective",
+        "reason": "UE5 corrective/helper bone merges into mapped parent (lowerarm_r -> rForearmBend)"
+      },
+      "lowerarm_in_r": {
+        "targetBone": "rForearmBend",
+        "category": "limb_corrective",
+        "reason": "UE5 corrective/helper bone merges into mapped parent (lowerarm_r -> rForearmBend)"
+      },
+      "lowerarm_fwd_r": {
+        "targetBone": "rForearmBend",
+        "category": "limb_corrective",
+        "reason": "UE5 corrective/helper bone merges into mapped parent (lowerarm_r -> rForearmBend)"
+      },
+      "lowerarm_bck_r": {
+        "targetBone": "rForearmBend",
+        "category": "limb_corrective",
+        "reason": "UE5 corrective/helper bone merges into mapped parent (lowerarm_r -> rForearmBend)"
+      },
+      "middle_03_half_r": {
+        "targetBone": "rMid3",
+        "category": "finger_corrective",
+        "reason": "Corrective/bulge hand-finger bone merges into parent anatomical phalanx/metacarpal (middle_03_r -> rMid3)"
+      },
+      "middle_03_in_r": {
+        "targetBone": "rMid3",
+        "category": "finger_corrective",
+        "reason": "Corrective/bulge hand-finger bone merges into parent anatomical phalanx/metacarpal (middle_03_r -> rMid3)"
+      },
+      "middle_02_dip_r": {
+        "targetBone": "rMid3",
+        "category": "finger_corrective",
+        "reason": "Corrective/bulge hand-finger bone merges into parent anatomical phalanx/metacarpal (middle_03_r -> rMid3)"
+      },
+      "middle_03_bulge_r": {
+        "targetBone": "rMid3",
+        "category": "finger_corrective",
+        "reason": "Corrective/bulge hand-finger bone merges into parent anatomical phalanx/metacarpal (middle_03_r -> rMid3)"
+      },
+      "middle_02_side_inn_r": {
+        "targetBone": "rMid2",
+        "category": "finger_corrective",
+        "reason": "Corrective/bulge hand-finger bone merges into parent anatomical phalanx/metacarpal (middle_02_r -> rMid2)"
+      },
+      "middle_02_side_out_r": {
+        "targetBone": "rMid2",
+        "category": "finger_corrective",
+        "reason": "Corrective/bulge hand-finger bone merges into parent anatomical phalanx/metacarpal (middle_02_r -> rMid2)"
+      },
+      "middle_02_half_r": {
+        "targetBone": "rMid2",
+        "category": "finger_corrective",
+        "reason": "Corrective/bulge hand-finger bone merges into parent anatomical phalanx/metacarpal (middle_02_r -> rMid2)"
+      },
+      "middle_02_in_r": {
+        "targetBone": "rMid2",
+        "category": "finger_corrective",
+        "reason": "Corrective/bulge hand-finger bone merges into parent anatomical phalanx/metacarpal (middle_02_r -> rMid2)"
+      },
+      "middle_02_pip_r": {
+        "targetBone": "rMid2",
+        "category": "finger_corrective",
+        "reason": "Corrective/bulge hand-finger bone merges into parent anatomical phalanx/metacarpal (middle_02_r -> rMid2)"
+      },
+      "middle_02_bulge_r": {
+        "targetBone": "rMid2",
+        "category": "finger_corrective",
+        "reason": "Corrective/bulge hand-finger bone merges into parent anatomical phalanx/metacarpal (middle_02_r -> rMid2)"
+      },
+      "middle_01_side_inn_r": {
+        "targetBone": "rMid1",
+        "category": "finger_corrective",
+        "reason": "Corrective/bulge hand-finger bone merges into parent anatomical phalanx/metacarpal (middle_01_r -> rMid1)"
+      },
+      "middle_01_side_out_r": {
+        "targetBone": "rMid1",
+        "category": "finger_corrective",
+        "reason": "Corrective/bulge hand-finger bone merges into parent anatomical phalanx/metacarpal (middle_01_r -> rMid1)"
+      },
+      "middle_01_half_r": {
+        "targetBone": "rMid1",
+        "category": "finger_corrective",
+        "reason": "Corrective/bulge hand-finger bone merges into parent anatomical phalanx/metacarpal (middle_01_r -> rMid1)"
+      },
+      "middle_01_palm_r": {
+        "targetBone": "rMid1",
+        "category": "finger_corrective",
+        "reason": "Corrective/bulge hand-finger bone merges into parent anatomical phalanx/metacarpal (middle_01_r -> rMid1)"
+      },
+      "middle_01_mcp_r": {
+        "targetBone": "rMid1",
+        "category": "finger_corrective",
+        "reason": "Corrective/bulge hand-finger bone merges into parent anatomical phalanx/metacarpal (middle_01_r -> rMid1)"
+      },
+      "middle_01_bulge_r": {
+        "targetBone": "rMid1",
+        "category": "finger_corrective",
+        "reason": "Corrective/bulge hand-finger bone merges into parent anatomical phalanx/metacarpal (middle_01_r -> rMid1)"
+      },
+      "middle_01_palmMid_r": {
+        "targetBone": "rMid1",
+        "category": "finger_corrective",
+        "reason": "Corrective/bulge hand-finger bone merges into parent anatomical phalanx/metacarpal (middle_01_r -> rMid1)"
+      },
+      "middle_metacarpal_slide_r": {
+        "targetBone": "rCarpal2",
+        "category": "finger_corrective",
+        "reason": "Corrective/bulge hand-finger bone merges into parent anatomical phalanx/metacarpal (middle_metacarpal_r -> rCarpal2)"
+      },
+      "pinky_03_half_r": {
+        "targetBone": "rPinky3",
+        "category": "finger_corrective",
+        "reason": "Corrective/bulge hand-finger bone merges into parent anatomical phalanx/metacarpal (pinky_03_r -> rPinky3)"
+      },
+      "pinky_03_in_r": {
+        "targetBone": "rPinky3",
+        "category": "finger_corrective",
+        "reason": "Corrective/bulge hand-finger bone merges into parent anatomical phalanx/metacarpal (pinky_03_r -> rPinky3)"
+      },
+      "pinky_02_dip_r": {
+        "targetBone": "rPinky3",
+        "category": "finger_corrective",
+        "reason": "Corrective/bulge hand-finger bone merges into parent anatomical phalanx/metacarpal (pinky_03_r -> rPinky3)"
+      },
+      "pinky_03_bulge_r": {
+        "targetBone": "rPinky3",
+        "category": "finger_corrective",
+        "reason": "Corrective/bulge hand-finger bone merges into parent anatomical phalanx/metacarpal (pinky_03_r -> rPinky3)"
+      },
+      "pinky_02_half_r": {
+        "targetBone": "rPinky2",
+        "category": "finger_corrective",
+        "reason": "Corrective/bulge hand-finger bone merges into parent anatomical phalanx/metacarpal (pinky_02_r -> rPinky2)"
+      },
+      "pinky_02_in_r": {
+        "targetBone": "rPinky2",
+        "category": "finger_corrective",
+        "reason": "Corrective/bulge hand-finger bone merges into parent anatomical phalanx/metacarpal (pinky_02_r -> rPinky2)"
+      },
+      "pinky_02_pip_r": {
+        "targetBone": "rPinky2",
+        "category": "finger_corrective",
+        "reason": "Corrective/bulge hand-finger bone merges into parent anatomical phalanx/metacarpal (pinky_02_r -> rPinky2)"
+      },
+      "pinky_02_bulge_r": {
+        "targetBone": "rPinky2",
+        "category": "finger_corrective",
+        "reason": "Corrective/bulge hand-finger bone merges into parent anatomical phalanx/metacarpal (pinky_02_r -> rPinky2)"
+      },
+      "pinky_02_side_out_r": {
+        "targetBone": "rPinky2",
+        "category": "finger_corrective",
+        "reason": "Corrective/bulge hand-finger bone merges into parent anatomical phalanx/metacarpal (pinky_02_r -> rPinky2)"
+      },
+      "pinky_02_side_inn_r": {
+        "targetBone": "rPinky2",
+        "category": "finger_corrective",
+        "reason": "Corrective/bulge hand-finger bone merges into parent anatomical phalanx/metacarpal (pinky_02_r -> rPinky2)"
+      },
+      "pinky_01_side_inn_r": {
+        "targetBone": "rPinky1",
+        "category": "finger_corrective",
+        "reason": "Corrective/bulge hand-finger bone merges into parent anatomical phalanx/metacarpal (pinky_01_r -> rPinky1)"
+      },
+      "pinky_01_side_out_r": {
+        "targetBone": "rPinky1",
+        "category": "finger_corrective",
+        "reason": "Corrective/bulge hand-finger bone merges into parent anatomical phalanx/metacarpal (pinky_01_r -> rPinky1)"
+      },
+      "pinky_01_half_r": {
+        "targetBone": "rPinky1",
+        "category": "finger_corrective",
+        "reason": "Corrective/bulge hand-finger bone merges into parent anatomical phalanx/metacarpal (pinky_01_r -> rPinky1)"
+      },
+      "pinky_01_palm_r": {
+        "targetBone": "rPinky1",
+        "category": "finger_corrective",
+        "reason": "Corrective/bulge hand-finger bone merges into parent anatomical phalanx/metacarpal (pinky_01_r -> rPinky1)"
+      },
+      "pinky_01_mcp_r": {
+        "targetBone": "rPinky1",
+        "category": "finger_corrective",
+        "reason": "Corrective/bulge hand-finger bone merges into parent anatomical phalanx/metacarpal (pinky_01_r -> rPinky1)"
+      },
+      "pinky_01_bulge_r": {
+        "targetBone": "rPinky1",
+        "category": "finger_corrective",
+        "reason": "Corrective/bulge hand-finger bone merges into parent anatomical phalanx/metacarpal (pinky_01_r -> rPinky1)"
+      },
+      "pinky_01_palmMid_r": {
+        "targetBone": "rPinky1",
+        "category": "finger_corrective",
+        "reason": "Corrective/bulge hand-finger bone merges into parent anatomical phalanx/metacarpal (pinky_01_r -> rPinky1)"
+      },
+      "pinky_metacarpal_slide_r": {
+        "targetBone": "rCarpal4",
+        "category": "finger_corrective",
+        "reason": "Corrective/bulge hand-finger bone merges into parent anatomical phalanx/metacarpal (pinky_metacarpal_r -> rCarpal4)"
+      },
+      "ring_03_half_r": {
+        "targetBone": "rRing3",
+        "category": "finger_corrective",
+        "reason": "Corrective/bulge hand-finger bone merges into parent anatomical phalanx/metacarpal (ring_03_r -> rRing3)"
+      },
+      "ring_03_in_r": {
+        "targetBone": "rRing3",
+        "category": "finger_corrective",
+        "reason": "Corrective/bulge hand-finger bone merges into parent anatomical phalanx/metacarpal (ring_03_r -> rRing3)"
+      },
+      "ring_02_dip_r": {
+        "targetBone": "rRing3",
+        "category": "finger_corrective",
+        "reason": "Corrective/bulge hand-finger bone merges into parent anatomical phalanx/metacarpal (ring_03_r -> rRing3)"
+      },
+      "ring_03_bulge_r": {
+        "targetBone": "rRing3",
+        "category": "finger_corrective",
+        "reason": "Corrective/bulge hand-finger bone merges into parent anatomical phalanx/metacarpal (ring_03_r -> rRing3)"
+      },
+      "ring_02_half_r": {
+        "targetBone": "rRing2",
+        "category": "finger_corrective",
+        "reason": "Corrective/bulge hand-finger bone merges into parent anatomical phalanx/metacarpal (ring_02_r -> rRing2)"
+      },
+      "ring_02_in_r": {
+        "targetBone": "rRing2",
+        "category": "finger_corrective",
+        "reason": "Corrective/bulge hand-finger bone merges into parent anatomical phalanx/metacarpal (ring_02_r -> rRing2)"
+      },
+      "ring_02_pip_r": {
+        "targetBone": "rRing2",
+        "category": "finger_corrective",
+        "reason": "Corrective/bulge hand-finger bone merges into parent anatomical phalanx/metacarpal (ring_02_r -> rRing2)"
+      },
+      "ring_02_bulge_r": {
+        "targetBone": "rRing2",
+        "category": "finger_corrective",
+        "reason": "Corrective/bulge hand-finger bone merges into parent anatomical phalanx/metacarpal (ring_02_r -> rRing2)"
+      },
+      "ring_02_side_out_r": {
+        "targetBone": "rRing2",
+        "category": "finger_corrective",
+        "reason": "Corrective/bulge hand-finger bone merges into parent anatomical phalanx/metacarpal (ring_02_r -> rRing2)"
+      },
+      "ring_02_side_inn_r": {
+        "targetBone": "rRing2",
+        "category": "finger_corrective",
+        "reason": "Corrective/bulge hand-finger bone merges into parent anatomical phalanx/metacarpal (ring_02_r -> rRing2)"
+      },
+      "ring_01_half_r": {
+        "targetBone": "rRing1",
+        "category": "finger_corrective",
+        "reason": "Corrective/bulge hand-finger bone merges into parent anatomical phalanx/metacarpal (ring_01_r -> rRing1)"
+      },
+      "ring_01_palm_r": {
+        "targetBone": "rRing1",
+        "category": "finger_corrective",
+        "reason": "Corrective/bulge hand-finger bone merges into parent anatomical phalanx/metacarpal (ring_01_r -> rRing1)"
+      },
+      "ring_01_mcp_r": {
+        "targetBone": "rRing1",
+        "category": "finger_corrective",
+        "reason": "Corrective/bulge hand-finger bone merges into parent anatomical phalanx/metacarpal (ring_01_r -> rRing1)"
+      },
+      "ring_01_bulge_r": {
+        "targetBone": "rRing1",
+        "category": "finger_corrective",
+        "reason": "Corrective/bulge hand-finger bone merges into parent anatomical phalanx/metacarpal (ring_01_r -> rRing1)"
+      },
+      "ring_01_side_out_r": {
+        "targetBone": "rRing1",
+        "category": "finger_corrective",
+        "reason": "Corrective/bulge hand-finger bone merges into parent anatomical phalanx/metacarpal (ring_01_r -> rRing1)"
+      },
+      "ring_01_side_inn_r": {
+        "targetBone": "rRing1",
+        "category": "finger_corrective",
+        "reason": "Corrective/bulge hand-finger bone merges into parent anatomical phalanx/metacarpal (ring_01_r -> rRing1)"
+      },
+      "ring_01_palmMid_r": {
+        "targetBone": "rRing1",
+        "category": "finger_corrective",
+        "reason": "Corrective/bulge hand-finger bone merges into parent anatomical phalanx/metacarpal (ring_01_r -> rRing1)"
+      },
+      "ring_metacarpal_slide_r": {
+        "targetBone": "rCarpal3",
+        "category": "finger_corrective",
+        "reason": "Corrective/bulge hand-finger bone merges into parent anatomical phalanx/metacarpal (ring_metacarpal_r -> rCarpal3)"
+      },
+      "thumb_03_half_r": {
+        "targetBone": "rThumb3",
+        "category": "finger_corrective",
+        "reason": "Corrective/bulge hand-finger bone merges into parent anatomical phalanx/metacarpal (thumb_03_r -> rThumb3)"
+      },
+      "thumb_03_pip_r": {
+        "targetBone": "rThumb3",
+        "category": "finger_corrective",
+        "reason": "Corrective/bulge hand-finger bone merges into parent anatomical phalanx/metacarpal (thumb_03_r -> rThumb3)"
+      },
+      "thumb_03_in_r": {
+        "targetBone": "rThumb3",
+        "category": "finger_corrective",
+        "reason": "Corrective/bulge hand-finger bone merges into parent anatomical phalanx/metacarpal (thumb_03_r -> rThumb3)"
+      },
+      "thumb_03_side_out_r": {
+        "targetBone": "rThumb3",
+        "category": "finger_corrective",
+        "reason": "Corrective/bulge hand-finger bone merges into parent anatomical phalanx/metacarpal (thumb_03_r -> rThumb3)"
+      },
+      "thumb_03_side_inn_r": {
+        "targetBone": "rThumb3",
+        "category": "finger_corrective",
+        "reason": "Corrective/bulge hand-finger bone merges into parent anatomical phalanx/metacarpal (thumb_03_r -> rThumb3)"
+      },
+      "thumb_03_bulge_r": {
+        "targetBone": "rThumb3",
+        "category": "finger_corrective",
+        "reason": "Corrective/bulge hand-finger bone merges into parent anatomical phalanx/metacarpal (thumb_03_r -> rThumb3)"
+      },
+      "thumb_02_half_r": {
+        "targetBone": "rThumb2",
+        "category": "finger_corrective",
+        "reason": "Corrective/bulge hand-finger bone merges into parent anatomical phalanx/metacarpal (thumb_02_r -> rThumb2)"
+      },
+      "thumb_02_mcp_r": {
+        "targetBone": "rThumb2",
+        "category": "finger_corrective",
+        "reason": "Corrective/bulge hand-finger bone merges into parent anatomical phalanx/metacarpal (thumb_02_r -> rThumb2)"
+      },
+      "thumb_02_in_r": {
+        "targetBone": "rThumb2",
+        "category": "finger_corrective",
+        "reason": "Corrective/bulge hand-finger bone merges into parent anatomical phalanx/metacarpal (thumb_02_r -> rThumb2)"
+      },
+      "thumb_02_side_out_r": {
+        "targetBone": "rThumb2",
+        "category": "finger_corrective",
+        "reason": "Corrective/bulge hand-finger bone merges into parent anatomical phalanx/metacarpal (thumb_02_r -> rThumb2)"
+      },
+      "thumb_02_side_inn_r": {
+        "targetBone": "rThumb2",
+        "category": "finger_corrective",
+        "reason": "Corrective/bulge hand-finger bone merges into parent anatomical phalanx/metacarpal (thumb_02_r -> rThumb2)"
+      },
+      "thumb_02_bulge_r": {
+        "targetBone": "rThumb2",
+        "category": "finger_corrective",
+        "reason": "Corrective/bulge hand-finger bone merges into parent anatomical phalanx/metacarpal (thumb_02_r -> rThumb2)"
+      },
+      "thumb_01_side_out_r": {
+        "targetBone": "rThumb1",
+        "category": "finger_corrective",
+        "reason": "Corrective/bulge hand-finger bone merges into parent anatomical phalanx/metacarpal (thumb_01_r -> rThumb1)"
+      },
+      "thumb_01_side_inn_r": {
+        "targetBone": "rThumb1",
+        "category": "finger_corrective",
+        "reason": "Corrective/bulge hand-finger bone merges into parent anatomical phalanx/metacarpal (thumb_01_r -> rThumb1)"
+      },
+      "index_03_half_r": {
+        "targetBone": "rIndex3",
+        "category": "finger_corrective",
+        "reason": "Corrective/bulge hand-finger bone merges into parent anatomical phalanx/metacarpal (index_03_r -> rIndex3)"
+      },
+      "index_03_in_r": {
+        "targetBone": "rIndex3",
+        "category": "finger_corrective",
+        "reason": "Corrective/bulge hand-finger bone merges into parent anatomical phalanx/metacarpal (index_03_r -> rIndex3)"
+      },
+      "index_02_dip_r": {
+        "targetBone": "rIndex3",
+        "category": "finger_corrective",
+        "reason": "Corrective/bulge hand-finger bone merges into parent anatomical phalanx/metacarpal (index_03_r -> rIndex3)"
+      },
+      "index_03_bulge_r": {
+        "targetBone": "rIndex3",
+        "category": "finger_corrective",
+        "reason": "Corrective/bulge hand-finger bone merges into parent anatomical phalanx/metacarpal (index_03_r -> rIndex3)"
+      },
+      "index_02_side_inn_r": {
+        "targetBone": "rIndex2",
+        "category": "finger_corrective",
+        "reason": "Corrective/bulge hand-finger bone merges into parent anatomical phalanx/metacarpal (index_02_r -> rIndex2)"
+      },
+      "index_02_side_out_r": {
+        "targetBone": "rIndex2",
+        "category": "finger_corrective",
+        "reason": "Corrective/bulge hand-finger bone merges into parent anatomical phalanx/metacarpal (index_02_r -> rIndex2)"
+      },
+      "index_02_half_r": {
+        "targetBone": "rIndex2",
+        "category": "finger_corrective",
+        "reason": "Corrective/bulge hand-finger bone merges into parent anatomical phalanx/metacarpal (index_02_r -> rIndex2)"
+      },
+      "index_02_in_r": {
+        "targetBone": "rIndex2",
+        "category": "finger_corrective",
+        "reason": "Corrective/bulge hand-finger bone merges into parent anatomical phalanx/metacarpal (index_02_r -> rIndex2)"
+      },
+      "index_02_pip_r": {
+        "targetBone": "rIndex2",
+        "category": "finger_corrective",
+        "reason": "Corrective/bulge hand-finger bone merges into parent anatomical phalanx/metacarpal (index_02_r -> rIndex2)"
+      },
+      "index_02_bulge_r": {
+        "targetBone": "rIndex2",
+        "category": "finger_corrective",
+        "reason": "Corrective/bulge hand-finger bone merges into parent anatomical phalanx/metacarpal (index_02_r -> rIndex2)"
+      },
+      "index_01_side_out_r": {
+        "targetBone": "rIndex1",
+        "category": "finger_corrective",
+        "reason": "Corrective/bulge hand-finger bone merges into parent anatomical phalanx/metacarpal (index_01_r -> rIndex1)"
+      },
+      "index_01_side_inn_r": {
+        "targetBone": "rIndex1",
+        "category": "finger_corrective",
+        "reason": "Corrective/bulge hand-finger bone merges into parent anatomical phalanx/metacarpal (index_01_r -> rIndex1)"
+      },
+      "index_01_half_r": {
+        "targetBone": "rIndex1",
+        "category": "finger_corrective",
+        "reason": "Corrective/bulge hand-finger bone merges into parent anatomical phalanx/metacarpal (index_01_r -> rIndex1)"
+      },
+      "index_01_palm_r": {
+        "targetBone": "rIndex1",
+        "category": "finger_corrective",
+        "reason": "Corrective/bulge hand-finger bone merges into parent anatomical phalanx/metacarpal (index_01_r -> rIndex1)"
+      },
+      "index_01_mcp_r": {
+        "targetBone": "rIndex1",
+        "category": "finger_corrective",
+        "reason": "Corrective/bulge hand-finger bone merges into parent anatomical phalanx/metacarpal (index_01_r -> rIndex1)"
+      },
+      "index_01_bulge_r": {
+        "targetBone": "rIndex1",
+        "category": "finger_corrective",
+        "reason": "Corrective/bulge hand-finger bone merges into parent anatomical phalanx/metacarpal (index_01_r -> rIndex1)"
+      },
+      "index_01_palmMid_r": {
+        "targetBone": "rIndex1",
+        "category": "finger_corrective",
+        "reason": "Corrective/bulge hand-finger bone merges into parent anatomical phalanx/metacarpal (index_01_r -> rIndex1)"
+      },
+      "index_metacarpal_slide_r": {
+        "targetBone": "rCarpal1",
+        "category": "finger_corrective",
+        "reason": "Corrective/bulge hand-finger bone merges into parent anatomical phalanx/metacarpal (index_metacarpal_r -> rCarpal1)"
+      },
+      "wrist_inner_r": {
+        "targetBone": "rHand",
+        "category": "limb_corrective",
+        "reason": "UE5 corrective/helper bone merges into mapped parent (hand_r -> rHand)"
+      },
+      "wrist_outer_r": {
+        "targetBone": "rHand",
+        "category": "limb_corrective",
+        "reason": "UE5 corrective/helper bone merges into mapped parent (hand_r -> rHand)"
+      },
+      "SOC_catch_r": {
+        "targetBone": "rHand",
+        "category": "limb_corrective",
+        "reason": "UE5 corrective/helper bone merges into mapped parent (hand_r -> rHand)"
+      },
+      "upperarm_twist_01_r": {
+        "targetBone": "rShldrTwist",
+        "category": "twist_corrective",
+        "reason": "Upper arm twist/muscle helper merges into rShldrTwist"
+      },
+      "upperarm_twistCor_01_r": {
+        "targetBone": "rShldrTwist",
+        "category": "twist_corrective",
+        "reason": "Upper arm twist/muscle helper merges into rShldrTwist"
+      },
+      "upperarm_tricep_r": {
+        "targetBone": "rShldrTwist",
+        "category": "twist_corrective",
+        "reason": "Upper arm twist/muscle helper merges into rShldrTwist"
+      },
+      "upperarm_bicep_r": {
+        "targetBone": "rShldrTwist",
+        "category": "twist_corrective",
+        "reason": "Upper arm twist/muscle helper merges into rShldrTwist"
+      },
+      "upperarm_twistCor_02_r": {
+        "targetBone": "rShldrTwist",
+        "category": "twist_corrective",
+        "reason": "Upper arm twist/muscle helper merges into rShldrTwist"
+      },
+      "upperarm_correctiveRoot_r": {
+        "targetBone": "rShldrBend",
+        "category": "limb_corrective",
+        "reason": "UE5 corrective/helper bone merges into mapped parent (upperarm_r -> rShldrBend)"
+      },
+      "upperarm_bck_r": {
+        "targetBone": "rShldrBend",
+        "category": "limb_corrective",
+        "reason": "UE5 corrective/helper bone merges into mapped parent (upperarm_r -> rShldrBend)"
+      },
+      "upperarm_in_r": {
+        "targetBone": "rShldrBend",
+        "category": "limb_corrective",
+        "reason": "UE5 corrective/helper bone merges into mapped parent (upperarm_r -> rShldrBend)"
+      },
+      "upperarm_fwd_r": {
+        "targetBone": "rShldrBend",
+        "category": "limb_corrective",
+        "reason": "UE5 corrective/helper bone merges into mapped parent (upperarm_r -> rShldrBend)"
+      },
+      "upperarm_out_r": {
+        "targetBone": "rShldrBend",
+        "category": "limb_corrective",
+        "reason": "UE5 corrective/helper bone merges into mapped parent (upperarm_r -> rShldrBend)"
+      },
+      "clavicle_out_r": {
+        "targetBone": "rCollar",
+        "category": "limb_corrective",
+        "reason": "UE5 corrective/helper bone merges into mapped parent (clavicle_r -> rCollar)"
+      },
+      "clavicle_scap_r": {
+        "targetBone": "rCollar",
+        "category": "limb_corrective",
+        "reason": "UE5 corrective/helper bone merges into mapped parent (clavicle_r -> rCollar)"
+      },
+      "clavicle_pec_r": {
+        "targetBone": "rPectoral",
+        "category": "pectoral_helper",
+        "reason": "Map InzoiBase pectoral helper back to DAZ rPectoral"
+      },
+      "spine_04_latissimus_l": {
+        "targetBone": "chestLower",
+        "category": "corrective_torso",
+        "reason": "Latissimus helper sits at chestLower height; merge into chestLower"
+      },
+      "spine_04_latissimus_r": {
+        "targetBone": "chestLower",
+        "category": "corrective_torso",
+        "reason": "Latissimus helper sits at chestLower height; merge into chestLower"
+      },
+      "clavicle_pec_l": {
+        "targetBone": "lPectoral",
+        "category": "pectoral_helper",
+        "reason": "Map InzoiBase pectoral helper back to DAZ lPectoral"
+      },
+      "stomach_fwd": {
+        "targetBone": "abdomenLower",
+        "category": "corrective_torso",
+        "reason": "Stomach volume helper merges into abdomenLower"
+      },
+      "stomach_r": {
+        "targetBone": "abdomenLower",
+        "category": "corrective_torso",
+        "reason": "Stomach volume helper merges into abdomenLower"
+      },
+      "stomach_l": {
+        "targetBone": "abdomenLower",
+        "category": "corrective_torso",
+        "reason": "Stomach volume helper merges into abdomenLower"
+      },
+      "ankle_bck_r": {
+        "targetBone": "rFoot",
+        "category": "limb_corrective",
+        "reason": "UE5 corrective/helper bone merges into mapped parent (foot_r -> rFoot)"
+      },
+      "ankle_fwd_r": {
+        "targetBone": "rFoot",
+        "category": "limb_corrective",
+        "reason": "UE5 corrective/helper bone merges into mapped parent (foot_r -> rFoot)"
+      },
+      "calf_twist_02_r": {
+        "targetBone": "rShin",
+        "category": "limb_corrective",
+        "reason": "UE5 corrective/helper bone merges into mapped parent (calf_r -> rShin)"
+      },
+      "calf_twistCor_02_r": {
+        "targetBone": "rShin",
+        "category": "limb_corrective",
+        "reason": "UE5 corrective/helper bone merges into mapped parent (calf_r -> rShin)"
+      },
+      "calf_twist_01_r": {
+        "targetBone": "rShin",
+        "category": "limb_corrective",
+        "reason": "UE5 corrective/helper bone merges into mapped parent (calf_r -> rShin)"
+      },
+      "calf_correctiveRoot_r": {
+        "targetBone": "rShin",
+        "category": "limb_corrective",
+        "reason": "UE5 corrective/helper bone merges into mapped parent (calf_r -> rShin)"
+      },
+      "calf_kneeBack_r": {
+        "targetBone": "rShin",
+        "category": "limb_corrective",
+        "reason": "UE5 corrective/helper bone merges into mapped parent (calf_r -> rShin)"
+      },
+      "calf_knee_r": {
+        "targetBone": "rShin",
+        "category": "limb_corrective",
+        "reason": "UE5 corrective/helper bone merges into mapped parent (calf_r -> rShin)"
+      },
+      "thigh_twist_01_r": {
+        "targetBone": "rThighTwist",
+        "category": "twist_corrective",
+        "reason": "Thigh twist helper merges into rThighTwist"
+      },
+      "thigh_twistCor_01_r": {
+        "targetBone": "rThighTwist",
+        "category": "twist_corrective",
+        "reason": "Thigh twist helper merges into rThighTwist"
+      },
+      "thigh_twistCor_02_r": {
+        "targetBone": "rThighTwist",
+        "category": "twist_corrective",
+        "reason": "Thigh twist helper merges into rThighTwist"
+      },
+      "thigh_correctiveRoot_r": {
+        "targetBone": "rThighBend",
+        "category": "limb_corrective",
+        "reason": "UE5 corrective/helper bone merges into mapped parent (thigh_r -> rThighBend)"
+      },
+      "thigh_fwd_r": {
+        "targetBone": "rThighBend",
+        "category": "limb_corrective",
+        "reason": "UE5 corrective/helper bone merges into mapped parent (thigh_r -> rThighBend)"
+      },
+      "thigh_bck_r": {
+        "targetBone": "rThighBend",
+        "category": "limb_corrective",
+        "reason": "UE5 corrective/helper bone merges into mapped parent (thigh_r -> rThighBend)"
+      },
+      "thigh_out_r": {
+        "targetBone": "rThighBend",
+        "category": "limb_corrective",
+        "reason": "UE5 corrective/helper bone merges into mapped parent (thigh_r -> rThighBend)"
+      },
+      "thigh_in_r": {
+        "targetBone": "rThighBend",
+        "category": "limb_corrective",
+        "reason": "UE5 corrective/helper bone merges into mapped parent (thigh_r -> rThighBend)"
+      },
+      "thigh_bck_lwr_r": {
+        "targetBone": "rThighBend",
+        "category": "limb_corrective",
+        "reason": "UE5 corrective/helper bone merges into mapped parent (thigh_r -> rThighBend)"
+      },
+      "thigh_fwd_lwr_r": {
+        "targetBone": "rThighBend",
+        "category": "limb_corrective",
+        "reason": "UE5 corrective/helper bone merges into mapped parent (thigh_r -> rThighBend)"
+      },
+      "ankle_bck_l": {
+        "targetBone": "lFoot",
+        "category": "limb_corrective",
+        "reason": "UE5 corrective/helper bone merges into mapped parent (foot_l -> lFoot)"
+      },
+      "ankle_fwd_l": {
+        "targetBone": "lFoot",
+        "category": "limb_corrective",
+        "reason": "UE5 corrective/helper bone merges into mapped parent (foot_l -> lFoot)"
+      },
+      "calf_twist_02_l": {
+        "targetBone": "lShin",
+        "category": "limb_corrective",
+        "reason": "UE5 corrective/helper bone merges into mapped parent (calf_l -> lShin)"
+      },
+      "calf_twistCor_02_l": {
+        "targetBone": "lShin",
+        "category": "limb_corrective",
+        "reason": "UE5 corrective/helper bone merges into mapped parent (calf_l -> lShin)"
+      },
+      "calf_twist_01_l": {
+        "targetBone": "lShin",
+        "category": "limb_corrective",
+        "reason": "UE5 corrective/helper bone merges into mapped parent (calf_l -> lShin)"
+      },
+      "calf_correctiveRoot_l": {
+        "targetBone": "lShin",
+        "category": "limb_corrective",
+        "reason": "UE5 corrective/helper bone merges into mapped parent (calf_l -> lShin)"
+      },
+      "calf_kneeBack_l": {
+        "targetBone": "lShin",
+        "category": "limb_corrective",
+        "reason": "UE5 corrective/helper bone merges into mapped parent (calf_l -> lShin)"
+      },
+      "calf_knee_l": {
+        "targetBone": "lShin",
+        "category": "limb_corrective",
+        "reason": "UE5 corrective/helper bone merges into mapped parent (calf_l -> lShin)"
+      },
+      "thigh_twist_01_l": {
+        "targetBone": "lThighTwist",
+        "category": "twist_corrective",
+        "reason": "Thigh twist helper merges into lThighTwist"
+      },
+      "thigh_twistCor_01_l": {
+        "targetBone": "lThighTwist",
+        "category": "twist_corrective",
+        "reason": "Thigh twist helper merges into lThighTwist"
+      },
+      "thigh_twistCor_02_l": {
+        "targetBone": "lThighTwist",
+        "category": "twist_corrective",
+        "reason": "Thigh twist helper merges into lThighTwist"
+      },
+      "thigh_correctiveRoot_l": {
+        "targetBone": "lThighBend",
+        "category": "limb_corrective",
+        "reason": "UE5 corrective/helper bone merges into mapped parent (thigh_l -> lThighBend)"
+      },
+      "thigh_bck_l": {
+        "targetBone": "lThighBend",
+        "category": "limb_corrective",
+        "reason": "UE5 corrective/helper bone merges into mapped parent (thigh_l -> lThighBend)"
+      },
+      "thigh_fwd_l": {
+        "targetBone": "lThighBend",
+        "category": "limb_corrective",
+        "reason": "UE5 corrective/helper bone merges into mapped parent (thigh_l -> lThighBend)"
+      },
+      "thigh_out_l": {
+        "targetBone": "lThighBend",
+        "category": "limb_corrective",
+        "reason": "UE5 corrective/helper bone merges into mapped parent (thigh_l -> lThighBend)"
+      },
+      "thigh_bck_lwr_l": {
+        "targetBone": "lThighBend",
+        "category": "limb_corrective",
+        "reason": "UE5 corrective/helper bone merges into mapped parent (thigh_l -> lThighBend)"
+      },
+      "thigh_in_l": {
+        "targetBone": "lThighBend",
+        "category": "limb_corrective",
+        "reason": "UE5 corrective/helper bone merges into mapped parent (thigh_l -> lThighBend)"
+      },
+      "thigh_fwd_lwr_l": {
+        "targetBone": "lThighBend",
+        "category": "limb_corrective",
+        "reason": "UE5 corrective/helper bone merges into mapped parent (thigh_l -> lThighBend)"
+      }
+    },
+    "nonDeformingUtilityBones": [
+      "ik_foot_root",
+      "ik_foot_r",
+      "ik_foot_l",
+      "ik_hand_root",
+      "ik_hand_gun",
+      "ik_hand_r",
+      "ik_hand_l",
+      "interaction_pelvis_target",
+      "interaction_pelvis_source",
+      "interaction_hand_l_target",
+      "interaction_hand_l_source",
+      "interaction_hand_r_target",
+      "interaction_hand_r_source",
+      "interaction_foot_l_target",
+      "interaction_foot_l_source",
+      "interaction_foot_r_target",
+      "interaction_foot_r_source"
+    ],
+    "utilityBoneFallback": {
+      "ik_foot_l": "lFoot",
+      "ik_foot_r": "rFoot",
+      "ik_foot_root": "hip",
+      "ik_hand_l": "lHand",
+      "ik_hand_r": "rHand",
+      "ik_hand_gun": "rHand",
+      "ik_hand_root": "hip",
+      "interaction_pelvis_target": "hip",
+      "interaction_pelvis_source": "hip",
+      "interaction_hand_l_target": "lHand",
+      "interaction_hand_l_source": "lHand",
+      "interaction_hand_r_target": "rHand",
+      "interaction_hand_r_source": "rHand",
+      "interaction_foot_l_target": "lFoot",
+      "interaction_foot_l_source": "lFoot",
+      "interaction_foot_r_target": "rFoot",
+      "interaction_foot_r_source": "rFoot"
+    },
+    "unmappedPolicy": "merge_to_nearest_mapped_parent"
+  }
+}

@@ -1,0 +1,308 @@
+<Window x:Class="Universal3DHub.Views.MainWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:models="clr-namespace:Universal3DHub.Models"
+        xmlns:views="clr-namespace:Universal3DHub.Views"
+        Title="Universal 3D Hub — Двусторонний маршрутизатор (DAZ ↔ Blender ↔ 3ds Max ↔ ModKit + 3D-Копилот)"
+        Width="1420"
+        Height="880"
+        MinWidth="1120"
+        MinHeight="720"
+        Background="{DynamicResource AppBgBrush}"
+        TextElement.Foreground="{DynamicResource PrimaryTextBrush}"
+        WindowStartupLocation="CenterScreen">
+    <Window.InputBindings>
+        <KeyBinding Key="F9" Command="{Binding Copilot.CaptureScreenshotCommand}" />
+    </Window.InputBindings>
+    <Grid Margin="16">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+            <RowDefinition Height="Auto" />
+        </Grid.RowDefinitions>
+
+        <!-- Верхняя панель -->
+        <Border Grid.Row="0" Background="{DynamicResource CardBgBrush}" BorderBrush="{DynamicResource BorderBrushToken}" BorderThickness="1" CornerRadius="6" Padding="14,10" Margin="0,0,0,12">
+            <Grid>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <StackPanel Grid.Column="0" VerticalAlignment="Center">
+                    <TextBlock Text="Universal 3D Hub" FontSize="17" FontWeight="Bold" Foreground="{DynamicResource PrimaryTextBrush}" />
+                    <TextBlock Text="{Binding RiggingSummary}" FontSize="12" Foreground="{DynamicResource MutedTextBrush}" Margin="0,2,0,0" />
+                </StackPanel>
+                <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                    <TextBlock Text="Тема:" FontSize="12" Foreground="{DynamicResource MutedTextBrush}" VerticalAlignment="Center" Margin="0,0,6,0" />
+                    <ComboBox Width="118"
+                              ItemsSource="{Binding AvailableThemes}"
+                              DisplayMemberPath="Label"
+                              SelectedValuePath="Mode"
+                              SelectedValue="{Binding SelectedThemeMode}"
+                              FontSize="12"
+                              Margin="0,0,10,0"
+                              ToolTip="Переключение темы оформления: Система (Windows), Светлая или Темная" />
+                    <Button Content="Открыть папку Job" Command="{Binding OpenJobFolderCommand}" Margin="0,0,8,0" />
+                    <Button Content="Настройки..." Click="OnOpenSettingsClick" FontWeight="SemiBold" Background="{DynamicResource SettingsBtnBgBrush}" Foreground="#FFFFFF" BorderBrush="{DynamicResource SettingsBtnBorderBrush}" />
+                </StackPanel>
+            </Grid>
+        </Border>
+
+        <!-- Основная двухколоночная область -->
+        <Grid Grid.Row="1">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="520" />
+                <ColumnDefinition Width="12" />
+                <ColumnDefinition Width="*" />
+            </Grid.ColumnDefinitions>
+
+            <!-- Левая колонка: Параметры задачи + Конструктор маршрута -->
+            <Grid Grid.Column="0">
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="12" />
+                    <RowDefinition Height="*" />
+                </Grid.RowDefinitions>
+
+                <!-- Карточка параметров ассета -->
+                <Border Grid.Row="0" Background="{DynamicResource CardBgBrush}" BorderBrush="{DynamicResource BorderBrushToken}" BorderThickness="1" CornerRadius="6" Padding="14">
+                    <StackPanel>
+                        <TextBlock Text="Контракт ассета (manifest.json)" FontSize="13" FontWeight="SemiBold" Foreground="{DynamicResource PrimaryTextBrush}" Margin="0,0,0,10" />
+
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="130" />
+                                <ColumnDefinition Width="*" />
+                            </Grid.ColumnDefinitions>
+                            <Grid.RowDefinitions>
+                                <RowDefinition Height="Auto" />
+                                <RowDefinition Height="Auto" />
+                                <RowDefinition Height="Auto" />
+                                <RowDefinition Height="Auto" />
+                                <RowDefinition Height="Auto" />
+                                <RowDefinition Height="Auto" />
+                                <RowDefinition Height="Auto" />
+                            </Grid.RowDefinitions>
+
+                            <TextBlock Grid.Row="0" Grid.Column="0" Text="Имя ассета" VerticalAlignment="Center" Foreground="{DynamicResource MutedTextBrush}" Margin="0,0,8,8" />
+                            <TextBox Grid.Row="0" Grid.Column="1" Text="{Binding AssetName, UpdateSourceTrigger=PropertyChanged}" Margin="0,0,0,8" />
+
+                            <TextBlock Grid.Row="1" Grid.Column="0" Text="Тип ассета" VerticalAlignment="Center" Foreground="{DynamicResource MutedTextBrush}" Margin="0,0,8,8" />
+                            <ComboBox Grid.Row="1" Grid.Column="1" ItemsSource="{Binding AssetTypes}" SelectedItem="{Binding SelectedAssetType}" Margin="0,0,0,8" />
+
+                            <TextBlock Grid.Row="2" Grid.Column="0" Text="Направление" VerticalAlignment="Center" Foreground="{DynamicResource MutedTextBrush}" Margin="0,0,8,8" />
+                            <ComboBox Grid.Row="2" Grid.Column="1" ItemsSource="{Binding Directions}" SelectedItem="{Binding SelectedDirection}" Margin="0,0,0,8" />
+
+                            <TextBlock Grid.Row="3" Grid.Column="0" Text="Скелет (исх. → цель)" VerticalAlignment="Center" Foreground="{DynamicResource MutedTextBrush}" Margin="0,0,8,8" />
+                            <Grid Grid.Row="3" Grid.Column="1" Margin="0,0,0,8">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="22" />
+                                    <ColumnDefinition Width="*" />
+                                </Grid.ColumnDefinitions>
+                                <ComboBox Grid.Column="0" ItemsSource="{Binding SkeletonTypes}" SelectedItem="{Binding CurrentSkeleton}" />
+                                <TextBlock Grid.Column="1" Text="→" HorizontalAlignment="Center" VerticalAlignment="Center" Foreground="{DynamicResource SubtleTextBrush}" />
+                                <ComboBox Grid.Column="2" ItemsSource="{Binding SkeletonTypes}" SelectedItem="{Binding TargetSkeleton}" />
+                            </Grid>
+
+                            <TextBlock Grid.Row="4" Grid.Column="0" Text="Исходный FBX" VerticalAlignment="Center" Foreground="{DynamicResource MutedTextBrush}" Margin="0,0,8,8" />
+                            <Grid Grid.Row="4" Grid.Column="1" Margin="0,0,0,8">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <TextBox Grid.Column="0" Text="{Binding SourceFbxPath, UpdateSourceTrigger=PropertyChanged}" Margin="0,0,6,0" />
+                                <Button Grid.Column="1" Content="..." Command="{Binding BrowseSourceFbxCommand}" Padding="10,4" />
+                            </Grid>
+
+                            <TextBlock Grid.Row="5" Grid.Column="0" Text="Папка текстур" VerticalAlignment="Center" Foreground="{DynamicResource MutedTextBrush}" Margin="0,0,8,8" />
+                            <Grid Grid.Row="5" Grid.Column="1" Margin="0,0,0,8">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <TextBox Grid.Column="0" Text="{Binding TexturesDir, UpdateSourceTrigger=PropertyChanged}" Margin="0,0,6,0" />
+                                <Button Grid.Column="1" Content="..." Command="{Binding BrowseTexturesDirCommand}" Padding="10,4" />
+                            </Grid>
+
+                            <TextBlock Grid.Row="6" Grid.Column="0" Text="Задача для LocalAI" VerticalAlignment="Top" Foreground="{DynamicResource MutedTextBrush}" Margin="0,4,8,0" />
+                            <TextBox Grid.Row="6" Grid.Column="1" Text="{Binding AiUserPrompt, UpdateSourceTrigger=PropertyChanged}" AcceptsReturn="True" TextWrapping="Wrap" Height="54" VerticalContentAlignment="Top" />
+                        </Grid>
+                    </StackPanel>
+                </Border>
+
+                <!-- Конструктор маршрута -->
+                <Border Grid.Row="2" Background="{DynamicResource CardBgBrush}" BorderBrush="{DynamicResource BorderBrushToken}" BorderThickness="1" CornerRadius="6" Padding="14">
+                    <Grid>
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="*" />
+                            <RowDefinition Height="Auto" />
+                        </Grid.RowDefinitions>
+
+                        <TextBlock Grid.Row="0" Text="Конструктор маршрута (Pipeline)" FontSize="13" FontWeight="SemiBold" Foreground="{DynamicResource PrimaryTextBrush}" Margin="0,0,0,8" />
+
+                        <!-- Пресеты -->
+                        <WrapPanel Grid.Row="1" Margin="0,0,0,8">
+                            <Button Content="Пресет: DAZ → Blender → AI → Max → ModKit" Command="{Binding PresetToModKitFullCommand}" FontSize="11" Padding="8,4" Margin="0,0,6,4" />
+                            <Button Content="DAZ → Blender → ModKit" Command="{Binding PresetToModKitFastCommand}" FontSize="11" Padding="8,4" Margin="0,0,6,4" />
+                            <Button Content="ModKit → Blender → AI → DAZ" Command="{Binding PresetToDazCommand}" FontSize="11" Padding="8,4" Margin="0,0,0,4" />
+                        </WrapPanel>
+
+                        <!-- Добавление узлов -->
+                        <WrapPanel Grid.Row="2" Margin="0,0,0,8">
+                            <Button Content="+ DAZ" Command="{Binding AddStepCommand}" CommandParameter="{x:Static models:NodeType.DAZ}" FontSize="11" Padding="8,4" Margin="0,0,5,0" />
+                            <Button Content="+ Blender" Command="{Binding AddStepCommand}" CommandParameter="{x:Static models:NodeType.Blender}" FontSize="11" Padding="8,4" Margin="0,0,5,0" />
+                            <Button Content="+ 3ds Max" Command="{Binding AddStepCommand}" CommandParameter="{x:Static models:NodeType.Max3ds}" FontSize="11" Padding="8,4" Margin="0,0,5,0" />
+                            <Button Content="+ LocalAI" Command="{Binding AddStepCommand}" CommandParameter="{x:Static models:NodeType.LocalAI}" FontSize="11" Padding="8,4" Margin="0,0,5,0" />
+                            <Button Content="+ ModKit" Command="{Binding AddStepCommand}" CommandParameter="{x:Static models:NodeType.ModKit}" FontSize="11" Padding="8,4" />
+                        </WrapPanel>
+
+                        <!-- Список шагов -->
+                        <ListBox Grid.Row="3" ItemsSource="{Binding PipelineSteps}" SelectedItem="{Binding SelectedStep}" BorderBrush="{DynamicResource BorderBrushToken}" BorderThickness="1" HorizontalContentAlignment="Stretch">
+                            <ListBox.ItemTemplate>
+                                <DataTemplate>
+                                    <Grid Margin="2,3">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="26" />
+                                            <ColumnDefinition Width="90" />
+                                            <ColumnDefinition Width="Auto" />
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="Auto" />
+                                        </Grid.ColumnDefinitions>
+
+                                        <TextBlock Grid.Column="0" Text="{Binding StepIndex, StringFormat='#{0}'}" FontFamily="Consolas" Foreground="{DynamicResource SubtleTextBrush}" VerticalAlignment="Center" />
+                                        <TextBlock Grid.Column="1" Text="{Binding Node}" FontWeight="SemiBold" Foreground="{DynamicResource PrimaryTextBrush}" VerticalAlignment="Center" />
+
+                                        <Button Grid.Column="2"
+                                                Content="{Binding Mode}"
+                                                Command="{Binding DataContext.ToggleStepModeCommand, RelativeSource={RelativeSource AncestorType=Window}}"
+                                                CommandParameter="{Binding}"
+                                                Padding="8,2"
+                                                FontSize="11"
+                                                Margin="0,0,10,0" />
+
+                                        <TextBlock Grid.Column="3" Text="{Binding Note}" Foreground="{DynamicResource SubtleTextBrush}" FontSize="11" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" Margin="0,0,8,0" />
+
+                                        <TextBlock Grid.Column="4" Text="{Binding Status}" FontSize="11" FontWeight="SemiBold" VerticalAlignment="Center">
+                                            <TextBlock.Style>
+                                                <Style TargetType="TextBlock">
+                                                    <Setter Property="Foreground" Value="{DynamicResource SubtleTextBrush}" />
+                                                    <Style.Triggers>
+                                                        <DataTrigger Binding="{Binding Status}" Value="Running">
+                                                            <Setter Property="Foreground" Value="#3B82F6" />
+                                                        </DataTrigger>
+                                                        <DataTrigger Binding="{Binding Status}" Value="WaitingForUser">
+                                                            <Setter Property="Foreground" Value="#F59E0B" />
+                                                        </DataTrigger>
+                                                        <DataTrigger Binding="{Binding Status}" Value="Completed">
+                                                            <Setter Property="Foreground" Value="#22C55E" />
+                                                        </DataTrigger>
+                                                        <DataTrigger Binding="{Binding Status}" Value="Failed">
+                                                            <Setter Property="Foreground" Value="#EF4444" />
+                                                        </DataTrigger>
+                                                    </Style.Triggers>
+                                                </Style>
+                                            </TextBlock.Style>
+                                        </TextBlock>
+                                    </Grid>
+                                </DataTemplate>
+                            </ListBox.ItemTemplate>
+                        </ListBox>
+
+                        <!-- Управление порядком + Старт -->
+                        <Grid Grid.Row="4" Margin="0,10,0,0">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="*" />
+                            </Grid.ColumnDefinitions>
+                            <StackPanel Grid.Column="0" Orientation="Horizontal">
+                                <Button Content="▲" Command="{Binding MoveStepUpCommand}" Padding="9,5" Margin="0,0,4,0" />
+                                <Button Content="▼" Command="{Binding MoveStepDownCommand}" Padding="9,5" Margin="0,0,4,0" />
+                                <Button Content="Удалить" Command="{Binding RemoveStepCommand}" Padding="10,5" />
+                            </StackPanel>
+                            <StackPanel Grid.Column="1" Orientation="Horizontal" HorizontalAlignment="Right">
+                                <Button Content="Продолжить" Command="{Binding ResumeManualCommand}" Visibility="{Binding IsWaitingForUser, Converter={StaticResource BoolToVis}}" Background="#D97706" Foreground="#FFFFFF" BorderBrush="#D97706" FontWeight="SemiBold" Margin="0,0,6,0" />
+                                <Button Content="Отмена" Command="{Binding CancelPipelineCommand}" Margin="0,0,6,0" />
+                                <Button Content="Запустить маршрут" Command="{Binding RunPipelineCommand}" Background="#2563EB" Foreground="#FFFFFF" BorderBrush="#2563EB" FontWeight="SemiBold" />
+                            </StackPanel>
+                        </Grid>
+                    </Grid>
+                </Border>
+            </Grid>
+
+            <!-- Правая колонка: Вкладки (Журнал маршрута / Интерактивный 3D-Копилот) + Ошибки CLI -->
+            <Grid Grid.Column="2">
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="*" />
+                    <RowDefinition Height="12" />
+                    <RowDefinition Height="185" />
+                </Grid.RowDefinitions>
+
+                <TabControl Grid.Row="0" Background="{DynamicResource CardBgBrush}" BorderBrush="{DynamicResource BorderBrushToken}">
+                    <TabItem Header="3D-Копилот (AI) и Живой мост">
+                        <views:AiCopilotView DataContext="{Binding Copilot}" />
+                    </TabItem>
+
+                    <TabItem Header="Журнал выполнения маршрута">
+                        <Border Padding="12" Background="{DynamicResource CardBgBrush}">
+                            <Grid>
+                                <Grid.RowDefinitions>
+                                    <RowDefinition Height="Auto" />
+                                    <RowDefinition Height="*" />
+                                </Grid.RowDefinitions>
+                                <Grid Grid.Row="0" Margin="0,0,0,8">
+                                    <TextBlock Text="Журнал выполнения маршрута" FontSize="13" FontWeight="SemiBold" Foreground="{DynamicResource PrimaryTextBrush}" VerticalAlignment="Center" />
+                                    <Button Content="Очистить" Command="{Binding ClearLogsCommand}" HorizontalAlignment="Right" FontSize="11" Padding="8,4" />
+                                </Grid>
+                                <TextBox Grid.Row="1"
+                                         Text="{Binding LogText, Mode=OneWay}"
+                                         IsReadOnly="True"
+                                         TextWrapping="Wrap"
+                                         VerticalScrollBarVisibility="Auto"
+                                         FontFamily="Consolas"
+                                         FontSize="12"
+                                         Background="{DynamicResource SubtleBgBrush}"
+                                         Foreground="{DynamicResource BodyTextBrush}"
+                                         VerticalContentAlignment="Top" />
+                            </Grid>
+                        </Border>
+                    </TabItem>
+                </TabControl>
+
+                <Border Grid.Row="2" Background="{DynamicResource CardBgBrush}" BorderBrush="{DynamicResource BorderBrushToken}" BorderThickness="1" CornerRadius="6" Padding="14">
+                    <Grid>
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="*" />
+                        </Grid.RowDefinitions>
+                        <Grid Grid.Row="0" Margin="0,0,0,8">
+                            <TextBlock Text="Ошибки CLI (StandardError) и диагностика" FontSize="13" FontWeight="SemiBold" Foreground="{DynamicResource ErrorTextBrush}" VerticalAlignment="Center" />
+                            <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+                                <Button Content="Скопировать лог ошибки" Command="{Binding CopyErrorLogCommand}" FontSize="11" Padding="10,4" Margin="0,0,6,0" />
+                                <Button Content="Скопировать полный отчет об ошибке" Command="{Binding CopyFullErrorReportCommand}" Background="{DynamicResource ErrorAccentBrush}" Foreground="#FFFFFF" BorderBrush="{DynamicResource ErrorAccentBrush}" FontWeight="SemiBold" FontSize="11" Padding="10,4" />
+                            </StackPanel>
+                        </Grid>
+                        <TextBox Grid.Row="1"
+                                 Text="{Binding LastCliErrorLog, Mode=OneWay}"
+                                 IsReadOnly="True"
+                                 TextWrapping="Wrap"
+                                 VerticalScrollBarVisibility="Auto"
+                                 FontFamily="Consolas"
+                                 FontSize="12"
+                                 Foreground="{DynamicResource ErrorTextBrush}"
+                                 Background="{DynamicResource ErrorBgBrush}"
+                                 VerticalContentAlignment="Top" />
+                    </Grid>
+                </Border>
+            </Grid>
+        </Grid>
+
+        <!-- Нижняя строка состояния -->
+        <Border Grid.Row="2" Background="{DynamicResource CardBgBrush}" BorderBrush="{DynamicResource BorderBrushToken}" BorderThickness="1" CornerRadius="6" Padding="12,8" Margin="0,12,0,0">
+            <TextBlock Text="{Binding StatusMessage}" FontSize="12" Foreground="{DynamicResource BodyTextBrush}" />
+        </Border>
+    </Grid>
+</Window>
