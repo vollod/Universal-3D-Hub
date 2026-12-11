@@ -1,14 +1,17 @@
-// Universal 3D Hub — Live Command Executor for DAZ Studio (Этап 4)
+// Universal 3D Hub — Two-Way Live Command Executor & Scene Inspector for DAZ Studio (Этап 4–5)
 //
 // Как работает:
 // - Читает команду из %LOCALAPPDATA%/Universal3DHub/LiveBridge/daz_command.json
-// - Оборачивает выполнение в beginUndo() / acceptUndo("Universal3DHub AI") (cancelUndo при ошибке)
-// - Записывает результат и stdout/ошибки в daz_result.json
-// - Если запущен в интерактивном режиме из DAZ Studio без ожидающей команды,
-//   открывает компактное окно "Live Watch" на таймере (DzTimer) с пульсом daz_heartbeat.txt,
-//   чтобы команды из AI-Копилота исполнялись мгновенно без перезапуска DAZ Studio.
+// - Поддерживает action:
+//     * "exec" (по умолчанию) — выполняет код с beginUndo() / acceptUndo() и доступом к Scene, App, ContentMgr, hubPrint, hubData
+//     * "inspect_scene" — возвращает JSON-снимок сцены (узлы, фигуры, кости, активные морфы/свойства, таймлайн/FPS)
+//     * "search_library" — ищет .duf/.dsa файлы в подключенных библиотеках DAZ Studio (ContentMgr)
+// - Записывает результат (id, ok, output, error, data) в daz_result.json
+// - В интерактивном режиме открывает окно "Live Watch" с DzTimer (пульс daz_heartbeat.txt).
 
 (function () {
+
+    var TICKS_PER_SECOND = 4800;
 
     function getBridgeDir() {
         var sLocalApp = (typeof System !== "undefined" && typeof System.getenv === "function")
@@ -53,6 +56,514 @@
         }
     }
 
+    function collectNodeProperties(oNode, nMaxProps) {
+        var aProps = [];
+        if (!oNode) return aProps;
+
+        var oObj = oNode.getObject();
+        var oSeen = {};
+
+        function pushProp(oProp, sSource) {
+            if (!oProp || aProps.length >= nMaxProps) return;
+            var sName = String(oProp.getName() || "");
+            if (!sName || oSeen[sName]) return;
+            oSeen[sName] = true;
+
+            var bIsNumeric = (typeof oProp.getValue === "function");
+            var vVal = bIsNumeric ? oProp.getValue() : null;
+            if (typeof vVal !== "number" && typeof vVal !== "boolean") return;
+
+            var nMin = (typeof oProp.getMin === "function") ? oProp.getMin() : null;
+            var nMax = (typeof oProp.getMax === "function") ? oProp.getMax() : null;
+            var sPath = (typeof oProp.getPath === "function") ? String(oProp.getPath() || "") : "";
+            var sLabel = String(oProp.getLabel() || sName);
+
+            // Приоритизируем ненулевые морфы/трансформации или ключевые свойства
+            var bNonDefault = (typeof vVal === "number" && Math.abs(vVal) > 1e-4 && sName !== "Scale");
+            aProps.push({
+                name: sName,
+                label: sLabel,
+                path: sPath,
+                source: sSource,
+                value: vVal,
+                min: nMin,
+                max: nMax,
+                active: bNonDefault
+            });
+        }
+
+        // 1. Модификаторы / морфы объекта
+        if (oObj && typeof oObj.getNumModifiers === "function") {
+            var nMods = oObj.getNumModifiers();
+            for (var m = 0; m < nMods; m++) {
+                var oMod = oObj.getModifier(m);
+                if (!oMod) continue;
+                var oChan = (typeof oMod.getValueChannel === "function") ? oMod.getValueChannel() : null;
+                if (oChan) {
+                    pushProp(oChan, "morph");
+                }
+            }
+        }
+
+        // 2. Свойства самого узла (Scale, Translate, Rotate и т.д.)
+        if (typeof oNode.getNumProperties === "function") {
+            var nNodeProps = oNode.getNumProperties();
+            for (var p = 0; p < nNodeProps; p++) {
+                pushProp(oNode.getProperty(p), "node");
+            }
+        }
+
+        // Сортируем: сначала активные (ненулевые), затем остальные
+        aProps.sort(function (a, b) {
+            if (a.active === b.active) return 0;
+            return a.active ? -1 : 1;
+        });
+
+        if (aProps.length > nMaxProps) {
+            aProps = aProps.slice(0, nMaxProps);
+        }
+        return aProps;
+    }
+
+    function inspectCurrentScene(nMaxPropsPerNode) {
+        var oPrimary = Scene.getPrimarySelection();
+        var nStepTicks = (typeof Scene.getTimeStep === "function") ? Scene.getTimeStep() : 160;
+        var nFps = nStepTicks > 0 ? Math.round((TICKS_PER_SECOND / nStepTicks) * 100) / 100 : 30;
+        var oRange = (typeof Scene.getAnimRange === "function") ? Scene.getAnimRange() : null;
+        var nCurTime = (typeof Scene.getTime === "function") ? Scene.getTime() : 0;
+
+        var aNodes = [];
+        var nTotal = Scene.getNumNodes();
+        var nCap = Math.min(nTotal, 120);
+
+        for (var i = 0; i < nTotal; i++) {
+            var oNode = Scene.getNode(i);
+            if (!oNode) continue;
+
+            var bSelected = oNode.isSelected();
+            var bIsFigure = oNode.inherits("DzFigure") || oNode.inherits("DzSkeleton");
+            var bIsBone = oNode.inherits("DzBone");
+
+            // Не перегружаем JSON всеми 170 костями в общем списке — кости выводим отдельно для выбранной фигуры
+            if (bIsBone && !bSelected) {
+                continue;
+            }
+            if (aNodes.length >= nCap && !bSelected && !bIsFigure) {
+                continue;
+            }
+
+            var oParent = oNode.getNodeParent();
+            var oFollow = (bIsFigure && typeof oNode.getFollowTarget === "function") ? oNode.getFollowTarget() : null;
+            var oPos = oNode.getWSPos();
+
+            var oEntry = {
+                name: String(oNode.getName() || ""),
+                label: String(oNode.getLabel() || ""),
+                className: String(oNode.className ? oNode.className() : ""),
+                selected: bSelected,
+                visible: oNode.isVisible(),
+                isFigure: bIsFigure,
+                parent: oParent ? String(oParent.getLabel() || oParent.getName()) : "",
+                followTarget: oFollow ? String(oFollow.getLabel() || oFollow.getName()) : "",
+                worldPosCm: oPos ? [Math.round(oPos.x * 100) / 100, Math.round(oPos.y * 100) / 100, Math.round(oPos.z * 100) / 100] : [0, 0, 0]
+            };
+
+            if (bSelected || oNode === oPrimary || bIsFigure) {
+                oEntry.properties = collectNodeProperties(oNode, nMaxPropsPerNode || 60);
+            }
+
+            if (bIsFigure && (bSelected || oNode === oPrimary) && typeof oNode.getAllBones === "function") {
+                var aBones = oNode.getAllBones();
+                var aBoneNames = [];
+                for (var b = 0; b < aBones.length && b < 220; b++) {
+                    if (aBones[b]) aBoneNames.push(String(aBones[b].getName()));
+                }
+                oEntry.bones = aBoneNames;
+            }
+
+            aNodes.push(oEntry);
+        }
+
+        return {
+            fps: nFps,
+            currentFrame: nStepTicks > 0 ? Math.round(nCurTime / nStepTicks) : 0,
+            animStartFrame: (oRange && nStepTicks > 0) ? Math.round(oRange.start / nStepTicks) : 0,
+            animEndFrame: (oRange && nStepTicks > 0) ? Math.round(oRange.end / nStepTicks) : 30,
+            totalNodesInScene: nTotal,
+            primarySelection: oPrimary ? String(oPrimary.getLabel() || oPrimary.getName()) : "",
+            nodes: aNodes
+        };
+    }
+
+    function searchContentLibrary(sQuery, nLimit) {
+        var oContentMgr = App.getContentMgr();
+        if (!oContentMgr) {
+            return { query: sQuery, error: "ContentMgr недоступен", matches: [] };
+        }
+
+        var aTokens = String(sQuery || "").toLowerCase().replace(/[,;|]+/g, " ").split(/\s+/);
+        var aCleanTokens = [];
+        for (var t = 0; t < aTokens.length; t++) {
+            if (aTokens[t]) aCleanTokens.push(aTokens[t]);
+        }
+
+        var aMatches = [];
+        var nMaxMatches = nLimit || 25;
+        var nScanned = 0;
+        var nMaxScan = 5000;
+
+        var nDirs = oContentMgr.getNumContentDirectories();
+        for (var d = 0; d < nDirs && aMatches.length < nMaxMatches && nScanned < nMaxScan; d++) {
+            var sRoot = String(oContentMgr.getContentDirectoryPath(d) || "");
+            if (!sRoot) continue;
+
+            var aQueue = [""];
+            while (aQueue.length > 0 && aMatches.length < nMaxMatches && nScanned < nMaxScan) {
+                var sRelDir = aQueue.shift();
+                var sAbsDir = sRelDir ? (sRoot + "/" + sRelDir) : sRoot;
+                var oDir = new DzDir(sAbsDir);
+                if (!oDir.exists()) continue;
+
+                var aFiles = oDir.entryList(["*.duf", "*.dsa", "*.dsf"], DzDir.Files);
+                for (var f = 0; f < aFiles.length && aMatches.length < nMaxMatches; f++) {
+                    nScanned++;
+                    var sRelFile = sRelDir ? (sRelDir + "/" + aFiles[f]) : aFiles[f];
+                    var sLower = sRelFile.toLowerCase();
+
+                    var bHit = (aCleanTokens.length === 0);
+                    if (!bHit) {
+                        bHit = true;
+                        for (var k = 0; k < aCleanTokens.length; k++) {
+                            if (sLower.indexOf(aCleanTokens[k]) === -1) {
+                                bHit = false;
+                                break;
+                            }
+                        }
+                    }
+
+                    if (bHit) {
+                        aMatches.push({
+                            fileName: aFiles[f],
+                            relativePath: sRelFile,
+                            fullPath: sRoot + "/" + sRelFile,
+                            libraryRoot: sRoot
+                        });
+                    }
+                }
+
+                var aSubDirs = oDir.entryList(DzDir.Dirs | DzDir.NoDotAndDotDot);
+                for (var sd = 0; sd < aSubDirs.length; sd++) {
+                    var sSubName = aSubDirs[sd];
+                    var sSubLower = sSubName.toLowerCase();
+                    if (sSubLower === "data" || sSubLower === "runtime" || sSubLower === ".git") {
+                        continue;
+                    }
+                    aQueue.push(sRelDir ? (sRelDir + "/" + sSubName) : sSubName);
+                }
+            }
+        }
+
+        return {
+            query: sQuery,
+            scannedFiles: nScanned,
+            matchCount: aMatches.length,
+            matches: aMatches
+        };
+    }
+
+    function normalizeKey(sText) {
+        return String(sText || "").toLowerCase().replace(/[\s_]+/g, "");
+    }
+
+    function findTargetNode(sQuery) {
+        var sQ = String(sQuery || "").trim().toLowerCase();
+        var nTotal = Scene.getNumNodes();
+        if (sQ) {
+            var oPartial = null;
+            for (var i = 0; i < nTotal; i++) {
+                var oNode = Scene.getNode(i);
+                if (!oNode) continue;
+                var sName = String(oNode.getName() || "").toLowerCase();
+                var sLabel = String(oNode.getLabel() || "").toLowerCase();
+                if (sName === sQ || sLabel === sQ) {
+                    return oNode;
+                }
+                if (!oPartial && (sName.indexOf(sQ) !== -1 || sLabel.indexOf(sQ) !== -1)) {
+                    oPartial = oNode;
+                }
+            }
+            if (oPartial) return oPartial;
+        }
+
+        var oPrimary = Scene.getPrimarySelection();
+        if (oPrimary) return oPrimary;
+
+        for (var j = 0; j < nTotal; j++) {
+            var oCand = Scene.getNode(j);
+            if (!oCand) continue;
+            var bSkel = oCand.inherits("DzFigure") || oCand.inherits("DzSkeleton");
+            if (bSkel && !oCand.getNodeParent()) {
+                return oCand;
+            }
+        }
+        return null;
+    }
+
+    function findPropertyOnNode(oNode, sPropQuery) {
+        if (!oNode) return null;
+        var sRaw = String(sPropQuery || "").trim().toLowerCase();
+        var sNorm = normalizeKey(sPropQuery);
+        var oObj = oNode.getObject();
+        var oPartialMatch = null;
+
+        if (oObj && typeof oObj.getNumModifiers === "function") {
+            var nMods = oObj.getNumModifiers();
+            for (var m = 0; m < nMods; m++) {
+                var oMod = oObj.getModifier(m);
+                if (!oMod) continue;
+                var oChan = (typeof oMod.getValueChannel === "function") ? oMod.getValueChannel() : null;
+                if (!oChan) continue;
+                var sN = String(oChan.getName() || "").toLowerCase();
+                var sL = String(oChan.getLabel() || "").toLowerCase();
+                if (sN === sRaw || sL === sRaw || normalizeKey(sN) === sNorm || normalizeKey(sL) === sNorm) {
+                    return oChan;
+                }
+                if (!oPartialMatch && (sN.indexOf(sRaw) !== -1 || sL.indexOf(sRaw) !== -1)) {
+                    oPartialMatch = oChan;
+                }
+            }
+        }
+
+        if (typeof oNode.getNumProperties === "function") {
+            var nProps = oNode.getNumProperties();
+            for (var p = 0; p < nProps; p++) {
+                var oProp = oNode.getProperty(p);
+                if (!oProp) continue;
+                var sPN = String(oProp.getName() || "").toLowerCase();
+                var sPL = String(oProp.getLabel() || "").toLowerCase();
+                if (sPN === sRaw || sPL === sRaw || normalizeKey(sPN) === sNorm || normalizeKey(sPL) === sNorm) {
+                    return oProp;
+                }
+                if (!oPartialMatch && (sPN.indexOf(sRaw) !== -1 || sPL.indexOf(sRaw) !== -1)) {
+                    oPartialMatch = oProp;
+                }
+            }
+        }
+        return oPartialMatch;
+    }
+
+    function runSetMorphsAction(oPayload, hubPrint) {
+        var oTarget = findTargetNode(oPayload.target || "");
+        if (!oTarget) {
+            throw new Error("Не найдена целевая фигура или узел в сцене DAZ.");
+        }
+
+        var aItems = [];
+        if (oPayload.morphs instanceof Array) {
+            aItems = oPayload.morphs;
+        } else if (oPayload.morphs && typeof oPayload.morphs === "object") {
+            for (var sKey in oPayload.morphs) {
+                if (oPayload.morphs.hasOwnProperty(sKey)) {
+                    aItems.push({ name: sKey, value: oPayload.morphs[sKey] });
+                }
+            }
+        } else if (oPayload.name !== undefined && oPayload.value !== undefined) {
+            aItems.push({ name: oPayload.name, value: oPayload.value, bone: oPayload.bone || "" });
+        }
+
+        if (aItems.length === 0) {
+            throw new Error("Не переданы морфы или свойства (поле morphs пустое).");
+        }
+
+        var aApplied = [];
+        var aMissing = [];
+        for (var i = 0; i < aItems.length; i++) {
+            var oItem = aItems[i];
+            if (!oItem || !oItem.name) continue;
+            var oNode = oTarget;
+            if (oItem.bone && typeof oTarget.findBone === "function") {
+                var oBone = oTarget.findBone(String(oItem.bone));
+                if (oBone) oNode = oBone;
+            }
+            var oProp = findPropertyOnNode(oNode, String(oItem.name));
+            if (!oProp || typeof oProp.setValue !== "function") {
+                aMissing.push(String(oItem.name));
+                continue;
+            }
+            var nVal = Number(oItem.value);
+            oProp.setValue(nVal);
+            var sDone = String(oNode.getLabel() || oNode.getName()) + "." + String(oProp.getLabel() || oProp.getName()) + " = " + nVal;
+            aApplied.push(sDone);
+            hubPrint("Применено: " + sDone);
+        }
+
+        return {
+            target: String(oTarget.getLabel() || oTarget.getName()),
+            applied: aApplied,
+            notFound: aMissing
+        };
+    }
+
+    function runLoadAndFitAction(oPayload, hubPrint) {
+        var sPath = String(oPayload.path || "").trim();
+        if (!sPath || !(new DzFileInfo(sPath)).exists()) {
+            throw new Error("Файл не найден: " + sPath);
+        }
+        var oContentMgr = App.getContentMgr();
+        if (!oContentMgr) {
+            throw new Error("ContentMgr недоступен.");
+        }
+
+        var oTarget = findTargetNode(oPayload.target || "");
+        if (oTarget) {
+            Scene.selectAllNodes(false);
+            oTarget.select(true);
+        }
+
+        var nBefore = Scene.getNumNodes();
+        var bOk = oContentMgr.openFile(sPath, true);
+        if (!bOk) {
+            throw new Error("ContentMgr.openFile вернул false для " + sPath);
+        }
+
+        var bFit = (oPayload.fitTo !== false);
+        var nAfter = Scene.getNumNodes();
+        var aLoaded = [];
+        var aFitted = [];
+
+        for (var i = nBefore; i < nAfter; i++) {
+            var oNew = Scene.getNode(i);
+            if (!oNew) continue;
+            var sNewLabel = String(oNew.getLabel() || oNew.getName());
+            aLoaded.push(sNewLabel);
+            if (bFit && oTarget && oNew !== oTarget && oNew.inherits("DzFigure") && typeof oNew.setFollowTarget === "function") {
+                oNew.setFollowTarget(oTarget);
+                aFitted.push(sNewLabel + " -> " + String(oTarget.getLabel() || oTarget.getName()));
+                hubPrint("Fit To: " + sNewLabel + " -> " + String(oTarget.getLabel() || oTarget.getName()));
+            }
+        }
+
+        hubPrint("Загружено объектов: " + aLoaded.length);
+        return {
+            path: sPath,
+            target: oTarget ? String(oTarget.getLabel() || oTarget.getName()) : "",
+            loadedNodes: aLoaded,
+            fittedFigures: aFitted
+        };
+    }
+
+    function runPoseAndKeyframeAction(oPayload, hubPrint) {
+        var oTarget = findTargetNode(oPayload.target || "");
+        if (!oTarget) {
+            throw new Error("Не найден целевой персонаж или узел для позирования/анимации.");
+        }
+
+        var aKeys = [];
+        if (oPayload.keyframes instanceof Array) {
+            aKeys = oPayload.keyframes;
+        } else {
+            aKeys = [oPayload];
+        }
+
+        var nStep = (typeof Scene.getTimeStep === "function") ? Scene.getTimeStep() : 160;
+        if (nStep <= 0) nStep = 160;
+
+        var nMaxFrame = 0;
+        for (var k = 0; k < aKeys.length; k++) {
+            var nF = Number(aKeys[k].frame || 0);
+            if (nF > nMaxFrame) nMaxFrame = nF;
+        }
+
+        if (nMaxFrame > 0 && typeof Scene.getAnimRange === "function" && typeof Scene.setAnimRange === "function") {
+            var oRange = Scene.getAnimRange();
+            var nNeedEnd = Math.round(nMaxFrame * nStep);
+            if (oRange && oRange.end < nNeedEnd) {
+                Scene.setAnimRange(new DzTimeRange(oRange.start, nNeedEnd));
+                hubPrint("Диапазон анимации расширен до кадра " + nMaxFrame);
+            }
+        }
+
+        var aSkipKeys = { target: true, frame: true, bone: true, action: true, id: true, tool: true, properties: true };
+        var nAppliedCount = 0;
+        var aErrors = [];
+
+        for (var i = 0; i < aKeys.length; i++) {
+            var oEntry = aKeys[i];
+            if (!oEntry) continue;
+            var nFrame = Number(oEntry.frame || 0);
+            var nTime = Math.round(nFrame * nStep);
+
+            var oNode = oTarget;
+            if (oEntry.bone) {
+                if (typeof oTarget.findBone === "function") {
+                    var oFoundBone = oTarget.findBone(String(oEntry.bone));
+                    oNode = oFoundBone || findTargetNode(String(oEntry.bone));
+                } else {
+                    oNode = findTargetNode(String(oEntry.bone));
+                }
+                if (!oNode) {
+                    aErrors.push("Кость не найдена: " + oEntry.bone);
+                    continue;
+                }
+            }
+
+            var oPropsMap = (oEntry.properties && typeof oEntry.properties === "object") ? oEntry.properties : oEntry;
+            for (var sProp in oPropsMap) {
+                if (!oPropsMap.hasOwnProperty(sProp) || aSkipKeys[sProp]) continue;
+                var vRaw = oPropsMap[sProp];
+                if (typeof vRaw !== "number") continue;
+
+                var oCtrl = findPropertyOnNode(oNode, sProp);
+                if (!oCtrl || typeof oCtrl.setValue !== "function") {
+                    aErrors.push(String(oNode.getName()) + "." + sProp);
+                    continue;
+                }
+                oCtrl.setValue(nTime, Number(vRaw));
+                nAppliedCount++;
+            }
+        }
+
+        hubPrint("Установлено значений/ключей: " + nAppliedCount + (aErrors.length ? " (пропущено: " + aErrors.length + ")" : ""));
+        return { appliedCount: nAppliedCount, missing: aErrors };
+    }
+
+    function runImport3dFileAction(oPayload, hubPrint) {
+        var sPath = String(oPayload.path || "").trim();
+        if (!sPath || !(new DzFileInfo(sPath)).exists()) {
+            throw new Error("Файл импорта не найден: " + sPath);
+        }
+
+        var oImportMgr = App.getImportMgr();
+        if (!oImportMgr) {
+            throw new Error("ImportMgr недоступен.");
+        }
+
+        var oImporter = (typeof oImportMgr.findImporter === "function") ? oImportMgr.findImporter(sPath) : null;
+        if (!oImporter && sPath.toLowerCase().indexOf(".fbx") !== -1) {
+            oImporter = oImportMgr.findImporterByClassName("DzFbxImporter");
+        }
+        if (!oImporter) {
+            throw new Error("Не найден подходящий импортер для файла: " + sPath);
+        }
+
+        var oSettings = new DzFileIOSettings();
+        if (oPayload.silent !== false) {
+            oSettings.setIntValue("RunSilent", 1);
+        }
+        if (sPath.toLowerCase().indexOf(".fbx") !== -1) {
+            oSettings.setBoolValue("doTake", true);
+        }
+
+        var nStatus = oImporter.readFile(sPath, oSettings);
+        oImporter.deleteLater();
+        if (nStatus !== 0) {
+            throw new Error("Импортер вернул код ошибки " + nStatus + " для " + sPath);
+        }
+
+        hubPrint("Успешно импортирован файл: " + sPath);
+        return { path: sPath, status: nStatus };
+    }
+
     function executePendingCommand(sBridgeDir) {
         var sCmdPath = sBridgeDir + "/daz_command.json";
         var oInfo = new DzFileInfo(sCmdPath);
@@ -61,20 +572,22 @@
         }
 
         var oPayload = readJsonFile(sCmdPath);
-        // Удаляем файл команды сразу, чтобы избежать повторного запуска
         var oDel = new DzFile(sCmdPath);
         oDel.remove();
 
-        if (!oPayload || !oPayload.code) {
+        if (!oPayload) {
             return false;
         }
 
+        var sAction = String(oPayload.action || "exec").toLowerCase();
         var aLogs = [];
+        var oCapturedData = null;
         var oRes = {
             id: oPayload.id || "",
             ok: true,
             output: "",
-            error: ""
+            error: "",
+            data: null
         };
 
         var hubPrint = function (msg) {
@@ -82,12 +595,76 @@
             print("[DAZ Live] " + String(msg));
         };
 
+        var hubData = function (dataObj) {
+            oCapturedData = dataObj;
+        };
+
+        if (sAction === "inspect_scene") {
+            try {
+                oCapturedData = inspectCurrentScene(oPayload.maxPropsPerNode || 60);
+                oRes.data = oCapturedData;
+                oRes.output = "Снимок сцены DAZ собран (узлов: " + oCapturedData.totalNodesInScene + ").";
+            } catch (errInspect) {
+                oRes.ok = false;
+                oRes.error = String(errInspect);
+            }
+            writeJsonFile(sBridgeDir + "/daz_result.json", oRes);
+            return true;
+        }
+
+        if (sAction === "search_library") {
+            try {
+                oCapturedData = searchContentLibrary(String(oPayload.query || ""), oPayload.limit || 25);
+                oRes.data = oCapturedData;
+                oRes.output = "Найдено файлов в Content Library: " + oCapturedData.matchCount + ".";
+            } catch (errSearch) {
+                oRes.ok = false;
+                oRes.error = String(errSearch);
+            }
+            writeJsonFile(sBridgeDir + "/daz_result.json", oRes);
+            return true;
+        }
+
+        if (sAction === "set_morphs" || sAction === "load_and_fit" || sAction === "pose_and_keyframe" || sAction === "import_3d_file") {
+            beginUndo();
+            try {
+                if (sAction === "set_morphs") {
+                    oCapturedData = runSetMorphsAction(oPayload, hubPrint);
+                } else if (sAction === "load_and_fit") {
+                    oCapturedData = runLoadAndFitAction(oPayload, hubPrint);
+                } else if (sAction === "pose_and_keyframe") {
+                    oCapturedData = runPoseAndKeyframeAction(oPayload, hubPrint);
+                } else {
+                    oCapturedData = runImport3dFileAction(oPayload, hubPrint);
+                }
+                acceptUndo("Universal3DHub " + sAction);
+                oRes.data = oCapturedData;
+                oRes.output = aLogs.join("\n") || ("Выполнено действие: " + sAction);
+            } catch (errAtomic) {
+                cancelUndo();
+                oRes.ok = false;
+                oRes.output = aLogs.join("\n");
+                oRes.error = String(errAtomic);
+            }
+            writeJsonFile(sBridgeDir + "/daz_result.json", oRes);
+            return true;
+        }
+
+        if (!oPayload.code) {
+            oRes.ok = false;
+            oRes.error = "Пустой код команды (action=" + sAction + ").";
+            writeJsonFile(sBridgeDir + "/daz_result.json", oRes);
+            return true;
+        }
+
         // Обязательный шаг Undo перед выполнением AI-скрипта
         beginUndo();
         try {
-            var fn = new Function("hubPrint", "Scene", "App", String(oPayload.code));
-            fn(hubPrint, Scene, App);
+            var oContentMgr = App.getContentMgr();
+            var fn = new Function("hubPrint", "hubData", "Scene", "App", "ContentMgr", String(oPayload.code));
+            fn(hubPrint, hubData, Scene, App, oContentMgr);
             acceptUndo("Universal3DHub AI Command");
+            oRes.data = oCapturedData;
             oRes.output = aLogs.join("\n");
             if (!oRes.output) {
                 oRes.output = "Скрипт DAZ выполнен успешно (Undo сохранен).";
@@ -105,10 +682,10 @@
 
     function runInteractiveWatchDialog(sBridgeDir) {
         var oDlg = new DzBasicDialog();
-        oDlg.caption = "Universal 3D Hub — DAZ Live Bridge";
+        oDlg.caption = "Universal 3D Hub — DAZ Live Bridge (Two-Way)";
 
         var oLabel = new DzLabel(oDlg);
-        oLabel.text = "Live Watch активен.\nОжидание команд из AI-Копилота (каждые 500 мс)...\nНе закрывайте окно, пока работаете в режиме Live.";
+        oLabel.text = "Двусторонний Live Watch активен.\nПоддержка: AI-скрипты (Undo), инспектор сцены и поиск по библиотеке ContentMgr.\nНе закрывайте окно, пока работаете с DAZ Agent / Копилотом.";
         oDlg.addWidget(oLabel);
 
         var oStatus = new DzLabel(oDlg);
@@ -117,7 +694,7 @@
 
         var nCount = 0;
         var oTimer = new DzTimer();
-        oTimer.interval = 500;
+        oTimer.interval = 400;
         oTimer.timeout.connect(function () {
             writeHeartbeat(sBridgeDir);
             if (executePendingCommand(sBridgeDir)) {
@@ -139,12 +716,10 @@
             return;
         }
 
-        // Если команда уже лежит в очереди — выполняем сразу (CLI или одиночный вызов)
         if (executePendingCommand(sBridgeDir)) {
             return;
         }
 
-        // Иначе запускаем интерактивное окно Live Watch с DzTimer
         runInteractiveWatchDialog(sBridgeDir);
     }
 

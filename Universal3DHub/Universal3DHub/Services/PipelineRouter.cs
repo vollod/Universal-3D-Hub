@@ -102,12 +102,13 @@ public sealed class PipelineRouter
             log($"[Router] Текстуры скопированы в: {jobTexDir}");
         }
 
-        // Проверяем наличие и корректность bone_mapping.json для выбранного направления
+        // Проверяем наличие и корректность bone_mapping.json для выбранного направления и поколения скелета
         if (File.Exists(_settings.BoneMappingFilePath))
         {
             var doc = _boneMappingService.LoadMapping(_settings.BoneMappingFilePath);
-            var effectiveMap = _boneMappingService.ResolveEffectiveBoneMap(doc, direction, _settings);
-            log($"[BoneMapping] Загружено {effectiveMap.Count} правил соответствия ({direction}, Twist1:1={!_settings.ForceMergeTwistToParent}, Pectoral1:1={_settings.PreservePectoralBones}).");
+            var (_, _, profileName) = BoneMappingService.ResolveMappingSections(doc, direction, currentSkeleton, targetSkeleton);
+            var effectiveMap = _boneMappingService.ResolveEffectiveBoneMap(doc, direction, _settings, currentSkeleton, targetSkeleton);
+            log($"[BoneMapping] Загружен профиль '{profileName}' ({effectiveMap.Count} правил, {direction}, Twist1:1={!_settings.ForceMergeTwistToParent}, Pectoral1:1={_settings.PreservePectoralBones}).");
         }
         else
         {
@@ -145,6 +146,8 @@ public sealed class PipelineRouter
             {
                 ForceMergeTwistToParent = _settings.ForceMergeTwistToParent,
                 PreservePectoralBones = _settings.PreservePectoralBones,
+                ExportAnatomicalMeshes = _settings.ExportAnatomicalMeshes,
+                ExportMorphs = _settings.ExportMorphs,
                 MaxBoneInfluencesPerVertex = _settings.MaxBoneInfluencesPerVertex,
                 TargetAnimationFps = _settings.TargetAnimationFps
             }

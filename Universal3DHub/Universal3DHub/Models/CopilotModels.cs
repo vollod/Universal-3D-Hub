@@ -89,3 +89,12 @@ public sealed record LiveBridgeStatus(
     string MaxDetail,
     bool DazWatchOnline,
     string DazDetail);
+
+public sealed record DraftAssetSnapshot(
+    string AssetName,
+    AssetType AssetType,
+    TransferDirection Direction,
+    SkeletonType CurrentSkeleton,
+    SkeletonType TargetSkeleton,
+    string SourceFbxPath,
+    string TexturesDir);

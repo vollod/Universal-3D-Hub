@@ -304,12 +304,71 @@ def align_coordinate_axes(
         apply_object_transforms(obj, location=True, rotation=True, scale=True)
 
 
-def get_effective_bone_map(mapping_doc: dict, direction: str, rigging_opts: dict) -> dict[str, str]:
+def strip_blender_suffix(name: str) -> str:
+    """Убирает суффиксы Blender вроде '.001', '.002' от прикрепленных фигур DAZ (Eyelashes/Mouth/Eyes)."""
+    return re.sub(r"\.\d{3}$", "", name)
+
+
+def detect_daz_profile_from_armature(
+    armature_obj: bpy.types.Object | None,
+    hint_skeleton: str,
+) -> str | None:
+    """Определяет поколение DAZ по фактическим костям скелета на случай, если в UI забыли переключить пресет."""
+    if armature_obj is None:
+        return None
+    names = {strip_blender_suffix(b.name) for b in armature_obj.data.bones}
+    is_male = "male" in hint_skeleton.lower() and "female" not in hint_skeleton.lower()
+    if not is_male:
+        arm_lower = armature_obj.name.lower()
+        if "male" in arm_lower and "female" not in arm_lower:
+            is_male = True
+    gender = "Male" if is_male else "Female"
+
+    if "l_thigh" in names or "spine1" in names or "l_upperarm" in names:
+        return "Genesis9"
+    if "lHeel" in names or "rHeel" in names:
+        return f"Genesis3{gender}"
+    if "lShldrBend" in names or "abdomenLower" in names:
+        return f"Genesis8{gender}"
+    if "abdomen2" in names and "lShldr" in names:
+        if "lSmallToe1" in names or "rSmallToe1" in names:
+            return f"Genesis2{gender}"
+        return f"Genesis1{gender}"
+    return None
+
+
+def resolve_active_mapping_profile(
+    mapping_doc: dict,
+    manifest: dict,
+    direction: str,
+    armature_obj: bpy.types.Object | None,
+) -> tuple[dict, str]:
+    profiles = mapping_doc.get("profiles", {})
+    if not isinstance(profiles, dict) or not profiles:
+        return mapping_doc, str(mapping_doc.get("sourceSkeleton", "Genesis8Female"))
+
+    hint_key = str(
+        manifest.get("targetSkeleton", "") if direction == "ToDaz" else manifest.get("currentSkeleton", "")
+    )
+    if direction != "ToDaz":
+        detected = detect_daz_profile_from_armature(armature_obj, hint_key)
+        if detected and detected in profiles:
+            if hint_key != detected:
+                log(f"Автоопределение скелета DAZ по костям: '{detected}' (в manifest указан '{hint_key}').")
+            return profiles[detected], detected
+
+    if hint_key in profiles:
+        return profiles[hint_key], hint_key
+
+    return mapping_doc, str(mapping_doc.get("sourceSkeleton", "Genesis8Female"))
+
+
+def get_effective_bone_map(mapping_profile: dict, direction: str, rigging_opts: dict) -> dict[str, str]:
     force_strip_twist = bool(rigging_opts.get("forceMergeTwistToParent", False))
     preserve_pectoral = bool(rigging_opts.get("preservePectoralBones", False))
 
     if direction == "ToDaz":
-        sec = mapping_doc.get("toDaz", {})
+        sec = mapping_profile.get("toDaz", {})
         eff = dict(sec.get("directBoneMap", {}))
         for src, rule in sec.get("weightMergeRules", {}).items():
             eff[src] = rule["targetBone"]
@@ -317,7 +376,7 @@ def get_effective_bone_map(mapping_doc: dict, direction: str, rigging_opts: dict
             eff.setdefault(util_bone, fallback)
         return eff
 
-    sec = mapping_doc.get("toModKit", {})
+    sec = mapping_profile.get("toModKit", {})
     eff = dict(sec.get("directBoneMap", {}))
     for src, rule in sec.get("weightMergeRules", {}).items():
         eff[src] = rule["targetBone"]
@@ -333,83 +392,165 @@ def get_effective_bone_map(mapping_doc: dict, direction: str, rigging_opts: dict
     return eff
 
 
+def resolve_mapped_target(name: str, effective_map: dict[str, str]) -> str | None:
+    if name in effective_map:
+        return effective_map[name]
+    base = strip_blender_suffix(name)
+    if base != name and base in effective_map:
+        return effective_map[base]
+    return None
+
+
+def append_anatomical_bone_fallbacks(
+    effective_map: dict[str, str],
+    armature_obj: bpy.types.Object | None,
+    meshes: list[bpy.types.Object],
+    direction: str,
+) -> int:
+    """
+    При экспорте анатомических дополнений из DAZ (exportAnatomicalMeshes=True)
+    дополнительные кости без маппинга (genitalia/shaft/labia/pelvic_att и т.д.)
+    сливаются в pelvis для совместимости с ToModKit.
+    """
+    if direction == "ToDaz":
+        return 0
+
+    anatomical_keywords = (
+        "genital", "penis", "shaft", "scrot", "testic", "glans",
+        "vagina", "labia", "clit", "anus", "rectum", "pelvic_att", "phallus"
+    )
+    candidate_names: set[str] = set()
+    if armature_obj is not None:
+        candidate_names.update(b.name for b in armature_obj.data.bones)
+    for m in meshes:
+        candidate_names.update(vg.name for vg in m.vertex_groups)
+
+    added = 0
+    for name in candidate_names:
+        if resolve_mapped_target(name, effective_map) is not None or name == "root":
+            continue
+        lname = name.lower()
+        if any(kw in lname for kw in anatomical_keywords):
+            effective_map[name] = "pelvis"
+            added += 1
+
+    if added > 0:
+        log(f"Анатомический режим: {added} доп. костей сопоставлены -> pelvis для совместимости с ModKit.")
+    return added
+
+
+def _rotate_pose_bone_world_axis(
+    armature_obj: bpy.types.Object,
+    pose_bone: bpy.types.PoseBone,
+    world_axis: Vector,
+    angle_deg: float,
+) -> None:
+    if abs(angle_deg) < 1e-4 or world_axis.length < 1e-6:
+        return
+    pose_bone.rotation_mode = "XYZ"
+    world_rot = Matrix.Rotation(math.radians(angle_deg), 3, world_axis.normalized())
+    bone_rot_world = (armature_obj.matrix_world @ pose_bone.matrix).to_3x3().normalized()
+    local_rot = (bone_rot_world.inverted() @ world_rot @ bone_rot_world).to_euler("XYZ")
+    pose_bone.rotation_euler = Euler(
+        (
+            pose_bone.rotation_euler.x + local_rot.x,
+            pose_bone.rotation_euler.y + local_rot.y,
+            pose_bone.rotation_euler.z + local_rot.z,
+        ),
+        "XYZ",
+    )
+
+
 def apply_a_pose_correction(
     armature_obj: bpy.types.Object,
     meshes: list[bpy.types.Object],
-    mapping_doc: dict,
+    mapping_profile: dict,
     direction: str,
     asset_type: str,
 ) -> None:
     """
-    Применяет дельту A-позы из bone_mapping.json (локоть +19.78°, бедро -5.45°, плечо -1.90°).
-    Для StaticProp и Animation rest-поза не деформируется (для Animation используется delta при ретаргете).
+    Применяет дельту позы (T-Pose/A-Pose) из выбранного профиля mapping_profile['referencePoseDelta']:
+    - Корректно опускает руки из T-позы (G1/G2/G3 ~ -47°) или A-позы (G8/G9 ~ -2°) в A-позу inZOI.
+    - Сгибает локти вперед к -Y по анатомической плоскости руки.
+    - Корректирует отведение бедер.
+    Для StaticProp и Animation rest-поза не деформируется.
     """
     if asset_type in ("StaticProp", "Animation"):
         return
 
-    pose_delta = mapping_doc.get("referencePoseDelta", {})
+    pose_delta = mapping_profile.get("referencePoseDelta", {})
     sign = -1.0 if direction == "ToDaz" else 1.0
 
     upper_arm_deg = float(pose_delta.get("upperArmDownFromHorizontalDeg", {}).get("deltaToModKit", -1.90)) * sign
     elbow_deg = float(pose_delta.get("elbowForwardBendDeg", {}).get("deltaToModKit", 19.78)) * sign
     thigh_deg = float(pose_delta.get("thighOutwardSplayDeg", {}).get("deltaToModKit", -5.45)) * sign
 
-    if direction == "ToDaz":
-        # Имена костей на этапе вызова могут быть либо еще InzoiBase, либо уже G8F; поддерживаем оба набора
-        targets = {
-            "upperarm_l": ("Y", upper_arm_deg),
-            "upperarm_r": ("Y", -upper_arm_deg),
-            "lShldrBend": ("Y", upper_arm_deg),
-            "rShldrBend": ("Y", -upper_arm_deg),
-            "lowerarm_l": ("Z", elbow_deg),
-            "lowerarm_r": ("Z", -elbow_deg),
-            "lForearmBend": ("Z", elbow_deg),
-            "rForearmBend": ("Z", -elbow_deg),
-            "thigh_l": ("Y", -thigh_deg),
-            "thigh_r": ("Y", thigh_deg),
-            "lThighBend": ("Y", -thigh_deg),
-            "rThighBend": ("Y", thigh_deg),
-        }
-    else:
-        targets = {
-            "lShldrBend": ("Y", upper_arm_deg),
-            "rShldrBend": ("Y", -upper_arm_deg),
-            "upperarm_l": ("Y", upper_arm_deg),
-            "upperarm_r": ("Y", -upper_arm_deg),
-            "lForearmBend": ("Z", elbow_deg),
-            "rForearmBend": ("Z", -elbow_deg),
-            "lowerarm_l": ("Z", elbow_deg),
-            "lowerarm_r": ("Z", -elbow_deg),
-            "lThighBend": ("Y", -thigh_deg),
-            "rThighBend": ("Y", thigh_deg),
-            "thigh_l": ("Y", -thigh_deg),
-            "thigh_r": ("Y", thigh_deg),
-        }
+    upper_left_names = ("lShldrBend", "lShldr", "l_upperarm", "upperarm_l")
+    upper_right_names = ("rShldrBend", "rShldr", "r_upperarm", "upperarm_r")
+    fore_left_names = ("lForearmBend", "lForeArm", "l_forearm", "lowerarm_l")
+    fore_right_names = ("rForearmBend", "rForeArm", "r_forearm", "lowerarm_r")
+    thigh_left_names = ("lThighBend", "lThigh", "l_thigh", "thigh_l")
+    thigh_right_names = ("rThighBend", "rThigh", "r_thigh", "thigh_r")
 
-    # Фиксируем текущие меши в новой позе (дубликат/применение Armature modifier -> Apply Pose as Rest Pose -> перепривязка)
     activate_object(armature_obj)
     bpy.ops.object.mode_set(mode="POSE")
 
+    def find_first_bone(names: tuple[str, ...]) -> bpy.types.PoseBone | None:
+        for n in names:
+            pb = armature_obj.pose.bones.get(n)
+            if pb is not None:
+                return pb
+        return None
+
     applied_count = 0
-    for pose_bone in armature_obj.pose.bones:
-        if pose_bone.name not in targets:
-            continue
-        axis_char, deg = targets[pose_bone.name]
-        # Поворачиваем в мировых/локальных осях арматуры с учетом текущего вектора кости
-        pose_bone.rotation_mode = "XYZ"
-        world_rot = Matrix.Rotation(math.radians(deg), 4, axis_char)
-        bone_matrix_world = armature_obj.matrix_world @ pose_bone.matrix
-        # Применяем инкрементальный поворот относительно пивота кости
-        bone_head = bone_matrix_world.translation
-        local_rot = (bone_matrix_world.to_3x3().inverted() @ world_rot.to_3x3() @ bone_matrix_world.to_3x3()).to_euler("XYZ")
-        pose_bone.rotation_euler = Euler(
-            (
-                pose_bone.rotation_euler.x + local_rot.x,
-                pose_bone.rotation_euler.y + local_rot.y,
-                pose_bone.rotation_euler.z + local_rot.z,
-            ),
-            "XYZ",
-        )
+
+    # Шаг 1: Плечи и бедра (вокруг +Y; отрицательный угол наклона левой руки +X вниз соответствует +rotation_y)
+    pb_ul = find_first_bone(upper_left_names)
+    pb_ur = find_first_bone(upper_right_names)
+    pb_tl = find_first_bone(thigh_left_names)
+    pb_tr = find_first_bone(thigh_right_names)
+
+    if pb_ul is not None:
+        _rotate_pose_bone_world_axis(armature_obj, pb_ul, Vector((0.0, 1.0, 0.0)), -upper_arm_deg)
+        applied_count += 1
+    if pb_ur is not None:
+        _rotate_pose_bone_world_axis(armature_obj, pb_ur, Vector((0.0, 1.0, 0.0)), upper_arm_deg)
+        applied_count += 1
+    if pb_tl is not None:
+        _rotate_pose_bone_world_axis(armature_obj, pb_tl, Vector((0.0, 1.0, 0.0)), -thigh_deg)
+        applied_count += 1
+    if pb_tr is not None:
+        _rotate_pose_bone_world_axis(armature_obj, pb_tr, Vector((0.0, 1.0, 0.0)), thigh_deg)
+        applied_count += 1
+
+    # Обновляем матрицы предплечий после поворота плеч перед вычислением плоскости сгиба локтя
+    bpy.context.view_layer.update()
+
+    # Шаг 2: Локти вперед к мировому -Y по плоскости arm_dir x (0, -1, 0)
+    pb_fl = find_first_bone(fore_left_names)
+    pb_fr = find_first_bone(fore_right_names)
+    forward_dir = Vector((0.0, -1.0, 0.0))
+
+    if pb_fl is not None:
+        if pb_ul is not None:
+            arm_dir_l = ((armature_obj.matrix_world @ pb_fl.head) - (armature_obj.matrix_world @ pb_ul.head)).normalized()
+            hinge_l = arm_dir_l.cross(forward_dir)
+            if hinge_l.length < 1e-4:
+                hinge_l = Vector((0.0, 0.0, -1.0))
+        else:
+            hinge_l = Vector((0.0, 0.0, -1.0))
+        _rotate_pose_bone_world_axis(armature_obj, pb_fl, hinge_l, elbow_deg)
+        applied_count += 1
+
+    if pb_fr is not None:
+        if pb_ur is not None:
+            arm_dir_r = ((armature_obj.matrix_world @ pb_fr.head) - (armature_obj.matrix_world @ pb_ur.head)).normalized()
+            hinge_r = arm_dir_r.cross(forward_dir)
+            if hinge_r.length < 1e-4:
+                hinge_r = Vector((0.0, 0.0, 1.0))
+        else:
+            hinge_r = Vector((0.0, 0.0, 1.0))
+        _rotate_pose_bone_world_axis(armature_obj, pb_fr, hinge_r, elbow_deg)
         applied_count += 1
 
     bpy.ops.object.mode_set(mode="OBJECT")
@@ -418,7 +559,7 @@ def apply_a_pose_correction(
         log("A-поза: целевые кости плеч/локтей/бедер не обнаружены, шаг пропущен.")
         return
 
-    log(f"A-поза: скорректировано {applied_count} суставов (локоть {elbow_deg:+.2f}°, бедро {thigh_deg:+.2f}°, плечо {upper_arm_deg:+.2f}°).")
+    log(f"Коррекция позы ({pose_delta.get('dazPose', 'Pose')}): {applied_count} суставов (плечо {upper_arm_deg:+.2f}°, локоть {elbow_deg:+.2f}°, бедро {thigh_deg:+.2f}°).")
 
     # Запекаем деформацию позы в меши и обновляем Rest Pose скелета
     for mesh in meshes:
@@ -451,25 +592,25 @@ def merge_vertex_groups_on_mesh(
     max_influences: int,
 ) -> list[str]:
     """
-    Сливает веса лишних групп в целевые кости (аддитивно), удаляет utility-кости,
-    фиксирует немаппированные группы и применяет Limit Total + Normalize All.
+    Сливает веса лишних групп (включая дубликаты .001+ прикрепленных фигур DAZ) в целевые кости,
+    удаляет utility-кости, фиксирует немаппированные группы и применяет Limit Total + Normalize All.
     """
     vgroups = mesh_obj.vertex_groups
     if not vgroups:
         return []
 
-    # Гарантируем создание всех целевых групп, в которые будет перенос весов
     existing_names = {vg.name for vg in vgroups}
     sources_to_process = list(existing_names)
 
     for src_name in sources_to_process:
-        if src_name in utility_bones and src_name not in effective_map:
+        base_name = strip_blender_suffix(src_name)
+        if (src_name in utility_bones or base_name in utility_bones) and resolve_mapped_target(src_name, effective_map) is None:
             vg = vgroups.get(src_name)
             if vg is not None:
                 vgroups.remove(vg)
             continue
 
-        target_name = effective_map.get(src_name)
+        target_name = resolve_mapped_target(src_name, effective_map)
         if not target_name or target_name == src_name:
             continue
 
@@ -477,7 +618,7 @@ def merge_vertex_groups_on_mesh(
         if src_vg is None:
             continue
 
-        # Переименование 1:1, если целевая группа еще не существует и нет конфликтов
+        # Переименование 1:1, если целевая группа еще не существует
         tgt_vg = vgroups.get(target_name)
         if tgt_vg is None:
             src_vg.name = target_name
@@ -521,12 +662,12 @@ def remap_armature_bones(
     armature_obj: bpy.types.Object,
     effective_map: dict[str, str],
     direction: str,
-    mapping_doc: dict,
+    mapping_profile: dict,
     utility_bones: set[str],
 ) -> list[str]:
     """
     Переименовывает основные кости скелета согласно effective_map, удаляет лишние
-    twist/corrective/utility кости (с переподключением детей к целевому родителю),
+    twist/corrective/utility кости и дубли (.001+ прикрепленных фигур DAZ) с переподключением детей,
     а для ToModKit гарантирует имя арматуры 'root' и корень 'root' в (0, 0, 0).
     """
     unmapped_bones: list[str] = []
@@ -534,8 +675,9 @@ def remap_armature_bones(
 
     # 1. Имя объекта арматуры
     if direction == "ToDaz":
-        armature_obj.name = "Genesis8Female"
-        armature_obj.data.name = "Genesis8Female"
+        daz_arm_name = mapping_profile.get("coordinateSystem", {}).get("daz", {}).get("armatureName", "Genesis8Female")
+        armature_obj.name = daz_arm_name
+        armature_obj.data.name = daz_arm_name
     else:
         armature_obj.name = "root"
         armature_obj.data.name = "root"
@@ -559,24 +701,22 @@ def remap_armature_bones(
 
     # Находим уникальные прямые переименования (где target еще не занят другой костью)
     direct_map = (
-        mapping_doc.get("toDaz", {}).get("directBoneMap", {})
+        mapping_profile.get("toDaz", {}).get("directBoneMap", {})
         if direction == "ToDaz"
-        else mapping_doc.get("toModKit", {}).get("directBoneMap", {})
+        else mapping_profile.get("toModKit", {}).get("directBoneMap", {})
     )
 
     # Сначала переименовываем прямые пары 1:1
     for src_name, dst_name in direct_map.items():
         if src_name == dst_name:
             continue
-        # Если пользователь принудительно включил слияние twist или pectoral, effective_map перезаписал target
         if effective_map.get(src_name) != dst_name:
             continue
         eb = edit_bones.get(src_name)
         if eb is not None and edit_bones.get(dst_name) is None:
             eb.name = dst_name
 
-    # Особый случай ToModKit: в DAZ есть hip -> pelvis; если hip не переименован напрямую, а слит в pelvis
-    # Удаляем лишние/слитые кости, переводя их детей на целевую кость
+    # Удаляем лишние/слитые кости и суффиксные дубликаты (.001+), переводя детей на целевую кость
     bones_snapshot = [eb.name for eb in edit_bones]
     for b_name in bones_snapshot:
         if direction != "ToDaz" and b_name == "root":
@@ -585,25 +725,25 @@ def remap_armature_bones(
         if eb is None:
             continue
 
-        if b_name in valid_targets:
+        base_name = strip_blender_suffix(b_name)
+        is_suffix_dup = (base_name != b_name)
+
+        if b_name in valid_targets and not is_suffix_dup:
             continue
 
-        if b_name in utility_bones:
-            # Перепривязываем детей к родителю utility-кости перед удалением
+        if b_name in utility_bones or base_name in utility_bones:
             parent_eb = eb.parent
             for child in list(eb.children):
                 child.parent = parent_eb
             edit_bones.remove(eb)
             continue
 
-        target_name = effective_map.get(b_name)
+        target_name = resolve_mapped_target(b_name, effective_map)
         if target_name and target_name != b_name:
             target_eb = edit_bones.get(target_name)
             if target_eb is None:
-                # Переименовываем кость в целевую, если целевой еще нет
                 eb.name = target_name
             else:
-                # Перепривязываем детей к target_eb и удаляем лишнюю кость
                 for child in list(eb.children):
                     if child != target_eb:
                         child.parent = target_eb
@@ -622,7 +762,6 @@ def remap_armature_bones(
             if pelvis_eb is not None and pelvis_eb.parent != root_eb:
                 pelvis_eb.parent = root_eb
     else:
-        # Для ToDaz: если корень был 'root' без геометрии, переводим детей 'pelvis'/'hip' и удаляем 'root'
         root_eb = edit_bones.get("root")
         if root_eb is not None:
             for child in list(root_eb.children):
@@ -662,7 +801,7 @@ def autofit_clothing_to_zoi_reference(
     clothing_meshes: list[bpy.types.Object],
     target_armature: bpy.types.Object | None,
     ref_body_fbx: Path,
-    mapping_doc: dict,
+    mapping_profile: dict,
     max_influences: int,
 ) -> None:
     """
@@ -683,9 +822,14 @@ def autofit_clothing_to_zoi_reference(
     ensure_centimeter_scale(ref_imported)
     ref_body = max(ref_meshes, key=lambda m: len(m.data.vertices))
 
-    # Проверяем соотношение роста по Z для корректного выравнивания высоты одежды (0.944)
-    scale_factor = float(mapping_doc.get("coordinateSystem", {}).get("uniformHeightScaleToModKit", 0.944))
-    if abs(scale_factor - 1.0) > 1e-3 and clothing_meshes:
+    coord_cfg = mapping_profile.get("coordinateSystem", {})
+    scale_factor = float(coord_cfg.get("uniformHeightScaleToModKit", 0.944))
+    pelvis_scale = float(coord_cfg.get("pelvisHeightScaleToModKit", 0.8935))
+    if abs(scale_factor - 1.0) > 5e-3 and clothing_meshes:
+        log(
+            f"Применен базовый масштаб меша {scale_factor:.4f} (по высоте головы; "
+            f"для таза/root motion ориентир ~{pelvis_scale:.4f}, сверьте посадку с {ref_body_fbx.name})."
+        )
         if target_armature is not None:
             target_armature.scale = target_armature.scale * scale_factor
             apply_object_transforms(target_armature, location=False, rotation=False, scale=True)
@@ -955,6 +1099,9 @@ def main() -> int:
     meshes = get_meshes()
     primary_armature = armatures[0] if armatures else None
 
+    mapping_profile, profile_key = resolve_active_mapping_profile(mapping_doc, manifest, direction, primary_armature)
+    log(f"Активный профиль маппинга: {profile_key} ({direction}).")
+
     # В GUI Manual-режиме загружаем сцену и выходим, не закрывая окно Blender
     if mode == "Manual" and not bpy.app.background:
         if asset_type in ("Clothing", "Hair") and direction != "ToDaz":
@@ -972,29 +1119,31 @@ def main() -> int:
         apply_all_mesh_modifiers_except_armature(m)
 
     # 1. Выравнивание координатных осей (+90° ToModKit / -90° ToDaz)
-    align_coordinate_axes(direction, primary_armature, meshes, mapping_doc)
+    align_coordinate_axes(direction, primary_armature, meshes, mapping_profile)
 
     # 2. Обработка StaticProp vs Skeletal (Clothing / Hair / Character / Animation)
     if asset_type == "StaticProp":
         process_static_prop_geometry(meshes, str(manifest.get("aiDirectives", {}).get("userPrompt", "")))
         manifest["unmappedBones"] = []
     else:
-        # Коррекция дельты A-позы (локоть +19.78°, бедро -5.45°)
+        # Коррекция дельты T/A-позы из выбранного профиля (G1/G2/G3/G8/G9 <-> InzoiBase)
         if primary_armature is not None:
-            apply_a_pose_correction(primary_armature, meshes, mapping_doc, direction, asset_type)
+            apply_a_pose_correction(primary_armature, meshes, mapping_profile, direction, asset_type)
 
         # Авто-посадка одежды по референсу Zoi (ToModKit)
         if direction != "ToDaz" and asset_type in ("Clothing", "Hair"):
             ref_body = pick_zoi_reference_body(manifest)
             if ref_body is not None:
-                autofit_clothing_to_zoi_reference(meshes, primary_armature, ref_body, mapping_doc, max_influences)
+                autofit_clothing_to_zoi_reference(meshes, primary_armature, ref_body, mapping_profile, max_influences)
                 armatures = get_armatures()
                 primary_armature = armatures[0] if armatures else None
 
-        # Слияние весов и перестройка скелета по bone_mapping.json v1.1.0
-        effective_map = get_effective_bone_map(mapping_doc, direction, rigging_opts)
+        # Слияние весов и перестройка скелета по bone_mapping.json v2.0.0
+        effective_map = get_effective_bone_map(mapping_profile, direction, rigging_opts)
+        if bool(rigging_opts.get("exportAnatomicalMeshes", False)):
+            append_anatomical_bone_fallbacks(effective_map, primary_armature, meshes, direction)
         utility_bones = (
-            set(mapping_doc.get("toDaz", {}).get("nonDeformingUtilityBones", []))
+            set(mapping_profile.get("toDaz", {}).get("nonDeformingUtilityBones", []))
             if direction == "ToDaz"
             else set()
         )
@@ -1005,7 +1154,7 @@ def main() -> int:
             unmapped_all.update(unmapped_mesh)
 
         if primary_armature is not None:
-            unmapped_arm = remap_armature_bones(primary_armature, effective_map, direction, mapping_doc, utility_bones)
+            unmapped_arm = remap_armature_bones(primary_armature, effective_map, direction, mapping_profile, utility_bones)
             unmapped_all.update(unmapped_arm)
 
         manifest["unmappedBones"] = sorted(unmapped_all)

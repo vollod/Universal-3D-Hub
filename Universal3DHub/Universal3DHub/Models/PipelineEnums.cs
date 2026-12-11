@@ -35,6 +35,12 @@ public enum TransferDirection
 public enum SkeletonType
 {
     None,
+    Genesis1Female,
+    Genesis1Male,
+    Genesis2Female,
+    Genesis2Male,
+    Genesis3Female,
+    Genesis3Male,
     Genesis8Female,
     Genesis8Male,
     Genesis9,

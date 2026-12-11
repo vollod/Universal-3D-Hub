@@ -1,0 +1,141 @@
+================================================================================
+СПРАВОЧНИК DAZ STUDIO SCRIPT API ДЛЯ ИИ-АГЕНТА (DAZ 4.24 / DAZ 6.x)
+Среда выполнения: DAZ Script 2 (ECMAScript 5 + Qt bindings)
+Доступные глобальные объекты внутри Live Bridge (daz_live_exec.dsa):
+  Scene, App, ContentMgr, hubPrint(msg), hubData(obj)
+Все скрипты автоматически оборачиваются в beginUndo() / acceptUndo()!
+================================================================================
+
+--------------------------------------------------------------------------------
+1. ВАЖНЫЕ ОГРАНИЧЕНИЯ DAZ SCRIPT (ЧТОБЫ НЕ БЫЛО ОШИБОК СИНТАКСИСА)
+--------------------------------------------------------------------------------
+- Используйте ECMAScript 5 (`var`, `function`, обычные циклы `for`), НЕ используйте `let`, `const`, стрелочные функции `=>` и шаблонные строки `` `...` `` (в старых версиях QtScript они вызывают SyntaxError).
+- Для вывода результата обратно в чат Hub вызывайте `hubPrint("текст")`.
+- Для передачи структурированного JSON вызывайте `hubData({ ... })`.
+- Для выбора главного узла: `var oSel = Scene.getPrimarySelection();`
+
+--------------------------------------------------------------------------------
+2. ПОИСК И ЗАГРУЗКА КОНТЕНТА ИЗ БИБЛИОТЕКИ (.duf / .dsa) С ПРИВЯЗКОЙ К ФИГУРЕ
+--------------------------------------------------------------------------------
+// Загрузка .duf в текущую сцену в режиме Merge (bMerge = true), чтобы не стирать сцену:
+function loadAndFitAsset(sFullPath, oTargetFigure) {
+    if (oTargetFigure) {
+        Scene.selectAllNodes(false);
+        oTargetFigure.select(true);
+    }
+    var nBefore = Scene.getNumNodes();
+    var bOk = ContentMgr.openFile(sFullPath, true); // true = merge into current scene
+    if (!bOk) {
+        throw new Error("Не удалось загрузить файл: " + sFullPath);
+    }
+
+    // Привязываем новую дочернюю фигуру (одежда, волосы, эльфийские уши, анатомический ассет)
+    var nAfter = Scene.getNumNodes();
+    for (var i = nBefore; i < nAfter; i++) {
+        var oNew = Scene.getNode(i);
+        if (!oNew) continue;
+        if (oTargetFigure && oNew.inherits("DzFigure") && typeof oNew.setFollowTarget === "function") {
+            oNew.setFollowTarget(oTargetFigure);
+            hubPrint("Привязана фигура (Fit To): " + oNew.getLabel() + " -> " + oTargetFigure.getLabel());
+        }
+    }
+}
+
+--------------------------------------------------------------------------------
+3. ПОИСК И ИЗМЕНЕНИЕ МОРФОВ / ПРОПОРЦИЙ (УШИ, РОСТ/КАРЛИК, ТЕЛО, ЛИЦО)
+--------------------------------------------------------------------------------
+// Универсальный поиск свойства/морфа по внутреннему имени ИЛИ отображаемому Label:
+function setMorphOrPropertyValue(oNode, sQuery, nValue) {
+    if (!oNode) return false;
+    var sQ = String(sQuery).toLowerCase();
+    var bFound = false;
+
+    // 1. Поиск в модификаторах (морфах) геометрии
+    var oObj = oNode.getObject();
+    if (oObj && typeof oObj.getNumModifiers === "function") {
+        var nMods = oObj.getNumModifiers();
+        for (var i = 0; i < nMods; i++) {
+            var oMod = oObj.getModifier(i);
+            if (!oMod) continue;
+            var oProp = (typeof oMod.getValueChannel === "function") ? oMod.getValueChannel() : null;
+            if (!oProp) continue;
+            var sName = String(oProp.getName() || "").toLowerCase();
+            var sLabel = String(oProp.getLabel() || "").toLowerCase();
+            if (sName === sQ || sLabel === sQ || sName.indexOf(sQ) !== -1 || sLabel.indexOf(sQ) !== -1) {
+                oProp.setValue(nValue);
+                hubPrint("Морф '" + oProp.getLabel() + "' (" + oProp.getName() + ") = " + nValue);
+                bFound = true;
+                break;
+            }
+        }
+    }
+
+    // 2. Поиск в свойствах самого узла (Scale, YTranslate, XRotate и т.д.)
+    if (!bFound && typeof oNode.getNumProperties === "function") {
+        var nProps = oNode.getNumProperties();
+        for (var p = 0; p < nProps; p++) {
+            var oNodeProp = oNode.getProperty(p);
+            if (!oNodeProp) continue;
+            var sPN = String(oNodeProp.getName() || "").toLowerCase();
+            var sPL = String(oNodeProp.getLabel() || "").toLowerCase();
+            if (sPN === sQ || sPL === sQ) {
+                oNodeProp.setValue(nValue);
+                hubPrint("Свойство '" + oNodeProp.getLabel() + "' = " + nValue);
+                bFound = true;
+                break;
+            }
+        }
+    }
+    return bFound;
+}
+
+// Пример уменьшения роста / пропорций тела (карлик через общий Scale + коррекция костей):
+// oFigure.getScaleControl().setValue(0.68);
+// Для удлинения ушей при отсутствии морфа в G3/G8 можно масштабировать кости lEar / rEar (в G9: l_ear / r_ear):
+// var oEarL = oFigure.findBone("lEar") || oFigure.findBone("l_ear");
+// if (oEarL) { oEarL.getYScaleControl().setValue(1.45); oEarL.getZScaleControl().setValue(1.35); }
+
+--------------------------------------------------------------------------------
+4. ПОЗИРОВАНИЕ И КЛЮЧЕВЫЕ КАДРЫ АНИМАЦИИ (ВЫБРАННЫЕ ОБЪЕКТЫ / КОСТИ)
+--------------------------------------------------------------------------------
+// ВАЖНО: В DAZ Studio 1 секунда = 4800 тиков (TICKS_PER_SECOND = 4800).
+// При 30 FPS 1 кадр = 160 тиков (Scene.getTimeStep()).
+function setBoneKeyframeDeg(oFigure, sBoneName, nFrame, sAxis, nAngleDeg) {
+    var oBone = oFigure.findBone(sBoneName);
+    if (!oBone) {
+        hubPrint("Кость не найдена: " + sBoneName);
+        return false;
+    }
+    var nStep = Scene.getTimeStep(); // обычно 160 тиков (30 fps)
+    var nTime = Math.round(nFrame * nStep);
+    var oCtrl = null;
+    if (sAxis === "X") oCtrl = oBone.getXRotControl();
+    else if (sAxis === "Y") oCtrl = oBone.getYRotControl();
+    else if (sAxis === "Z") oCtrl = oBone.getZRotControl();
+
+    if (oCtrl) {
+        oCtrl.setValue(nTime, nAngleDeg);
+        return true;
+    }
+    return false;
+}
+
+// Расширение диапазона анимации до 60 кадров:
+// var nEndTicks = 60 * Scene.getTimeStep();
+// Scene.setAnimRange(new DzTimeRange(0, nEndTicks));
+// Scene.setTime(0);
+
+// Имена костей по поколениям DAZ (всегда сверяйтесь со снимком сцены):
+// - G1 / G2: hip, pelvis, abdomen, abdomen2, chest, neck, head, lShldr, lForeArm, lHand, lThigh, lShin, lFoot
+// - G3 / G8: hip, pelvis, abdomenLower, abdomenUpper, chestLower, chestUpper, neckLower, neckUpper, head, lShldrBend, lForearmBend, lHand, lThighBend, lShin, lFoot
+// - G9 (snake_case): hip, pelvis, spine1..4, neck1..2, head, l_upperarm, l_forearm, l_hand, l_thigh, l_shin, l_foot, l_ear
+
+--------------------------------------------------------------------------------
+5. СОВМЕСТИМОСТЬ С ДАЛЬНЕЙШИМ ПЕРЕНОСОМ В BLENDER / INZOI MODKIT
+--------------------------------------------------------------------------------
+- Чтобы созданный персонаж с нестандартной анатомией (гениталии) или Shape Keys дошел
+  в Blender / inZOI через маршрут Hub, включите соответствующие опции в Настройках
+  Universal 3D Hub («Сохранять анатомические меши» / «Экспортировать Shape Keys»).
+- Изменения пропорций и морфы (например, эльфийские уши) запекаются в вершины меша
+  даже при базовом FBX-экспорте DAZ.
+- Hub поддерживает перенос скелетов Genesis 1, 2, 3, 8 и 9 <-> InzoiBase.

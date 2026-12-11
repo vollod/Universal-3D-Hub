@@ -26,8 +26,9 @@ export interface WeightMergeRule {
   reason: string;
 }
 
-export interface BoneMappingData {
-  schemaVersion: string;
+export interface BoneMappingProfile {
+  skeletonKey: string;
+  displayName: string;
   sourceSkeleton: string;
   targetSkeleton: string;
   sourceBoneCount: number;
@@ -40,6 +41,9 @@ export interface BoneMappingData {
       units: string;
       armatureName: string;
       rootBone: string;
+      hipHeightCm?: number;
+      pelvisHeightCm?: number;
+      headHeightCm?: number;
     };
     inzoi: {
       upAxis: string;
@@ -55,6 +59,8 @@ export interface BoneMappingData {
     toDazAxisRotationDeg: { x: number; y: number; z: number };
     uniformHeightScaleToModKit: number;
     uniformHeightScaleToDaz: number;
+    pelvisHeightScaleToModKit?: number;
+    pelvisHeightScaleToDaz?: number;
   };
   referencePoseDelta: {
     dazPose: string;
@@ -86,4 +92,9 @@ export interface BoneMappingData {
     utilityBoneFallback: Record<string, string>;
     unmappedPolicy: string;
   };
+}
+
+export interface BoneMappingData extends Omit<BoneMappingProfile, 'skeletonKey' | 'displayName'> {
+  schemaVersion: string;
+  profiles?: Record<string, BoneMappingProfile>;
 }

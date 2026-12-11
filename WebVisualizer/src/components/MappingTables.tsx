@@ -6,9 +6,15 @@ interface PrimaryTableProps {
   pairs: PrimaryPair[];
   selectedPair: PrimaryPair | null;
   onSelectPair: (pair: PrimaryPair) => void;
+  sourceLabel?: string;
 }
 
-export function PrimaryMappingTable({ pairs, selectedPair, onSelectPair }: PrimaryTableProps) {
+export function PrimaryMappingTable({
+  pairs,
+  selectedPair,
+  onSelectPair,
+  sourceLabel = 'DAZ',
+}: PrimaryTableProps) {
   const [query, setQuery] = useState('');
   const [category, setCategory] = useState('all');
 
@@ -78,7 +84,7 @@ export function PrimaryMappingTable({ pairs, selectedPair, onSelectPair }: Prima
             <thead className="bg-slate-50 text-slate-600 sticky top-0 border-b border-slate-200">
               <tr>
                 <th className="py-2.5 px-4 font-semibold">#</th>
-                <th className="py-2.5 px-4 font-semibold">Genesis8Female (DAZ)</th>
+                <th className="py-2.5 px-4 font-semibold">{sourceLabel} (DAZ)</th>
                 <th className="py-2.5 px-4 font-semibold">InzoiBase (ModKit)</th>
                 <th className="py-2.5 px-4 font-semibold">Группа</th>
                 <th className="py-2.5 px-4 font-semibold">Примечание</th>
@@ -116,6 +122,7 @@ interface MergeRulesTableProps {
   rules: Record<string, WeightMergeRule>;
   utilityBones?: string[];
   utilityFallback?: Record<string, string>;
+  sourceLabel?: string;
 }
 
 export function MergeRulesTable({
@@ -123,6 +130,7 @@ export function MergeRulesTable({
   rules,
   utilityBones = [],
   utilityFallback = {},
+  sourceLabel = 'DAZ',
 }: MergeRulesTableProps) {
   const [query, setQuery] = useState('');
   const [category, setCategory] = useState('all');
@@ -159,8 +167,8 @@ export function MergeRulesTable({
             </h2>
             <p className="text-xs text-slate-500 mt-0.5">
               {direction === 'ToModKit'
-                ? 'Лишние кости DAZ (hip, l/rPectoral -> spine_05, Metatarsals, 77 лицевых) переносятся на ближайшего родителя; макс. 4 влияния на вершину.'
-                : 'Корректирующие, объемные (bulge/half/correctiveRoot) и доп. twist-кости InzoiBase сворачиваются в соответствующие кости G8F.'}
+                ? `Лишние кости ${sourceLabel} (hip, грудные/лицевые/стопа) переносятся на ближайшего родителя; макс. 4 влияния на вершину.`
+                : `Корректирующие, объемные (bulge/half/correctiveRoot) и доп. twist-кости InzoiBase сворачиваются в соответствующие кости ${sourceLabel}.`}
             </p>
           </div>
 

@@ -55,6 +55,7 @@ public sealed class MainViewModel : ObservableObject
         ResumeManualCommand = new RelayCommand(ResumeManualStep, () => IsWaitingForUser);
         CancelPipelineCommand = new RelayCommand(CancelPipeline, () => IsRunning);
         OpenJobFolderCommand = new RelayCommand(OpenLastJobFolder, () => _lastJobContext is not null && Directory.Exists(_lastJobContext.JobDirectory));
+        RunDiagnosticsCommand = new AsyncRelayCommand(RunDiagnosticsAsync, () => !IsRunning);
         CopyErrorLogCommand = new RelayCommand(CopyCliErrorLog, () => !string.IsNullOrWhiteSpace(LastCliErrorLog));
         CopyFullErrorReportCommand = new RelayCommand(
             CopyFullErrorReport,
@@ -64,6 +65,15 @@ public sealed class MainViewModel : ObservableObject
         Copilot = new AiCopilotViewModel(
             () => _settings,
             () => _lastJobContext?.Manifest,
+            () => _lastJobContext?.ManifestPath,
+            () => new DraftAssetSnapshot(
+                AssetName,
+                SelectedAssetType,
+                SelectedDirection,
+                CurrentSkeleton,
+                TargetSkeleton,
+                SourceFbxPath,
+                TexturesDir),
             _localAiService,
             _processRunner,
             AppendLog,
@@ -137,13 +147,23 @@ public sealed class MainViewModel : ObservableObject
             if (!SetProperty(ref _selectedDirection, value)) return;
             if (value == TransferDirection.ToModKit)
             {
-                CurrentSkeleton = SkeletonType.Genesis8Female;
+                var preservedDaz = TargetSkeleton is not (SkeletonType.None or SkeletonType.InzoiBase)
+                    ? TargetSkeleton
+                    : (CurrentSkeleton is not (SkeletonType.None or SkeletonType.InzoiBase)
+                        ? CurrentSkeleton
+                        : SkeletonType.Genesis8Female);
+                CurrentSkeleton = preservedDaz;
                 TargetSkeleton = SkeletonType.InzoiBase;
             }
             else if (value == TransferDirection.ToDaz)
             {
+                var preservedDaz = CurrentSkeleton is not (SkeletonType.None or SkeletonType.InzoiBase)
+                    ? CurrentSkeleton
+                    : (TargetSkeleton is not (SkeletonType.None or SkeletonType.InzoiBase)
+                        ? TargetSkeleton
+                        : SkeletonType.Genesis8Female);
                 CurrentSkeleton = SkeletonType.InzoiBase;
-                TargetSkeleton = SkeletonType.Genesis8Female;
+                TargetSkeleton = preservedDaz;
             }
         }
     }
@@ -223,6 +243,7 @@ public sealed class MainViewModel : ObservableObject
     public RelayCommand ResumeManualCommand { get; }
     public RelayCommand CancelPipelineCommand { get; }
     public RelayCommand OpenJobFolderCommand { get; }
+    public AsyncRelayCommand RunDiagnosticsCommand { get; }
     public RelayCommand CopyErrorLogCommand { get; }
     public RelayCommand CopyFullErrorReportCommand { get; }
     public RelayCommand ClearLogsCommand { get; }
@@ -432,6 +453,68 @@ public sealed class MainViewModel : ObservableObject
         {
             UseShellExecute = true
         });
+    }
+
+    private async Task RunDiagnosticsAsync()
+    {
+        StatusMessage = "Выполняется диагностика окружения (Doctor)...";
+        var lines = new List<string> { "=== Диагностика окружения Universal 3D Hub (Doctor) ===" };
+        var warnings = 0;
+
+        static string OkTag(bool ok) => ok ? "[OK]" : "[WARN]";
+
+        var hasNonAsciiWorkspace = _settings.WorkspaceRoot.Any(ch => ch > 127);
+        lines.Add($"{OkTag(!hasNonAsciiWorkspace)} WorkspaceRoot: {_settings.WorkspaceRoot}" + (hasNonAsciiWorkspace ? " (содержит не-ASCII/кириллицу!)" : ""));
+        if (hasNonAsciiWorkspace) warnings++;
+
+        var requiredScripts = new[] { "blender_worker.py", "daz_bridge.dsa", "daz_live_exec.dsa", "max_worker.py", "max_manual_open.py" };
+        var missingScripts = requiredScripts.Where(s => !File.Exists(Path.Combine(_settings.ScriptsDirectory, s))).ToList();
+        lines.Add($"{OkTag(missingScripts.Count == 0)} Scripts ({_settings.ScriptsDirectory}): {(missingScripts.Count == 0 ? "все ключевые скрипты найдены" : "отсутствуют: " + string.Join(", ", missingScripts))}");
+        if (missingScripts.Count > 0) warnings++;
+
+        if (File.Exists(_settings.BoneMappingFilePath))
+        {
+            try
+            {
+                var doc = _boneMappingService.LoadMapping(_settings.BoneMappingFilePath);
+                lines.Add($"[OK] bone_mapping.json v{doc.SchemaVersion}: профилей {doc.Profiles.Count} (ожидается 9 для G1–G9)");
+                if (doc.Profiles.Count < 9) warnings++;
+            }
+            catch (Exception ex)
+            {
+                lines.Add($"[WARN] bone_mapping.json ошибка чтения: {ex.Message}");
+                warnings++;
+            }
+        }
+        else
+        {
+            lines.Add($"[WARN] bone_mapping.json не найден: {_settings.BoneMappingFilePath}");
+            warnings++;
+        }
+
+        lines.Add($"{OkTag(File.Exists(_settings.BlenderExePath))} Blender: {_settings.BlenderExePath}");
+        lines.Add($"{OkTag(File.Exists(_settings.DazExePath))} DAZ Studio: {_settings.DazExePath}");
+        lines.Add($"[INFO] 3ds Max: {(File.Exists(_settings.MaxExePath) ? _settings.MaxExePath : "не найден (опционально)")}");
+        lines.Add($"[INFO] Эталоны Zoi: Female={(File.Exists(_settings.ZoiFemaleBodyFbxPath) ? "OK" : "нет")}, Male={(File.Exists(_settings.ZoiMaleBodyFbxPath) ? "OK" : "нет")}, Skeleton={(File.Exists(_settings.ZoiBaseSkeletonFbxPath) ? "OK" : "нет")}");
+        if (!File.Exists(_settings.BlenderExePath)) warnings++;
+
+        var (aiOk, aiMsg) = await _localAiService.TestConnectionAsync(_settings, CancellationToken.None);
+        lines.Add($"{OkTag(aiOk)} LocalAI ({_settings.TextModelName}): {aiMsg}");
+        if (!aiOk) warnings++;
+
+        var bridge = await new LiveBridgeService(_processRunner).CheckStatusesAsync(_settings, CancellationToken.None);
+        lines.Add($"[INFO] Live Bridge: Blender={(bridge.BlenderOnline ? "ON" : "OFF")}, Max={(bridge.MaxOnline ? "ON" : "OFF")}, DAZ={(bridge.DazWatchOnline ? "Watch" : "Queue")}");
+        lines.Add($"[INFO] База знаний: {Copilot.DocsStatusText}");
+
+        var report = string.Join(Environment.NewLine, lines);
+        foreach (var l in lines)
+        {
+            AppendLog($"[Doctor] {l}");
+        }
+        Copilot.AppendExternalNote(report);
+        StatusMessage = warnings == 0
+            ? "Диагностика (Doctor): все критические компоненты готовы."
+            : $"Диагностика (Doctor): найдено предупреждений: {warnings} (подробности в Копилоте и Журнале).";
     }
 
     private void CopyCliErrorLog()

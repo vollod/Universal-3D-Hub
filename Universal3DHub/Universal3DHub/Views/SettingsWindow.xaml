@@ -117,6 +117,12 @@
                         <CheckBox Content="Сохранять грудные кости 1:1 (clavicle_pec_l/r; по умолчанию слияние в spine_05)"
                                   IsChecked="{Binding EditableSettings.PreservePectoralBones}"
                                   Margin="0,0,0,8" />
+                        <CheckBox Content="Сохранять анатомические меши при экспорте из DAZ (не скрывать genitalia/anatomical)"
+                                  IsChecked="{Binding EditableSettings.ExportAnatomicalMeshes}"
+                                  Margin="0,0,0,8" />
+                        <CheckBox Content="Экспортировать морфы из DAZ как Shape Keys (doMorphs = true)"
+                                  IsChecked="{Binding EditableSettings.ExportMorphs}"
+                                  Margin="0,0,0,8" />
                         <CheckBox Content="Авто-конвертация текстур в PBR UE5 (T_*_D, DirectX _N с инверсией Y, упаковка _ORM)"
                                   IsChecked="{Binding EditableSettings.AutoConvertTexturesToUe5Pbr}"
                                   Margin="0,0,0,14" />
@@ -162,10 +168,16 @@
                             </Grid.RowDefinitions>
 
                             <TextBlock Grid.Row="0" Grid.Column="0" Text="Base URL (OpenAI-compatible)" VerticalAlignment="Center" Margin="0,0,8,8" />
-                            <TextBox Grid.Row="0" Grid.Column="1" Text="{Binding EditableSettings.LocalAiBaseUrl}" Margin="0,0,0,8" />
+                            <TextBox Grid.Row="0" Grid.Column="1"
+                                     Text="{Binding EditableSettings.LocalAiBaseUrl}"
+                                     Margin="0,0,0,8"
+                                     ToolTip="LM Studio: http://localhost:1234/v1 | Ollama: http://localhost:11434/v1 | Strata (qwen4-35b-a3b): http://127.0.0.1:8080/v1" />
 
                             <TextBlock Grid.Row="1" Grid.Column="0" Text="Текстовая модель (bpy/pymxs)" VerticalAlignment="Center" Margin="0,0,8,8" />
-                            <TextBox Grid.Row="1" Grid.Column="1" Text="{Binding EditableSettings.TextModelName}" Margin="0,0,0,8" />
+                            <TextBox Grid.Row="1" Grid.Column="1"
+                                     Text="{Binding EditableSettings.TextModelName}"
+                                     Margin="0,0,0,8"
+                                     ToolTip="Например: qwen3.5-9B-super-coder.Q4_0.gguf, qwen3.5-4B-super-coder.Q4_0.gguf или qwen4-35b-a3b (Strata)" />
 
                             <TextBlock Grid.Row="2" Grid.Column="0" Text="VLM модель (анализ рендеров)" VerticalAlignment="Center" Margin="0,0,8,8" />
                             <TextBox Grid.Row="2" Grid.Column="1" Text="{Binding EditableSettings.VlmModelName}" Margin="0,0,0,8" />

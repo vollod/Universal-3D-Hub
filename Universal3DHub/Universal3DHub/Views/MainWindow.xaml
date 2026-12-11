@@ -42,6 +42,10 @@
                               FontSize="12"
                               Margin="0,0,10,0"
                               ToolTip="Переключение темы оформления: Система (Windows), Светлая или Темная" />
+                    <Button Content="Диагностика"
+                            Command="{Binding RunDiagnosticsCommand}"
+                            Margin="0,0,8,0"
+                            ToolTip="Проверить пути DAZ/Blender/Max, эталоны Zoi, bone_mapping.json v2.0.0, скиллы Docs, Live Bridge и LocalAI (Doctor)" />
                     <Button Content="Открыть папку Job" Command="{Binding OpenJobFolderCommand}" Margin="0,0,8,0" />
                     <Button Content="Настройки..." Click="OnOpenSettingsClick" FontWeight="SemiBold" Background="{DynamicResource SettingsBtnBgBrush}" Foreground="#FFFFFF" BorderBrush="{DynamicResource SettingsBtnBorderBrush}" />
                 </StackPanel>

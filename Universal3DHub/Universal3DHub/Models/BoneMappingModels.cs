@@ -27,6 +27,39 @@ public sealed class BoneMappingDocument
 
     [JsonPropertyName("toDaz")]
     public ToDazMappingSection ToDaz { get; set; } = new();
+
+    [JsonPropertyName("profiles")]
+    public Dictionary<string, BoneMappingProfile> Profiles { get; set; } = new(StringComparer.OrdinalIgnoreCase);
+}
+
+public sealed class BoneMappingProfile
+{
+    [JsonPropertyName("skeletonKey")]
+    public string SkeletonKey { get; set; } = string.Empty;
+
+    [JsonPropertyName("displayName")]
+    public string DisplayName { get; set; } = string.Empty;
+
+    [JsonPropertyName("sourceSkeleton")]
+    public string SourceSkeleton { get; set; } = string.Empty;
+
+    [JsonPropertyName("targetSkeleton")]
+    public string TargetSkeleton { get; set; } = string.Empty;
+
+    [JsonPropertyName("sourceBoneCount")]
+    public int SourceBoneCount { get; set; }
+
+    [JsonPropertyName("targetBoneCount")]
+    public int TargetBoneCount { get; set; }
+
+    [JsonPropertyName("primaryPairs")]
+    public List<PrimaryBonePair> PrimaryPairs { get; set; } = [];
+
+    [JsonPropertyName("toModKit")]
+    public ToModKitMappingSection ToModKit { get; set; } = new();
+
+    [JsonPropertyName("toDaz")]
+    public ToDazMappingSection ToDaz { get; set; } = new();
 }
 
 public sealed class PrimaryBonePair

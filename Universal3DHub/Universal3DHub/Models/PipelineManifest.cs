@@ -91,11 +91,32 @@ public sealed class RiggingOptionsContract
     [JsonPropertyName("preservePectoralBones")]
     public bool PreservePectoralBones { get; set; }
 
+    [JsonPropertyName("exportAnatomicalMeshes")]
+    public bool ExportAnatomicalMeshes { get; set; }
+
+    [JsonPropertyName("exportMorphs")]
+    public bool ExportMorphs { get; set; }
+
     [JsonPropertyName("maxBoneInfluencesPerVertex")]
     public int MaxBoneInfluencesPerVertex { get; set; } = 4;
 
     [JsonPropertyName("targetAnimationFps")]
     public int TargetAnimationFps { get; set; } = 30;
+}
+
+public sealed class AgentHandoffNote
+{
+    [JsonPropertyName("fromAgent")]
+    public string FromAgent { get; set; } = string.Empty;
+
+    [JsonPropertyName("toAgent")]
+    public string ToAgent { get; set; } = string.Empty;
+
+    [JsonPropertyName("summary")]
+    public string Summary { get; set; } = string.Empty;
+
+    [JsonPropertyName("timestamp")]
+    public string Timestamp { get; set; } = string.Empty;
 }
 
 public sealed class PipelineManifest
@@ -152,6 +173,12 @@ public sealed class PipelineManifest
 
     [JsonPropertyName("riggingOptions")]
     public RiggingOptionsContract RiggingOptions { get; set; } = new();
+
+    [JsonPropertyName("activeAgent")]
+    public string ActiveAgent { get; set; } = "DAZ";
+
+    [JsonPropertyName("handoffHistory")]
+    public List<AgentHandoffNote> HandoffHistory { get; set; } = [];
 
     public void SaveToFile(string manifestPath)
     {

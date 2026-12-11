@@ -1,0 +1,36 @@
+{
+  "armature_name": "",
+  "bone_count": 0,
+  "armature_scale": [
+    1,
+    1,
+    1
+  ],
+  "armature_rotation_deg": [
+    0,
+    0,
+    0
+  ],
+  "all_armatures": [],
+  "all_meshes": [
+    {
+      "name": "Female_BaseBody_for_Skin",
+      "verts": 56772,
+      "materials": [
+        "MI_Female_Head_002",
+        "MI_Female_Body_001",
+        "mi_inzoi_eyeball",
+        "MI_EyeTear",
+        "M_EyeTear"
+      ]
+    }
+  ],
+  "bones": [],
+  "material_slots": [
+    "MI_Female_Head_002",
+    "MI_Female_Body_001",
+    "mi_inzoi_eyeball",
+    "MI_EyeTear",
+    "M_EyeTear"
+  ]
+}

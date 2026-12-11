@@ -3,19 +3,21 @@ using System.Net.Sockets;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using System.Text.RegularExpressions;
 using Universal3DHub.Models;
 
 namespace Universal3DHub.Services;
 
-public sealed record LiveExecutionResult(bool Ok, string Output, string Error);
+public sealed record LiveExecutionResult(bool Ok, string Output, string Error, string? DataJson = null);
 
 /// <summary>
-/// Живой мост команд (Live Command Bridge) для уже открытых окон:
+/// Живой мост команд (Live Command Bridge) для всех 4 станций:
 /// - Blender 4.x/5.x (TCP 127.0.0.1:17346 -> Scripts/blender_live_addon.py)
 /// - 3ds Max 2024+ (TCP 127.0.0.1:17347 -> Scripts/max_live_listener.py)
-/// - DAZ Studio (очередь %LOCALAPPDATA%\Universal3DHub\LiveBridge -> Scripts/daz_live_exec.dsa)
+/// - DAZ Studio (двусторонняя очередь %LOCALAPPDATA%\Universal3DHub\LiveBridge -> Scripts/daz_live_exec.dsa)
+/// - inZOI ModKit (аудит FBX / текстур UE5 / слотов / папки ModKitProjectsDir)
 /// </summary>
-public sealed class LiveBridgeService(IProcessRunner processRunner)
+public sealed partial class LiveBridgeService(IProcessRunner processRunner)
 {
     private static readonly JsonSerializerOptions JsonOptions = new()
     {
@@ -25,6 +27,9 @@ public sealed class LiveBridgeService(IProcessRunner processRunner)
 
     private sealed class BridgeWireResponse
     {
+        [JsonPropertyName("id")]
+        public string Id { get; set; } = string.Empty;
+
         [JsonPropertyName("ok")]
         public bool Ok { get; set; }
 
@@ -33,6 +38,9 @@ public sealed class LiveBridgeService(IProcessRunner processRunner)
 
         [JsonPropertyName("error")]
         public string Error { get; set; } = string.Empty;
+
+        [JsonPropertyName("data")]
+        public JsonElement? Data { get; set; }
     }
 
     public async Task<LiveBridgeStatus> CheckStatusesAsync(AppSettings settings, CancellationToken ct)
@@ -58,9 +66,167 @@ public sealed class LiveBridgeService(IProcessRunner processRunner)
         {
             NodeType.Blender => await SendTcpCommandAsync(settings.BlenderLivePort, new { cmd = "exec", code = scriptCode }, ct).ConfigureAwait(false),
             NodeType.Max3ds => await SendTcpCommandAsync(settings.MaxLivePort, new { cmd = "exec", code = scriptCode }, ct).ConfigureAwait(false),
-            NodeType.DAZ => await ExecuteInDazLiveAsync(scriptCode, settings, ct).ConfigureAwait(false),
+            NodeType.DAZ => await SendDazBridgePayloadAsync(
+                new { action = "exec", code = scriptCode },
+                settings,
+                timeoutSeconds: 60,
+                ct).ConfigureAwait(false),
             _ => new LiveExecutionResult(false, string.Empty, $"Живой мост не поддерживается для узла {targetTool}.")
         };
+    }
+
+    public Task<LiveExecutionResult> InspectDazSceneAsync(AppSettings settings, CancellationToken ct, int maxPropsPerNode = 60)
+    {
+        return SendDazBridgePayloadAsync(
+            new { action = "inspect_scene", maxPropsPerNode },
+            settings,
+            timeoutSeconds: 25,
+            ct);
+    }
+
+    public Task<LiveExecutionResult> SearchDazLibraryAsync(string query, AppSettings settings, CancellationToken ct, int limit = 25)
+    {
+        return SendDazBridgePayloadAsync(
+            new { action = "search_library", query, limit },
+            settings,
+            timeoutSeconds: 45,
+            ct);
+    }
+
+    public Task<LiveExecutionResult> ExecuteDazStructuredActionAsync(
+        Dictionary<string, object?> actionPayload,
+        AppSettings settings,
+        CancellationToken ct,
+        int timeoutSeconds = 60)
+    {
+        return SendDazBridgePayloadAsync(actionPayload, settings, timeoutSeconds, ct);
+    }
+
+    public Task<LiveExecutionResult> InspectBlenderSceneAsync(AppSettings settings, CancellationToken ct, int maxObjects = 60)
+    {
+        return SendTcpCommandAsync(settings.BlenderLivePort, new { cmd = "inspect_scene", maxObjects }, ct, timeoutMs: 20000);
+    }
+
+    public Task<LiveExecutionResult> ExecuteBlenderStructuredActionAsync(
+        Dictionary<string, object?> actionPayload,
+        AppSettings settings,
+        CancellationToken ct,
+        int timeoutMs = 120000)
+    {
+        var payload = new Dictionary<string, object?>(actionPayload, StringComparer.OrdinalIgnoreCase)
+        {
+            ["cmd"] = "action"
+        };
+        return SendTcpCommandAsync(settings.BlenderLivePort, payload, ct, timeoutMs);
+    }
+
+    public Task<LiveExecutionResult> InspectMaxSceneAsync(AppSettings settings, CancellationToken ct, int maxObjects = 60)
+    {
+        return SendTcpCommandAsync(settings.MaxLivePort, new { cmd = "inspect_scene", maxObjects }, ct, timeoutMs: 20000);
+    }
+
+    public Task<LiveExecutionResult> ExecuteMaxStructuredActionAsync(
+        Dictionary<string, object?> actionPayload,
+        AppSettings settings,
+        CancellationToken ct,
+        int timeoutMs = 120000)
+    {
+        var payload = new Dictionary<string, object?>(actionPayload, StringComparer.OrdinalIgnoreCase)
+        {
+            ["cmd"] = "action"
+        };
+        return SendTcpCommandAsync(settings.MaxLivePort, payload, ct, timeoutMs);
+    }
+
+    public Task<LiveExecutionResult> InspectModKitWorkspaceAsync(
+        AppSettings settings,
+        PipelineManifest? manifest,
+        string? fallbackFbxPath,
+        string? fallbackTexturesDir,
+        string? fallbackAssetName,
+        CancellationToken ct)
+    {
+        return Task.Run(() =>
+        {
+            ct.ThrowIfCancellationRequested();
+
+            var assetName = !string.IsNullOrWhiteSpace(manifest?.AssetName)
+                ? manifest.AssetName
+                : (string.IsNullOrWhiteSpace(fallbackAssetName) ? "ModKit_Asset" : fallbackAssetName.Trim());
+            var cleanAsset = SanitizeToken(assetName);
+            var fbxPath = !string.IsNullOrWhiteSpace(manifest?.FbxFilePath) ? manifest.FbxFilePath : (fallbackFbxPath ?? string.Empty);
+            var texDir = !string.IsNullOrWhiteSpace(manifest?.TexturesDir) ? manifest.TexturesDir : (fallbackTexturesDir ?? string.Empty);
+            var modKitProjectDir = Path.Combine(settings.ModKitProjectsDir, cleanAsset);
+            var stagedFbxPath = Path.Combine(modKitProjectDir, $"{cleanAsset}.fbx");
+
+            var fbxExists = !string.IsNullOrWhiteSpace(fbxPath) && File.Exists(fbxPath);
+            var fbxSizeKb = fbxExists ? Math.Round(new FileInfo(fbxPath).Length / 1024.0, 1) : 0.0;
+
+            var texExists = !string.IsNullOrWhiteSpace(texDir) && Directory.Exists(texDir);
+            var textureFiles = texExists
+                ? Directory.GetFiles(texDir, "*.*", SearchOption.TopDirectoryOnly)
+                    .Select(Path.GetFileName)
+                    .Where(n => !string.IsNullOrWhiteSpace(n))
+                    .Cast<string>()
+                    .Take(40)
+                    .ToList()
+                : [];
+
+            var hasDiffuseD = textureFiles.Any(t => Path.GetFileNameWithoutExtension(t).EndsWith("_D", StringComparison.OrdinalIgnoreCase));
+            var hasNormalN = textureFiles.Any(t => Path.GetFileNameWithoutExtension(t).EndsWith("_N", StringComparison.OrdinalIgnoreCase));
+            var hasOrm = textureFiles.Any(t => Path.GetFileNameWithoutExtension(t).EndsWith("_ORM", StringComparison.OrdinalIgnoreCase));
+            var hasMaskM = textureFiles.Any(t => Path.GetFileNameWithoutExtension(t).EndsWith("_M", StringComparison.OrdinalIgnoreCase));
+
+            var materialSlots = manifest?.MaterialSlots ?? [];
+            var invalidSlots = materialSlots.Where(s => !ValidSlotRegex().IsMatch(s)).ToList();
+            var unmappedBones = manifest?.UnmappedBones ?? [];
+
+            var issues = new List<string>();
+            if (!fbxExists)
+                issues.Add($"Рабочий FBX не найден ({(string.IsNullOrWhiteSpace(fbxPath) ? "путь не задан" : fbxPath)}).");
+            if (unmappedBones.Count > 0)
+                issues.Add($"Немаппированные кости ({unmappedBones.Count}): {string.Join(", ", unmappedBones.Take(15))}");
+            if (invalidSlots.Count > 0)
+                issues.Add($"Некорректные слоты материалов (пробелы/не-латиница): {string.Join(", ", invalidSlots)}");
+            if (!texExists || textureFiles.Count == 0)
+            {
+                issues.Add("Папка текстур пуста или не указана.");
+            }
+            else
+            {
+                if (!hasDiffuseD) issues.Add("Отсутствует BaseColor с суффиксом _D.");
+                if (!hasNormalN) issues.Add("Отсутствует DirectX Normal Map с суффиксом _N.");
+                if (!hasOrm) issues.Add("Отсутствует упакованная карта _ORM (AO/Roughness/Metallic).");
+            }
+
+            var reportObj = new
+            {
+                assetName,
+                assetType = manifest?.AssetType.ToString() ?? "Unknown",
+                direction = manifest?.Direction.ToString() ?? "ToModKit",
+                fbxPath,
+                fbxExists,
+                fbxSizeKb,
+                texturesDir = texDir,
+                texturesDirExists = texExists,
+                textureFiles,
+                ue5Pbr = new { hasDiffuseD, hasNormalN, hasOrm, hasMaskM },
+                materialSlots,
+                invalidMaterialSlots = invalidSlots,
+                unmappedBones,
+                modKitProjectDir,
+                modKitProjectDirExists = Directory.Exists(modKitProjectDir),
+                stagedFbxPath,
+                stagedFbxExists = File.Exists(stagedFbxPath),
+                issues
+            };
+
+            var summary = issues.Count == 0
+                ? $"inZOI ModKit QA [{cleanAsset}]: FBX={(fbxExists ? $"{fbxSizeKb} KB" : "нет")}, текстур={textureFiles.Count} (_D={hasDiffuseD}, _N={hasNormalN}, _ORM={hasOrm}), замечаний нет."
+                : $"inZOI ModKit QA [{cleanAsset}]: найдено замечаний ({issues.Count}): {string.Join(" | ", issues.Take(3))}";
+
+            return new LiveExecutionResult(true, summary, string.Empty, JsonSerializer.Serialize(reportObj, JsonOptions));
+        }, ct);
     }
 
     private static async Task<(bool Ok, string Detail)> PingTcpBridgeAsync(int port, CancellationToken ct)
@@ -99,9 +265,15 @@ public sealed class LiveBridgeService(IProcessRunner processRunner)
             }
 
             var parsed = JsonSerializer.Deserialize<BridgeWireResponse>(responseLine, JsonOptions);
-            return parsed is null
-                ? new LiveExecutionResult(false, string.Empty, "Некорректный JSON от Live Bridge.")
-                : new LiveExecutionResult(parsed.Ok, parsed.Output, parsed.Error);
+            if (parsed is null)
+            {
+                return new LiveExecutionResult(false, string.Empty, "Некорректный JSON от Live Bridge.");
+            }
+
+            var dataJson = parsed.Data.HasValue && parsed.Data.Value.ValueKind != JsonValueKind.Null
+                ? JsonSerializer.Serialize(parsed.Data.Value, JsonOptions)
+                : null;
+            return new LiveExecutionResult(parsed.Ok, parsed.Output, parsed.Error, dataJson);
         }
         catch (Exception ex)
         {
@@ -134,9 +306,10 @@ public sealed class LiveBridgeService(IProcessRunner processRunner)
             : (false, "Queue / CLI (daz_live_exec.dsa)");
     }
 
-    private async Task<LiveExecutionResult> ExecuteInDazLiveAsync(
-        string scriptCode,
+    private async Task<LiveExecutionResult> SendDazBridgePayloadAsync(
+        object commandPayload,
         AppSettings settings,
+        int timeoutSeconds,
         CancellationToken ct)
     {
         var bridgeDir = GetDazBridgeDir();
@@ -149,7 +322,9 @@ public sealed class LiveBridgeService(IProcessRunner processRunner)
             File.Delete(resPath);
         }
 
-        var payloadJson = JsonSerializer.Serialize(new { id = cmdId, code = scriptCode }, JsonOptions);
+        var rawDict = JsonSerializer.Deserialize<Dictionary<string, object?>>(JsonSerializer.Serialize(commandPayload)) ?? [];
+        rawDict["id"] = cmdId;
+        var payloadJson = JsonSerializer.Serialize(rawDict, JsonOptions);
         await File.WriteAllTextAsync(cmdPath, payloadJson, ct).ConfigureAwait(false);
 
         var (watchActive, _) = CheckDazWatchStatus();
@@ -169,18 +344,27 @@ public sealed class LiveBridgeService(IProcessRunner processRunner)
             }
         }
 
-        // Ждем ответа daz_result.json до 15 секунд
-        var deadline = DateTime.UtcNow.AddSeconds(15);
+        var deadline = DateTime.UtcNow.AddSeconds(Math.Max(15, timeoutSeconds));
         while (DateTime.UtcNow < deadline)
         {
             ct.ThrowIfCancellationRequested();
             if (File.Exists(resPath))
             {
-                var raw = await File.ReadAllTextAsync(resPath, ct).ConfigureAwait(false);
-                var parsed = JsonSerializer.Deserialize<BridgeWireResponse>(raw, JsonOptions);
-                if (parsed is not null)
+                try
                 {
-                    return new LiveExecutionResult(parsed.Ok, parsed.Output, parsed.Error);
+                    var raw = await File.ReadAllTextAsync(resPath, ct).ConfigureAwait(false);
+                    var parsed = JsonSerializer.Deserialize<BridgeWireResponse>(raw, JsonOptions);
+                    if (parsed is not null && (string.IsNullOrEmpty(parsed.Id) || parsed.Id == cmdId))
+                    {
+                        var dataJson = parsed.Data.HasValue && parsed.Data.Value.ValueKind != JsonValueKind.Null
+                            ? JsonSerializer.Serialize(parsed.Data.Value, JsonOptions)
+                            : null;
+                        return new LiveExecutionResult(parsed.Ok, parsed.Output, parsed.Error, dataJson);
+                    }
+                }
+                catch (IOException)
+                {
+                    // Файл еще дописывается DAZ Studio — подождем следующую итерацию
                 }
             }
             await Task.Delay(200, ct).ConfigureAwait(false);
@@ -189,6 +373,15 @@ public sealed class LiveBridgeService(IProcessRunner processRunner)
         return new LiveExecutionResult(
             false,
             string.Empty,
-            "Таймаут ожидания ответа от DAZ Studio (запустите Scripts/daz_live_exec.dsa в открытом окне DAZ).");
+            $"Таймаут ожидания ответа от DAZ Studio ({timeoutSeconds} с). Запустите Scripts/daz_live_exec.dsa в открытом окне DAZ.");
     }
+
+    private static string SanitizeToken(string raw)
+    {
+        var cleaned = Regex.Replace(raw.Trim(), @"[^A-Za-z0-9_\-]+", "_");
+        return string.IsNullOrWhiteSpace(cleaned) ? "ModKit_Asset" : cleaned;
+    }
+
+    [GeneratedRegex(@"^[A-Za-z0-9_]+$")]
+    private static partial Regex ValidSlotRegex();
 }

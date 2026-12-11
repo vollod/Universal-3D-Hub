@@ -33,6 +33,8 @@ public sealed class AppSettings
     // Настройки скелета и скиннинга
     public bool ForceMergeTwistToParent { get; set; } = false;
     public bool PreservePectoralBones { get; set; } = false;
+    public bool ExportAnatomicalMeshes { get; set; } = false;
+    public bool ExportMorphs { get; set; } = false;
     public int MaxBoneInfluencesPerVertex { get; set; } = 4;
     public int TargetAnimationFps { get; set; } = 30;
     public bool AutoConvertTexturesToUe5Pbr { get; set; } = true;
@@ -89,9 +91,15 @@ public sealed class AppSettings
 
         var targetDocsDir = Path.Combine(WorkspaceRoot, "Docs");
         Directory.CreateDirectory(targetDocsDir);
-        foreach (var srcFile in Directory.GetFiles(bundledDocsDir, "*.*", SearchOption.TopDirectoryOnly))
+        foreach (var srcFile in Directory.GetFiles(bundledDocsDir, "*.*", SearchOption.AllDirectories))
         {
-            var destFile = Path.Combine(targetDocsDir, Path.GetFileName(srcFile));
+            var relPath = Path.GetRelativePath(bundledDocsDir, srcFile);
+            var destFile = Path.Combine(targetDocsDir, relPath);
+            var destParent = Path.GetDirectoryName(destFile);
+            if (!string.IsNullOrWhiteSpace(destParent))
+            {
+                Directory.CreateDirectory(destParent);
+            }
             if (!File.Exists(destFile))
             {
                 File.Copy(srcFile, destFile, overwrite: false);

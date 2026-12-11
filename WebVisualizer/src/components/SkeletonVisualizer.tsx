@@ -135,7 +135,7 @@ export function SkeletonVisualizer({
             Проекция скелетов в единой системе (Z-Up)
           </h2>
           <p className="text-xs text-slate-500 mt-0.5">
-            DAZ G8F переведен поворотом Rx(+90°) к системе координат InzoiBase · Кликните по суставу для сравнения
+            DAZ {mapping.sourceSkeleton} переведен поворотом Rx(+90°) к системе координат InzoiBase · Кликните по суставу для сравнения
           </p>
         </div>
 
@@ -219,7 +219,7 @@ export function SkeletonVisualizer({
             viewBox="0 0 420 480"
             className="w-full max-w-[420px] h-[440px]"
             role="img"
-            aria-label="Сравнение скелетов Genesis8Female и InzoiBase"
+            aria-label={`Сравнение скелетов ${mapping.sourceSkeleton} и InzoiBase`}
           >
             {/* Floor & height guides */}
             <line x1="20" y1="460" x2="400" y2="460" stroke="#CBD5E1" strokeWidth="1" />
@@ -272,7 +272,7 @@ export function SkeletonVisualizer({
             <div className="flex items-center gap-6 text-xs text-slate-600">
               <span className="flex items-center gap-2">
                 <span className="inline-block w-3 h-0.5 bg-blue-600" />
-                Genesis8Female (после Rx +90°)
+                {mapping.sourceSkeleton} (после Rx +90°)
               </span>
               <span className="flex items-center gap-2">
                 <span className="inline-block w-3 h-0.5 bg-amber-600" />
@@ -282,7 +282,7 @@ export function SkeletonVisualizer({
 
             <div>
               <h3 className="text-xs font-semibold text-slate-900 mb-2">
-                Расхождение исходной A-позы (DAZ → ModKit)
+                Расхождение исходной позы ({mapping.referencePoseDelta.dazPose} → {mapping.referencePoseDelta.inzoiPose})
               </h3>
               <dl className="divide-y divide-slate-100 border border-slate-200 rounded-md text-xs">
                 <div className="flex items-center justify-between px-3 py-2">
@@ -312,7 +312,9 @@ export function SkeletonVisualizer({
                 <div className="flex items-center justify-between px-3 py-2">
                   <dt className="text-slate-600">Масштаб по высоте головы</dt>
                   <dd className="font-mono tabular-nums text-slate-900">
-                    ×{mapping.coordinateSystem.uniformHeightScaleToModKit} (162.55 → 153.45 см)
+                    ×{mapping.coordinateSystem.uniformHeightScaleToModKit} (
+                    {mapping.coordinateSystem.daz.headHeightCm ?? '—'} →{' '}
+                    {mapping.coordinateSystem.inzoi.headHeightCm} см)
                   </dd>
                 </div>
               </dl>
@@ -355,9 +357,19 @@ export function SkeletonVisualizer({
           </div>
 
           <div className="text-xs text-slate-500 border-t border-slate-200 pt-3">
-            Корень в анимации: DAZ <code className="font-mono text-slate-800">hip</code> ↔ InzoiBase{' '}
-            <code className="font-mono text-slate-800">pelvis</code> (под узлом{' '}
-            <code className="font-mono text-slate-800">root</code> в 0,0,0).
+            Корень в анимации: DAZ{' '}
+            <code className="font-mono text-slate-800">
+              {mapping.animationRootMapping.dazRootMotionBone}
+            </code>{' '}
+            ↔ InzoiBase{' '}
+            <code className="font-mono text-slate-800">
+              {mapping.animationRootMapping.inzoiPelvisBone}
+            </code>{' '}
+            (под узлом{' '}
+            <code className="font-mono text-slate-800">
+              {mapping.animationRootMapping.inzoiRootBone}
+            </code>{' '}
+            в 0,0,0).
           </div>
         </div>
       </div>

@@ -27,38 +27,71 @@ type ActiveTab =
   | 'json'
   | 'files';
 
-const mappingData = mappingDataRaw as BoneMappingData;
+const mappingData = mappingDataRaw as unknown as BoneMappingData;
+
+const PROFILE_SPEC_URLS: Record<string, string> = {
+  Genesis1Female: '/assets/aistudio/daz_Female_spec_f37ec455.json',
+  Genesis1Male: '/assets/aistudio/daz_Male_spec_c63005de.json',
+  Genesis2Female: '/assets/aistudio/daz_g2_Female_spec_1d232222.json',
+  Genesis2Male: '/assets/aistudio/daz_g2_Male_spec_6682af0a.json',
+  Genesis3Female: '/assets/aistudio/daz_g3_Female_spec_c40da837.json',
+  Genesis3Male: '/assets/aistudio/daz_g3_Male_spec_5248f06e.json',
+  Genesis8Female: '/assets/aistudio/daz_g8_Female_spec_e527de57.json',
+  Genesis8Male: '/assets/aistudio/daz_g8_Male_spec_54330296.json',
+  Genesis9: '/assets/aistudio/daz_g9_spec_7a56a778.json',
+};
 
 export default function App() {
+  const profileKeys = useMemo(
+    () => Object.keys(mappingData.profiles ?? { Genesis8Female: mappingData }),
+    []
+  );
+  const [selectedProfileKey, setSelectedProfileKey] = useState<string>('Genesis8Female');
+  const activeProfile: BoneMappingData = useMemo(() => {
+    const prof = mappingData.profiles?.[selectedProfileKey];
+    return prof ? { ...mappingData, ...prof } : mappingData;
+  }, [selectedProfileKey]);
+
   const [activeTab, setActiveTab] = useState<ActiveTab>('overview');
   const [dazSpec, setDazSpec] = useState<RawSkeletonSpec | null>(null);
   const [inzoiSpec, setInzoiSpec] = useState<RawSkeletonSpec | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [selectedPair, setSelectedPair] = useState<PrimaryPair | null>(
-    mappingData.primaryPairs[11] ?? mappingData.primaryPairs[0] ?? null
+    activeProfile.primaryPairs[11] ?? activeProfile.primaryPairs[0] ?? null
   );
   const [zipLoading, setZipLoading] = useState(false);
 
   const projectFiles = useMemo(() => getProjectFiles(), []);
 
   useEffect(() => {
+    setSelectedPair(activeProfile.primaryPairs[0] ?? null);
+  }, [activeProfile]);
+
+  useEffect(() => {
     let cancelled = false;
     async function loadSpecs() {
       try {
+        const dazUrl =
+          PROFILE_SPEC_URLS[selectedProfileKey] ??
+          '/assets/aistudio/daz_g8_spec_45a899cf.json';
         const [dazRes, inzRes] = await Promise.all([
-          fetch('/assets/aistudio/daz_g8_spec_45a899cf.json'),
-          fetch('/assets/aistudio/inzoi_skeleton_spec_b9439821.json'),
+          fetch(dazUrl),
+          inzoiSpec ? Promise.resolve(null) : fetch('/assets/aistudio/inzoi_skeleton_spec_b9439821.json'),
         ]);
-        if (!dazRes.ok || !inzRes.ok) {
+        if (!dazRes.ok || (inzRes && !inzRes.ok)) {
           throw new Error('Не удалось загрузить эталонные спецификации скелетов.');
         }
-        const [dazJson, inzJson] = (await Promise.all([
-          dazRes.json(),
-          inzRes.json(),
-        ])) as [RawSkeletonSpec, RawSkeletonSpec];
+        const dazJson = (await dazRes.json()) as RawSkeletonSpec;
+        const inzJson = inzRes
+          ? ((await inzRes.json()) as RawSkeletonSpec)
+          : inzoiSpec;
         if (!cancelled) {
-          setDazSpec(dazJson);
-          setInzoiSpec(inzJson);
+          // Убираем дубликаты под-фигур (.001+) для чистой проекции базового скелета
+          setDazSpec({
+            ...dazJson,
+            bones: dazJson.bones.filter((b) => !/\.\d{3}$/.test(b.name)),
+          });
+          if (inzJson) setInzoiSpec(inzJson);
         }
       } catch (err) {
         if (!cancelled) {
@@ -72,7 +105,7 @@ export default function App() {
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [selectedProfileKey]);
 
   const formattedJson = useMemo(
     () => JSON.stringify(mappingData, null, 2),
@@ -89,21 +122,21 @@ export default function App() {
     {
       id: 'primary',
       label: 'Прямые пары 1:1',
-      count: String(mappingData.primaryPairs.length),
+      count: String(activeProfile.primaryPairs.length),
       icon: ArrowLeftRight,
     },
     {
       id: 'toModKit',
       label: 'Слияние ToModKit',
-      count: String(Object.keys(mappingData.toModKit.weightMergeRules).length),
+      count: String(Object.keys(activeProfile.toModKit.weightMergeRules).length),
       icon: GitMerge,
     },
     {
       id: 'toDaz',
       label: 'Слияние ToDaz',
       count: String(
-        Object.keys(mappingData.toDaz.weightMergeRules).length +
-          mappingData.toDaz.nonDeformingUtilityBones.length
+        Object.keys(activeProfile.toDaz.weightMergeRules).length +
+          activeProfile.toDaz.nonDeformingUtilityBones.length
       ),
       icon: Layers,
     },
@@ -135,7 +168,7 @@ export default function App() {
             Universal 3D Hub
           </div>
           <div className="text-xs text-slate-500 mt-0.5">
-            Этапы 1–4 · Контракт + WPF + Бриджи + 3D-Копилот
+            Контракт v{mappingData.schemaVersion} · G1–G9 + WPF + Бриджи
           </div>
         </div>
 
@@ -174,15 +207,15 @@ export default function App() {
 
         <div className="hidden lg:block mt-auto p-4 border-t border-slate-200 text-xs text-slate-500 space-y-2">
           <div className="flex items-center justify-between">
-            <span>Genesis8Female</span>
+            <span>{activeProfile.sourceSkeleton}</span>
             <span className="font-mono tabular-nums text-slate-900">
-              {mappingData.sourceBoneCount} костей
+              {activeProfile.sourceBoneCount} костей
             </span>
           </div>
           <div className="flex items-center justify-between">
             <span>InzoiBase</span>
             <span className="font-mono tabular-nums text-slate-900">
-              {mappingData.targetBoneCount} костей
+              {activeProfile.targetBoneCount} костей
             </span>
           </div>
           <div className="flex items-center justify-between">
@@ -198,10 +231,22 @@ export default function App() {
       <div className="flex-1 min-w-0 flex flex-col">
         <header className="bg-white border-b border-slate-200 px-6 py-3.5 flex flex-wrap items-center justify-between gap-4">
           <div className="text-xs text-slate-500 flex items-center gap-2 min-w-0">
-            <span className="whitespace-nowrap">Этапы 1–4</span>
+            <span className="whitespace-nowrap">Профиль:</span>
+            <select
+              value={selectedProfileKey}
+              onChange={(e) => setSelectedProfileKey(e.target.value)}
+              aria-label="Выбор поколения скелета DAZ"
+              className="px-2.5 py-1 text-xs font-semibold text-slate-900 bg-white border border-slate-200 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500"
+            >
+              {profileKeys.map((k) => (
+                <option key={k} value={k}>
+                  {mappingData.profiles?.[k]?.displayName ?? k}
+                </option>
+              ))}
+            </select>
             <span aria-hidden="true">/</span>
             <span className="font-semibold text-slate-900 truncate">
-              Genesis8Female ↔ InzoiBase · Universal3DHub + Live Bridges + AI Copilot
+              {activeProfile.sourceSkeleton} ↔ InzoiBase
             </span>
           </div>
 
@@ -232,37 +277,37 @@ export default function App() {
             <div className="bg-white border border-slate-200 rounded-lg p-4">
               <div className="text-xs text-slate-500">Прямые пары 1:1</div>
               <div className="text-2xl font-semibold font-mono tabular-nums text-slate-900 mt-1">
-                {mappingData.primaryPairs.length}
+                {activeProfile.primaryPairs.length}
               </div>
               <div className="text-xs text-slate-500 mt-1">
-                Двусторонний маппинг
+                {activeProfile.referencePoseDelta.dazPose} → {activeProfile.referencePoseDelta.inzoiPose}
               </div>
             </div>
             <div className="bg-white border border-slate-200 rounded-lg p-4">
               <div className="text-xs text-slate-500">ToModKit слияние</div>
               <div className="text-2xl font-semibold font-mono tabular-nums text-slate-900 mt-1">
-                {Object.keys(mappingData.toModKit.weightMergeRules).length}
+                {Object.keys(activeProfile.toModKit.weightMergeRules).length}
               </div>
               <div className="text-xs text-slate-500 mt-1">
-                hip, грудь (spine_05), плюсна, 77 лицевых
+                hip, грудь, стопа, лицо → head/pelvis
               </div>
             </div>
             <div className="bg-white border border-slate-200 rounded-lg p-4">
               <div className="text-xs text-slate-500">ToDaz свертка</div>
               <div className="text-2xl font-semibold font-mono tabular-nums text-slate-900 mt-1">
-                {Object.keys(mappingData.toDaz.weightMergeRules).length}
+                {Object.keys(activeProfile.toDaz.weightMergeRules).length}
               </div>
               <div className="text-xs text-slate-500 mt-1">
-                + {mappingData.toDaz.nonDeformingUtilityBones.length} IK/Interaction костей
+                + {activeProfile.toDaz.nonDeformingUtilityBones.length} IK/Interaction костей
               </div>
             </div>
             <div className="bg-white border border-slate-200 rounded-lg p-4">
               <div className="text-xs text-slate-500">Лимит влияний UE5</div>
               <div className="text-2xl font-semibold font-mono tabular-nums text-slate-900 mt-1">
-                {mappingData.toModKit.maxBoneInfluencesPerVertex}
+                {activeProfile.toModKit.maxBoneInfluencesPerVertex}
               </div>
               <div className="text-xs text-slate-500 mt-1">
-                кости / вершину (Normalize All)
+                масштаб ×{activeProfile.coordinateSystem.uniformHeightScaleToModKit}
               </div>
             </div>
           </div>
@@ -275,47 +320,51 @@ export default function App() {
                 </div>
               ) : !dazSpec || !inzoiSpec ? (
                 <div className="bg-white border border-slate-200 rounded-lg p-8 text-xs text-slate-500">
-                  Загрузка эталонных координат костей (170 + 363)…
+                  Загрузка эталонных координат костей…
                 </div>
               ) : (
                 <SkeletonVisualizer
                   dazSpec={dazSpec}
                   inzoiSpec={inzoiSpec}
-                  mapping={mappingData}
+                  mapping={activeProfile}
                   selectedPair={selectedPair}
                   onSelectPair={setSelectedPair}
                 />
               )}
 
               <PrimaryMappingTable
-                pairs={mappingData.primaryPairs}
+                pairs={activeProfile.primaryPairs}
                 selectedPair={selectedPair}
                 onSelectPair={setSelectedPair}
+                sourceLabel={activeProfile.sourceSkeleton}
               />
             </div>
           )}
 
           {activeTab === 'primary' && (
             <PrimaryMappingTable
-              pairs={mappingData.primaryPairs}
+              pairs={activeProfile.primaryPairs}
               selectedPair={selectedPair}
               onSelectPair={setSelectedPair}
+              sourceLabel={activeProfile.sourceSkeleton}
             />
           )}
 
           {activeTab === 'toModKit' && (
             <MergeRulesTable
               direction="ToModKit"
-              rules={mappingData.toModKit.weightMergeRules}
+              rules={activeProfile.toModKit.weightMergeRules}
+              sourceLabel={activeProfile.sourceSkeleton}
             />
           )}
 
           {activeTab === 'toDaz' && (
             <MergeRulesTable
               direction="ToDaz"
-              rules={mappingData.toDaz.weightMergeRules}
-              utilityBones={mappingData.toDaz.nonDeformingUtilityBones}
-              utilityFallback={mappingData.toDaz.utilityBoneFallback}
+              rules={activeProfile.toDaz.weightMergeRules}
+              utilityBones={activeProfile.toDaz.nonDeformingUtilityBones}
+              utilityFallback={activeProfile.toDaz.utilityBoneFallback}
+              sourceLabel={activeProfile.sourceSkeleton}
             />
           )}
 
@@ -332,7 +381,7 @@ export default function App() {
           {activeTab === 'json' && (
             <SpecViewer
               title="Двусторонний маппинг костей (bone_mapping.json)"
-              subtitle="170 костей Genesis8Female ↔ 363 кости InzoiBase · 100% покрытие"
+              subtitle={`v${mappingData.schemaVersion} · ${profileKeys.length} профилей G1–G9 ↔ 363 кости InzoiBase · 100% покрытие`}
               filename="bone_mapping.json"
               mimeType="application/json;charset=utf-8"
               content={formattedJson}

@@ -96,10 +96,14 @@
         "anatomical"
     ];
 
-    function matchesExtraAccessoryName(sName) {
+    function matchesExtraAccessoryName(sName, bHideAnatomical) {
         var sLower = String(sName || "").toLowerCase();
         for (var i = 0; i < EXTRA_MESH_PATTERNS.length; i++) {
-            if (sLower.indexOf(EXTRA_MESH_PATTERNS[i]) !== -1) {
+            var sPat = EXTRA_MESH_PATTERNS[i];
+            if (!bHideAnatomical && (sPat === "genitalia" || sPat === "anatomical")) {
+                continue;
+            }
+            if (sLower.indexOf(sPat) !== -1) {
                 return true;
             }
         }
@@ -115,22 +119,33 @@
         }
     }
 
-    function prepareSceneForCleanExport(sAssetType) {
+    function prepareSceneForCleanExport(sAssetType, bExportAnatomical) {
         var aStateBackups = [];
         var oPrimary = Scene.getPrimarySelection();
 
-        // Если ничего не выделено вручную — пытаемся найти корневую фигуру Genesis 8 или первый узел с геометрией
+        // Если ничего не выделено вручную — ищем корневую фигуру Genesis 1/2/3/8/9 (без родителя)
         if (!oPrimary) {
             var nNodes = Scene.getNumNodes();
+            var oFallback = null;
             for (var i = 0; i < nNodes; i++) {
                 var oNode = Scene.getNode(i);
                 var sLabel = String(oNode.getLabel() || oNode.getName() || "").toLowerCase();
                 if (sLabel.indexOf("genesis") !== -1 || oNode.inherits("DzSkeleton")) {
-                    oPrimary = oNode;
-                    Scene.selectAllNodes(false);
-                    oPrimary.select(true);
-                    break;
+                    if (!oNode.getNodeParent()) {
+                        oPrimary = oNode;
+                        break;
+                    }
+                    if (!oFallback) {
+                        oFallback = oNode;
+                    }
                 }
+            }
+            if (!oPrimary) {
+                oPrimary = oFallback;
+            }
+            if (oPrimary) {
+                Scene.selectAllNodes(false);
+                oPrimary.select(true);
             }
         }
 
@@ -138,8 +153,9 @@
             return aStateBackups;
         }
 
-        // Отключаем лишние дочерние меши (ресницы, брови, слезы) для Clothing / Character / Animation
+        // Отключаем лишние дочерние меши (ресницы, брови, слезы; опционально гениталии)
         var bFilterExtras = (sAssetType !== "StaticProp");
+        var bHideAnatomical = !bExportAnatomical;
         var aSubtree = [];
         collectSubtreeNodes(oPrimary, aSubtree);
 
@@ -150,7 +166,7 @@
             var sName = String(oChild.getName() || "");
             var sLabel = String(oChild.getLabel() || "");
 
-            if (bFilterExtras && (matchesExtraAccessoryName(sName) || matchesExtraAccessoryName(sLabel))) {
+            if (bFilterExtras && (matchesExtraAccessoryName(sName, bHideAnatomical) || matchesExtraAccessoryName(sLabel, bHideAnatomical))) {
                 aStateBackups.push({
                     node: oChild,
                     wasVisible: oChild.isVisible()
@@ -237,7 +253,7 @@
     // -------------------------------------------------------------------------
     // Экспорт и импорт FBX (строго по api_examples_ref.txt)
     // -------------------------------------------------------------------------
-    function exportToFbx(sOutputPath, bIncludeAnimation) {
+    function exportToFbx(sOutputPath, bIncludeAnimation, bExportMorphs) {
         var oExportMgr = App.getExportMgr();
         var oExporter = oExportMgr.findExporterByClassName("DzFbxExporter");
         if (!oExporter) {
@@ -253,7 +269,7 @@
         oSettings.setBoolValue("doLights", false);
         oSettings.setBoolValue("doCameras", false);
         oSettings.setBoolValue("doAnims", bIncludeAnimation); // Анимация (true/false)
-        oSettings.setBoolValue("doMorphs", false);            // Отключаем тяжелые морфы
+        oSettings.setBoolValue("doMorphs", Boolean(bExportMorphs)); // Shape Keys по флагу из Настроек
         oSettings.setBoolValue("doEmbed", false);             // Не вшивать текстуры в FBX
         oSettings.setBoolValue("doCollectTextures", true);    // Собрать текстуры в папку .fbm
         oSettings.setBoolValue("doMergeClothing", false);     // Не сливать одежду с телом
@@ -324,11 +340,15 @@
 
         // Режим export
         var bIncludeAnim = (oManifest.assetType === "Animation");
-        var aBackups = prepareSceneForCleanExport(String(oManifest.assetType || "Clothing"));
+        var oRigOpts = oManifest.riggingOptions || {};
+        var bExportAnatomical = Boolean(oRigOpts.exportAnatomicalMeshes);
+        var bExportMorphs = Boolean(oRigOpts.exportMorphs);
+        var aBackups = prepareSceneForCleanExport(String(oManifest.assetType || "Clothing"), bExportAnatomical);
         var bExpOk = false;
         try {
-            print("[daz_bridge] Экспорт выделенного объекта в FBX: " + sFbxPath);
-            bExpOk = exportToFbx(sFbxPath, bIncludeAnim);
+            print("[daz_bridge] Экспорт выделенного объекта в FBX: " + sFbxPath +
+                  " (Anatomical=" + bExportAnatomical + ", Morphs=" + bExportMorphs + ")");
+            bExpOk = exportToFbx(sFbxPath, bIncludeAnim, bExportMorphs);
         } finally {
             restoreSceneState(aBackups);
         }

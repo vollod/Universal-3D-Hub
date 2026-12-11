@@ -1,5 +1,5 @@
 """
-Universal 3D Hub — Live Command Listener for Autodesk 3ds Max 2024+ (Этап 4)
+Universal 3D Hub — Live Command Listener for Autodesk 3ds Max 2024+ (Этап 4+)
 
 Запуск в уже открытом 3ds Max:
   Scripting -> Run Script... -> Scripts/max_live_listener.py
@@ -7,17 +7,17 @@ Universal 3D Hub — Live Command Listener for Autodesk 3ds Max 2024+ (Этап 
 
 Возможности:
   - Слушает TCP JSON-команды на 127.0.0.1:17347.
-  - Диспетчеризирует выполнение pymxs-скриптов в главный Qt-поток через QTimer.
+  - Поддерживает ping, inspect_scene, атомарные action и произвольный exec в главном Qt-потоке.
   - Автоматически оборачивает выполнение в pymxs.undo(True, "Universal3DHub AI").
 """
 
 import contextlib
 import io
 import json
+import os
 import queue
 import socket
 import threading
-import time
 import traceback
 
 import pymxs
@@ -38,6 +38,178 @@ _running = False
 _qt_timer = None
 
 
+def _inspect_scene(payload: dict) -> dict:
+    max_objects = int(payload.get("maxObjects", 60))
+    all_objects = list(rt.objects)
+    objects_info = []
+    skin_issues = []
+
+    for obj in all_objects[:max_objects]:
+        mods = []
+        skin_info = None
+        with contextlib.suppress(Exception):
+            for m in obj.modifiers:
+                mod_name = str(m.name)
+                mods.append(mod_name)
+                if str(rt.classOf(m)) == "Skin":
+                    bone_count = 0
+                    bone_limit = 0
+                    sample_bones = []
+                    with contextlib.suppress(Exception):
+                        bone_limit = int(m.bone_Limit)
+                    with contextlib.suppress(Exception):
+                        bone_count = int(rt.skinOps.GetNumberBones(m))
+                        for b_idx in range(1, min(bone_count, 35) + 1):
+                            sample_bones.append(str(rt.skinOps.GetBoneName(m, b_idx, 1)))
+                    skin_info = {
+                        "boneCount": bone_count,
+                        "boneLimit": bone_limit,
+                        "sampleBones": sample_bones,
+                    }
+                    if bone_limit == 0 or bone_limit > 4:
+                        skin_issues.append(f"{obj.name}(bone_Limit={bone_limit})")
+
+        num_verts = 0
+        num_faces = 0
+        with contextlib.suppress(Exception):
+            if rt.superClassOf(obj) == rt.GeometryClass:
+                num_verts = int(rt.getNumVerts(obj.mesh))
+                num_faces = int(rt.getNumFaces(obj.mesh))
+
+        pos = [0.0, 0.0, 0.0]
+        with contextlib.suppress(Exception):
+            pos = [round(float(obj.pos.x), 3), round(float(obj.pos.y), 3), round(float(obj.pos.z), 3)]
+
+        entry = {
+            "name": str(obj.name),
+            "className": str(rt.classOf(obj)),
+            "superClass": str(rt.superClassOf(obj)),
+            "parent": str(obj.parent.name) if obj.parent else None,
+            "hidden": bool(obj.isHidden),
+            "position": pos,
+            "numVerts": num_verts,
+            "numFaces": num_faces,
+            "material": str(obj.material.name) if obj.material else None,
+            "modifiers": mods,
+        }
+        if skin_info is not None:
+            entry["skin"] = skin_info
+
+        objects_info.append(entry)
+
+    sel_names = [str(o.name) for o in list(rt.selection)[:20]]
+    data = {
+        "maxVersion": str(rt.maxVersion()[0]),
+        "systemUnitType": str(rt.units.SystemType),
+        "systemUnitScale": float(rt.units.SystemScale),
+        "fps": int(rt.frameRate),
+        "selection": sel_names,
+        "totalObjects": len(all_objects),
+        "skinLimitWarnings": skin_issues,
+        "objects": objects_info,
+    }
+
+    summary = f"3ds Max: объектов={len(all_objects)}, выделено={len(sel_names)}"
+    if skin_issues:
+        summary += f", Skin bone_Limit > 4: {', '.join(skin_issues)}"
+
+    return {"ok": True, "output": summary, "error": "", "data": data}
+
+
+def _resolve_target_nodes(target_name: str | None) -> list:
+    if target_name:
+        node = rt.getNodeByName(target_name)
+        return [node] if node is not None else []
+    sel = list(rt.selection)
+    return sel if sel else list(rt.objects)
+
+
+def _run_structured_action(payload: dict) -> dict:
+    action = str(payload.get("action", "")).strip().lower()
+    if not action:
+        return {"ok": False, "output": "", "error": "Не указано поле action."}
+
+    with pymxs.undo(True, f"Universal3DHub: {action}"):
+        if action == "set_skin_bone_limit":
+            limit = int(payload.get("limit", 4))
+            nodes = _resolve_target_nodes(payload.get("target"))
+            updated = []
+            for obj in nodes:
+                with contextlib.suppress(Exception):
+                    for m in obj.modifiers:
+                        if str(rt.classOf(m)) == "Skin":
+                            m.bone_Limit = limit
+                            updated.append(str(obj.name))
+            rt.redrawViews()
+            if not updated:
+                return {"ok": False, "output": "", "error": "Модификатор Skin не найден на целевых объектах."}
+            return {
+                "ok": True,
+                "output": f"Skin.bone_Limit = {limit} установлен на: {', '.join(updated)}",
+                "error": "",
+                "data": {"updated": updated, "limit": limit},
+            }
+
+        if action == "reset_xform_and_pivot":
+            nodes = _resolve_target_nodes(payload.get("target"))
+            reset_names = []
+            for obj in nodes:
+                if rt.superClassOf(obj) != rt.GeometryClass:
+                    continue
+                rt.ResetXForm(obj)
+                rt.collapseStack(obj)
+                obj.pivot = rt.Point3(0.0, 0.0, 0.0)
+                reset_names.append(str(obj.name))
+            rt.redrawViews()
+            return {
+                "ok": True,
+                "output": f"ResetXForm + Pivot(0,0,0) выполнен для: {', '.join(reset_names) or 'нет Geometry-узлов'}",
+                "error": "",
+                "data": {"resetObjects": reset_names},
+            }
+
+        if action == "import_fbx":
+            fbx_path = str(payload.get("path", "")).strip()
+            if not fbx_path or not os.path.exists(fbx_path):
+                return {"ok": False, "output": "", "error": f"FBX-файл не найден: {fbx_path}"}
+
+            rt.FBXImporterSetParam("ScaleFactor", 1.0)
+            rt.FBXImporterSetParam("ConvertUnit", "cm")
+            rt.FBXImporterSetParam("UpAxis", "Z")
+            rt.importFile(fbx_path, rt.name("noPrompt"))
+            rt.redrawViews()
+            return {
+                "ok": True,
+                "output": f"FBX импортирован в 3ds Max: {fbx_path}",
+                "error": "",
+                "data": {"importedPath": fbx_path, "totalObjects": len(rt.objects)},
+            }
+
+        if action == "export_fbx":
+            fbx_path = str(payload.get("path", "")).strip()
+            if not fbx_path:
+                return {"ok": False, "output": "", "error": "Не указан путь экспорта (path)."}
+
+            os.makedirs(os.path.dirname(os.path.abspath(fbx_path)), exist_ok=True)
+            rt.FBXExporterSetParam("ASCII", False)
+            rt.FBXExporterSetParam("ScaleFactor", 1.0)
+            rt.FBXExporterSetParam("ConvertUnit", "cm")
+            rt.FBXExporterSetParam("UpAxis", "Z")
+            rt.FBXExporterSetParam("Skin", True)
+            rt.FBXExporterSetParam("SmoothingGroups", True)
+            rt.FBXExporterSetParam("Animation", True)
+            selected_only = bool(payload.get("selectedOnly", False))
+            rt.exportFile(fbx_path, rt.name("noPrompt"), selectedOnly=selected_only)
+            return {
+                "ok": True,
+                "output": f"FBX экспортирован из 3ds Max: {fbx_path}",
+                "error": "",
+                "data": {"exportedPath": fbx_path},
+            }
+
+    return {"ok": False, "output": "", "error": f"Неизвестное действие 3ds Max: {action}"}
+
+
 def _execute_max_command(payload: dict) -> dict:
     cmd = str(payload.get("cmd", "ping")).strip().lower()
     if cmd == "ping":
@@ -51,6 +223,12 @@ def _execute_max_command(payload: dict) -> dict:
             "output": f"3ds Max готов (объектов: {len(rt.objects)}, выделено: {sel_count}).",
             "error": "",
         }
+
+    if cmd == "inspect_scene":
+        return _inspect_scene(payload)
+
+    if cmd == "action":
+        return _run_structured_action(payload)
 
     if cmd != "exec":
         return {"ok": False, "output": "", "error": f"Неизвестная команда: {cmd}"}
@@ -70,7 +248,6 @@ def _execute_max_command(payload: dict) -> dict:
     ok = True
     error_text = ""
     try:
-        # Гарантируем создание шага Undo в стеке 3ds Max перед выполнением скрипта от ИИ
         with pymxs.undo(True, "Universal3DHub AI Command"):
             with contextlib.redirect_stdout(stdout_buf), contextlib.redirect_stderr(stderr_buf):
                 exec(compile(code, "<universal3d_hub_max_ai>", "exec"), exec_globals)

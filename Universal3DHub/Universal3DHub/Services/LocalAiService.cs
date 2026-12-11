@@ -3,11 +3,12 @@ using System.Net.Http;
 using System.Net.Http.Headers;
 using System.Text;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using Universal3DHub.Models;
 
 namespace Universal3DHub.Services;
 
-public sealed class LocalAiService : IDisposable
+public sealed partial class LocalAiService : IDisposable
 {
     private static readonly JsonSerializerOptions JsonOptions = new()
     {
@@ -147,7 +148,7 @@ public sealed class LocalAiService : IDisposable
             new() { Role = "system", Content = systemPrompt }
         };
 
-        foreach (var msg in history.TakeLast(12))
+        foreach (var msg in history.TakeLast(10))
         {
             if (msg.IsUser && msg.HasScreenshot)
             {
@@ -164,7 +165,8 @@ public sealed class LocalAiService : IDisposable
             }
             else
             {
-                messages.Add(new OpenAiMessage { Role = msg.Role, Content = msg.RawText });
+                var cleanText = msg.IsUser ? msg.RawText : StripThinkBlocks(msg.RawText);
+                messages.Add(new OpenAiMessage { Role = msg.Role, Content = cleanText });
             }
         }
 
@@ -273,9 +275,26 @@ public sealed class LocalAiService : IDisposable
         }
     }
 
+    public static string StripThinkBlocks(string rawText)
+    {
+        if (string.IsNullOrWhiteSpace(rawText))
+        {
+            return string.Empty;
+        }
+
+        var withoutClosed = ThinkBlockRegex().Replace(rawText, string.Empty).Trim();
+        var unclosedStart = withoutClosed.IndexOf("<think>", StringComparison.OrdinalIgnoreCase);
+        if (unclosedStart >= 0)
+        {
+            withoutClosed = withoutClosed[..unclosedStart].Trim();
+        }
+
+        return string.IsNullOrWhiteSpace(withoutClosed) ? rawText.Trim() : withoutClosed;
+    }
+
     public static LocalAiResponse ParseStrictAiJson(string rawAssistantText)
     {
-        var cleaned = rawAssistantText.Trim();
+        var cleaned = StripThinkBlocks(rawAssistantText);
         if (cleaned.StartsWith("```", StringComparison.Ordinal))
         {
             var firstNewLine = cleaned.IndexOf('\n');
@@ -322,7 +341,7 @@ public sealed class LocalAiService : IDisposable
     private static string BuildSystemPrompt()
     {
         return """
-               You are an expert Technical 3D Artist & Rigging Engineer for DAZ Studio (Genesis 8, Y-Up), Blender 4.x (bpy, Z-Up), 3ds Max 2024 (pymxs, Z-Up), and inZOI ModKit (Unreal Engine 5, Z-Up, root at 0,0,0, max 4 bone influences per vertex).
+               You are an expert Technical 3D Artist & Rigging Engineer for DAZ Studio (Genesis 1/2/3/8/9, Y-Up), Blender 4.x/5.x (bpy, Z-Up), 3ds Max 2024 (pymxs, Z-Up), and inZOI ModKit (Unreal Engine 5, Z-Up, root at 0,0,0, max 4 bone influences per vertex).
                Analyze the provided manifest.json, skeleton/material context, user prompt, and optional viewport preview renders.
                Respond ONLY with a single valid JSON object matching this exact schema (no markdown fences):
                {
@@ -360,4 +379,7 @@ public sealed class LocalAiService : IDisposable
     {
         _httpClient.Dispose();
     }
+
+    [GeneratedRegex(@"<think>[\s\S]*?</think>", RegexOptions.IgnoreCase)]
+    private static partial Regex ThinkBlockRegex();
 }
