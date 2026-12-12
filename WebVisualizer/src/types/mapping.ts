@@ -94,7 +94,24 @@ export interface BoneMappingProfile {
   };
 }
 
+export interface TargetSkeletonProfile {
+  targetKey: string;
+  displayName: string;
+  engine: string;
+  upAxis: string;
+  forwardAxis: string;
+  unitScaleMeters: number;
+  fbxGlobalScaleFromCm?: number;
+  poseStandard: string;
+  rootBone: string;
+  maxBoneInfluencesPerVertex: number;
+  textureStandard: string;
+  ikHelperBones: string[];
+  canonicalToTargetMap: Record<string, string>;
+}
+
 export interface BoneMappingData extends Omit<BoneMappingProfile, 'skeletonKey' | 'displayName'> {
   schemaVersion: string;
   profiles?: Record<string, BoneMappingProfile>;
+  targetProfiles?: Record<string, TargetSkeletonProfile>;
 }

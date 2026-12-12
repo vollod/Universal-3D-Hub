@@ -41,9 +41,20 @@ public sealed class BoneMappingService
         return (doc.ToModKit, doc.ToDaz, string.IsNullOrWhiteSpace(doc.SourceSkeleton) ? "Genesis8Female" : doc.SourceSkeleton);
     }
 
+    public static TargetSkeletonProfile? ResolveTargetProfile(BoneMappingDocument doc, SkeletonType targetSkeleton)
+    {
+        var key = targetSkeleton.ToString();
+        if (doc.TargetProfiles.TryGetValue(key, out var tp))
+        {
+            return tp;
+        }
+        return doc.TargetProfiles.TryGetValue("InzoiBase", out var fallback) ? fallback : null;
+    }
+
     /// <summary>
     /// Возвращает эффективную таблицу соответствия (sourceBone -> targetBone) с учетом направления,
-    /// поколения скелета DAZ (G1/G2/G3/G8/G9) и пользовательских опций (Twist 1:1, Pectoral -> spine_05 / 1:1).
+    /// поколения скелета DAZ (G1/G2/G3/G8/G9), целевого профиля движка (InzoiBase / Ue5Mannequin / UnityHumanoid)
+    /// и пользовательских опций (Twist 1:1, Pectoral -> spine_05 / 1:1).
     /// </summary>
     public Dictionary<string, string> ResolveEffectiveBoneMap(
         BoneMappingDocument doc,
@@ -75,7 +86,7 @@ public sealed class BoneMappingService
             return result;
         }
 
-        // ToModKit (по умолчанию также для Custom при направлении на InzoiBase)
+        // Базовое преобразование DAZ -> канонический InzoiBase
         foreach (var (dazBone, inzoiBone) in toModKit.DirectBoneMap)
         {
             result[dazBone] = inzoiBone;
@@ -101,6 +112,22 @@ public sealed class BoneMappingService
             foreach (var (dazPecBone, inzoiPecBone) in toModKit.OptionalPreservePectoralMap)
             {
                 result[dazPecBone] = inzoiPecBone;
+            }
+        }
+
+        // Цепочка InzoiBase -> целевой профиль движка (Ue5Mannequin / UnityHumanoid) при необходимости
+        var targetProfile = ResolveTargetProfile(doc, targetSkeleton);
+        if (targetProfile is not null && targetProfile.CanonicalToTargetMap.Count > 0)
+        {
+            var keys = result.Keys.ToList();
+            foreach (var srcKey in keys)
+            {
+                var canonical = result[srcKey];
+                if (targetProfile.CanonicalToTargetMap.TryGetValue(canonical, out var mappedEngineBone)
+                    && !string.IsNullOrWhiteSpace(mappedEngineBone))
+                {
+                    result[srcKey] = mappedEngineBone;
+                }
             }
         }
 

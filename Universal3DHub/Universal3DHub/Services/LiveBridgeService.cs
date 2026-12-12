@@ -11,9 +11,11 @@ namespace Universal3DHub.Services;
 public sealed record LiveExecutionResult(bool Ok, string Output, string Error, string? DataJson = null);
 
 /// <summary>
-/// Живой мост команд (Live Command Bridge) для всех 4 станций:
+/// Живой мост команд (Live Command Bridge) для всех 6 станций:
 /// - Blender 4.x/5.x (TCP 127.0.0.1:17346 -> Scripts/blender_live_addon.py)
 /// - 3ds Max 2024+ (TCP 127.0.0.1:17347 -> Scripts/max_live_listener.py)
+/// - Unreal Engine 5 (TCP 127.0.0.1:17348 -> Scripts/ue5_live_bridge.py)
+/// - Unity Editor (TCP 127.0.0.1:17349 -> Scripts/UnityLiveBridge.cs)
 /// - DAZ Studio (двусторонняя очередь %LOCALAPPDATA%\Universal3DHub\LiveBridge -> Scripts/daz_live_exec.dsa)
 /// - inZOI ModKit (аудит FBX / текстур UE5 / слотов / папки ModKitProjectsDir)
 /// </summary>
@@ -47,13 +49,17 @@ public sealed partial class LiveBridgeService(IProcessRunner processRunner)
     {
         var blenderTask = PingTcpBridgeAsync(settings.BlenderLivePort, ct);
         var maxTask = PingTcpBridgeAsync(settings.MaxLivePort, ct);
-        await Task.WhenAll(blenderTask, maxTask).ConfigureAwait(false);
+        var ue5Task = PingTcpBridgeAsync(settings.UnrealLivePort, ct);
+        var unityTask = PingTcpBridgeAsync(settings.UnityLivePort, ct);
+        await Task.WhenAll(blenderTask, maxTask, ue5Task, unityTask).ConfigureAwait(false);
 
         var (bOk, bMsg) = blenderTask.Result;
         var (mOk, mMsg) = maxTask.Result;
+        var (uOk, uMsg) = ue5Task.Result;
+        var (unOk, unMsg) = unityTask.Result;
         var (dOk, dMsg) = CheckDazWatchStatus();
 
-        return new LiveBridgeStatus(bOk, bMsg, mOk, mMsg, dOk, dMsg);
+        return new LiveBridgeStatus(bOk, bMsg, mOk, mMsg, dOk, dMsg, uOk, uMsg, unOk, unMsg);
     }
 
     public async Task<LiveExecutionResult> ExecuteInLiveEditorAsync(
@@ -66,12 +72,13 @@ public sealed partial class LiveBridgeService(IProcessRunner processRunner)
         {
             NodeType.Blender => await SendTcpCommandAsync(settings.BlenderLivePort, new { cmd = "exec", code = scriptCode }, ct).ConfigureAwait(false),
             NodeType.Max3ds => await SendTcpCommandAsync(settings.MaxLivePort, new { cmd = "exec", code = scriptCode }, ct).ConfigureAwait(false),
+            NodeType.Unreal => await SendTcpCommandAsync(settings.UnrealLivePort, new { cmd = "exec", code = scriptCode }, ct).ConfigureAwait(false),
             NodeType.DAZ => await SendDazBridgePayloadAsync(
                 new { action = "exec", code = scriptCode },
                 settings,
                 timeoutSeconds: 60,
                 ct).ConfigureAwait(false),
-            _ => new LiveExecutionResult(false, string.Empty, $"Живой мост не поддерживается для узла {targetTool}.")
+            _ => new LiveExecutionResult(false, string.Empty, $"Прямое выполнение скриптов через живой мост не поддерживается для {targetTool} (используйте готовые action или вставьте C#-код в Unity Editor).")
         };
     }
 
@@ -136,6 +143,42 @@ public sealed partial class LiveBridgeService(IProcessRunner processRunner)
             ["cmd"] = "action"
         };
         return SendTcpCommandAsync(settings.MaxLivePort, payload, ct, timeoutMs);
+    }
+
+    public Task<LiveExecutionResult> InspectUnrealSceneAsync(AppSettings settings, CancellationToken ct, int maxObjects = 60)
+    {
+        return SendTcpCommandAsync(settings.UnrealLivePort, new { cmd = "inspect_scene", maxObjects }, ct, timeoutMs: 20000);
+    }
+
+    public Task<LiveExecutionResult> ExecuteUnrealStructuredActionAsync(
+        Dictionary<string, object?> actionPayload,
+        AppSettings settings,
+        CancellationToken ct,
+        int timeoutMs = 120000)
+    {
+        var payload = new Dictionary<string, object?>(actionPayload, StringComparer.OrdinalIgnoreCase)
+        {
+            ["cmd"] = "action"
+        };
+        return SendTcpCommandAsync(settings.UnrealLivePort, payload, ct, timeoutMs);
+    }
+
+    public Task<LiveExecutionResult> InspectUnitySceneAsync(AppSettings settings, CancellationToken ct, int maxObjects = 60)
+    {
+        return SendTcpCommandAsync(settings.UnityLivePort, new { cmd = "inspect_scene", maxObjects }, ct, timeoutMs: 20000);
+    }
+
+    public Task<LiveExecutionResult> ExecuteUnityStructuredActionAsync(
+        Dictionary<string, object?> actionPayload,
+        AppSettings settings,
+        CancellationToken ct,
+        int timeoutMs = 120000)
+    {
+        var payload = new Dictionary<string, object?>(actionPayload, StringComparer.OrdinalIgnoreCase)
+        {
+            ["cmd"] = "action"
+        };
+        return SendTcpCommandAsync(settings.UnityLivePort, payload, ct, timeoutMs);
     }
 
     public Task<LiveExecutionResult> InspectModKitWorkspaceAsync(
@@ -227,6 +270,42 @@ public sealed partial class LiveBridgeService(IProcessRunner processRunner)
 
             return new LiveExecutionResult(true, summary, string.Empty, JsonSerializer.Serialize(reportObj, JsonOptions));
         }, ct);
+    }
+
+    public async Task<LiveExecutionResult> InspectUnityWorkspaceOrLiveAsync(
+        AppSettings settings,
+        PipelineManifest? manifest,
+        string? fallbackFbxPath,
+        string? fallbackTexturesDir,
+        string? fallbackAssetName,
+        CancellationToken ct)
+    {
+        var live = await InspectUnitySceneAsync(settings, ct).ConfigureAwait(false);
+        var assetName = !string.IsNullOrWhiteSpace(manifest?.AssetName)
+            ? manifest.AssetName
+            : (string.IsNullOrWhiteSpace(fallbackAssetName) ? "Unity_Asset" : fallbackAssetName.Trim());
+        var texDir = !string.IsNullOrWhiteSpace(manifest?.TexturesDir) ? manifest.TexturesDir : (fallbackTexturesDir ?? string.Empty);
+        var texFiles = !string.IsNullOrWhiteSpace(texDir) && Directory.Exists(texDir)
+            ? Directory.GetFiles(texDir, "*.png", SearchOption.TopDirectoryOnly).Select(Path.GetFileName).Where(n => n is not null).Cast<string>().Take(30).ToList()
+            : [];
+
+        var hasAlbedo = texFiles.Any(t => t.Contains("_Albedo", StringComparison.OrdinalIgnoreCase));
+        var hasNormal = texFiles.Any(t => t.Contains("_Normal", StringComparison.OrdinalIgnoreCase));
+        var hasMaskMap = texFiles.Any(t => t.Contains("_MaskMap", StringComparison.OrdinalIgnoreCase));
+
+        var diskReport = new
+        {
+            assetName,
+            unityProjectsDir = settings.UnityProjectsDir,
+            liveConnected = live.Ok,
+            liveData = live.Ok && !string.IsNullOrWhiteSpace(live.DataJson) ? JsonDocument.Parse(live.DataJson).RootElement : default,
+            unityTextures = new { hasAlbedo, hasNormal, hasMaskMap, files = texFiles }
+        };
+
+        var summary = live.Ok
+            ? $"{live.Output} | Unity текстуры: _Albedo={hasAlbedo}, OpenGL _Normal={hasNormal}, _MaskMap={hasMaskMap}"
+            : $"Unity Live Bridge офлайн (:{settings.UnityLivePort}). Ассет [{assetName}] к выгрузке в {settings.UnityProjectsDir} (_Albedo={hasAlbedo}, _Normal={hasNormal}, _MaskMap={hasMaskMap}).";
+        return new LiveExecutionResult(true, summary, string.Empty, JsonSerializer.Serialize(diskReport, JsonOptions));
     }
 
     private static async Task<(bool Ok, string Detail)> PingTcpBridgeAsync(int port, CancellationToken ct)

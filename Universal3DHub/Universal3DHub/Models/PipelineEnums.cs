@@ -10,6 +10,8 @@ public enum NodeType
     [JsonStringEnumMemberName("3dsMax")]
     Max3ds,
     ModKit,
+    Unreal,
+    Unity,
     LocalAI
 }
 
@@ -44,7 +46,17 @@ public enum SkeletonType
     Genesis8Female,
     Genesis8Male,
     Genesis9,
-    InzoiBase
+    InzoiBase,
+    Ue5Mannequin,
+    UnityHumanoid
+}
+
+[JsonConverter(typeof(JsonStringEnumConverter))]
+public enum TargetTextureProfile
+{
+    Ue5Inzoi,
+    UnityHdrp,
+    UnityUrp
 }
 
 [JsonConverter(typeof(JsonStringEnumConverter))]
@@ -72,4 +84,5 @@ public enum AppThemeMode
     Light,
     Dark
 }
+
 

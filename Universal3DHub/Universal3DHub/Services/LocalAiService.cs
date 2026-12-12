@@ -24,7 +24,7 @@ public sealed partial class LocalAiService : IDisposable
         _processRunner = processRunner;
         _httpClient = new HttpClient
         {
-            Timeout = TimeSpan.FromSeconds(180)
+            Timeout = Timeout.InfiniteTimeSpan
         };
     }
 
@@ -47,7 +47,11 @@ public sealed partial class LocalAiService : IDisposable
                 return (false, $"HTTP {(int)res.StatusCode}: {body}");
             }
 
-            return (true, $"Подключение успешно ({baseUrl}/models).");
+            var modelIds = ExtractModelIds(body);
+            var modelsNote = modelIds.Count > 0
+                ? $" Модели: {string.Join(", ", modelIds.Take(4))}{(modelIds.Count > 4 ? $" (+{modelIds.Count - 4})" : "")}"
+                : string.Empty;
+            return (true, $"Подключение успешно ({baseUrl}/models).{modelsNote}");
         }
         catch (Exception ex)
         {
@@ -137,11 +141,15 @@ public sealed partial class LocalAiService : IDisposable
         IReadOnlyList<CopilotChatMessage> history,
         string systemPrompt,
         AppSettings settings,
-        CancellationToken ct)
+        CancellationToken ct,
+        CopilotContext? activeContext = null,
+        string? modelOverride = null)
     {
         var baseUrl = NormalizeBaseUrl(settings.LocalAiBaseUrl);
         var hasAnyImage = history.Any(m => m.HasScreenshot);
-        var model = hasAnyImage ? settings.VlmModelName : settings.TextModelName;
+        var model = !string.IsNullOrWhiteSpace(modelOverride) && !hasAnyImage
+            ? modelOverride
+            : (hasAnyImage ? settings.VlmModelName : settings.TextModelName);
 
         var messages = new List<OpenAiMessage>
         {
@@ -166,6 +174,10 @@ public sealed partial class LocalAiService : IDisposable
             else
             {
                 var cleanText = msg.IsUser ? msg.RawText : StripThinkBlocks(msg.RawText);
+                if (!msg.IsUser && activeContext.HasValue && msg.Context != activeContext.Value && msg.Context != CopilotContext.General)
+                {
+                    cleanText = SanitizeForeignEditorCodeBlocks(cleanText, msg.Context);
+                }
                 messages.Add(new OpenAiMessage { Role = msg.Role, Content = cleanText });
             }
         }
@@ -192,12 +204,172 @@ public sealed partial class LocalAiService : IDisposable
 
         if (!response.IsSuccessStatusCode)
         {
-            throw new HttpRequestException($"LocalAI вернул ошибку HTTP {(int)response.StatusCode}: {rawBody}");
+            var hint = response.StatusCode == System.Net.HttpStatusCode.Unauthorized
+                ? " (Проверьте API-ключ: для AgentOrchestrator введите AO_LOCAL_API_KEY в Настройки -> API-ключ)"
+                : string.Empty;
+            throw new HttpRequestException($"LocalAI вернул ошибку HTTP {(int)response.StatusCode}{hint}: {rawBody}");
         }
 
         var completion = JsonSerializer.Deserialize<OpenAiChatCompletionResponse>(rawBody, JsonOptions);
         return completion?.Choices.FirstOrDefault()?.Message?.Content
             ?? throw new InvalidDataException("LocalAI вернул пустой ответ в чате копилота.");
+    }
+
+    public async Task<string> StreamCopilotChatAsync(
+        IReadOnlyList<CopilotChatMessage> history,
+        string systemPrompt,
+        AppSettings settings,
+        Action<string> onAccumulatedText,
+        CancellationToken ct,
+        CopilotContext? activeContext = null,
+        string? modelOverride = null)
+    {
+        var baseUrl = NormalizeBaseUrl(settings.LocalAiBaseUrl);
+        var hasAnyImage = history.Any(m => m.HasScreenshot);
+        var model = !string.IsNullOrWhiteSpace(modelOverride) && !hasAnyImage
+            ? modelOverride
+            : (hasAnyImage ? settings.VlmModelName : settings.TextModelName);
+
+        var messages = BuildCopilotOpenAiMessages(history, systemPrompt, activeContext);
+        var payload = new OpenAiChatRequest
+        {
+            Model = model,
+            Temperature = 0.2,
+            Stream = true,
+            Messages = messages
+        };
+
+        using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        cts.CancelAfter(TimeSpan.FromSeconds(Math.Max(20, settings.AiTimeoutSeconds)));
+
+        var endpoint = $"{baseUrl}/chat/completions";
+        using var request = new HttpRequestMessage(HttpMethod.Post, endpoint)
+        {
+            Content = new StringContent(JsonSerializer.Serialize(payload, JsonOptions), Encoding.UTF8, "application/json")
+        };
+        AttachAuthHeader(request, settings.LocalAiApiKey);
+
+        using var response = await _httpClient.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cts.Token).ConfigureAwait(false);
+        if (!response.IsSuccessStatusCode)
+        {
+            var errBody = await response.Content.ReadAsStringAsync(cts.Token).ConfigureAwait(false);
+            var hint = response.StatusCode == System.Net.HttpStatusCode.Unauthorized
+                ? " (Проверьте API-ключ: для AgentOrchestrator введите AO_LOCAL_API_KEY в Настройки -> API-ключ)"
+                : string.Empty;
+            throw new HttpRequestException($"LocalAI вернул ошибку HTTP {(int)response.StatusCode}{hint}: {errBody}");
+        }
+
+        var mediaType = response.Content.Headers.ContentType?.MediaType ?? string.Empty;
+        if (mediaType.Contains("application/json", StringComparison.OrdinalIgnoreCase))
+        {
+            var rawBody = await response.Content.ReadAsStringAsync(cts.Token).ConfigureAwait(false);
+            var completion = JsonSerializer.Deserialize<OpenAiChatCompletionResponse>(rawBody, JsonOptions);
+            var full = completion?.Choices.FirstOrDefault()?.Message?.Content ?? string.Empty;
+            if (!string.IsNullOrEmpty(full))
+            {
+                onAccumulatedText(full);
+            }
+            return full;
+        }
+
+        await using var stream = await response.Content.ReadAsStreamAsync(cts.Token).ConfigureAwait(false);
+        using var reader = new StreamReader(stream, Encoding.UTF8);
+        var accumulated = new StringBuilder();
+        var nonSseLines = new StringBuilder();
+
+        while (true)
+        {
+            cts.Token.ThrowIfCancellationRequested();
+            var line = await reader.ReadLineAsync(cts.Token).ConfigureAwait(false);
+            if (line is null) break;
+
+            if (!line.StartsWith("data:", StringComparison.OrdinalIgnoreCase))
+            {
+                if (!string.IsNullOrWhiteSpace(line))
+                {
+                    nonSseLines.AppendLine(line);
+                }
+                continue;
+            }
+
+            var dataPayload = line[5..].Trim();
+            if (dataPayload == "[DONE]") break;
+            if (string.IsNullOrWhiteSpace(dataPayload)) continue;
+
+            try
+            {
+                var chunk = JsonSerializer.Deserialize<OpenAiChatCompletionResponse>(dataPayload, JsonOptions);
+                var choice = chunk?.Choices.FirstOrDefault();
+                var deltaText = choice?.Delta?.Content ?? choice?.Message?.Content;
+                if (!string.IsNullOrEmpty(deltaText))
+                {
+                    accumulated.Append(deltaText);
+                    onAccumulatedText(accumulated.ToString());
+                }
+            }
+            catch
+            {
+                // Пропускаем служебные SSE heartbeat/keepalive фрагменты
+            }
+        }
+
+        if (accumulated.Length == 0 && nonSseLines.Length > 0)
+        {
+            var fallbackRaw = nonSseLines.ToString();
+            var completion = JsonSerializer.Deserialize<OpenAiChatCompletionResponse>(fallbackRaw, JsonOptions);
+            var full = completion?.Choices.FirstOrDefault()?.Message?.Content ?? string.Empty;
+            if (!string.IsNullOrEmpty(full))
+            {
+                onAccumulatedText(full);
+            }
+            return full;
+        }
+
+        return accumulated.ToString();
+    }
+
+    private static List<OpenAiMessage> BuildCopilotOpenAiMessages(
+        IReadOnlyList<CopilotChatMessage> history,
+        string systemPrompt,
+        CopilotContext? activeContext)
+    {
+        var messages = new List<OpenAiMessage>
+        {
+            new() { Role = "system", Content = systemPrompt }
+        };
+
+        foreach (var msg in history.TakeLast(10))
+        {
+            if (msg.IsUser && msg.HasScreenshot)
+            {
+                var parts = new List<OpenAiContentPart>
+                {
+                    new() { Type = "text", Text = msg.RawText },
+                    new()
+                    {
+                        Type = "image_url",
+                        ImageUrl = new OpenAiImageUrl { Url = $"data:image/png;base64,{msg.ScreenshotBase64}" }
+                    }
+                };
+                messages.Add(new OpenAiMessage { Role = "user", Content = parts });
+            }
+            else
+            {
+                var cleanText = msg.IsUser ? msg.RawText : StripThinkBlocks(msg.RawText);
+                if (!msg.IsUser && activeContext.HasValue && msg.Context != activeContext.Value && msg.Context != CopilotContext.General)
+                {
+                    cleanText = SanitizeForeignEditorCodeBlocks(cleanText, msg.Context);
+                }
+                messages.Add(new OpenAiMessage { Role = msg.Role, Content = cleanText });
+            }
+        }
+
+        return messages;
+    }
+
+    private static string SanitizeForeignEditorCodeBlocks(string text, CopilotContext fromContext)
+    {
+        return CodeFenceRegex().Replace(text, $"[скрипт для {fromContext} выполнен и скрыт при переходе на другую станцию]");
     }
 
     public async Task UnloadVramModelAsync(AppSettings settings, Action<string> log, CancellationToken ct)
@@ -209,12 +381,15 @@ public sealed partial class LocalAiService : IDisposable
 
         try
         {
-            // 1. Пользовательский endpoint выгрузки, если задан
+            // 1. Пользовательский endpoint выгрузки, если задан (например Agent Orchestrator /v1/unload)
             if (!string.IsNullOrWhiteSpace(settings.CustomUnloadEndpointUrl))
             {
-                using var customReq = new HttpRequestMessage(HttpMethod.Post, settings.CustomUnloadEndpointUrl);
-                using var customRes = await _httpClient.SendAsync(customReq, ct).ConfigureAwait(false);
-                log($"[VRAM] Пользовательский запрос выгрузки ({settings.CustomUnloadEndpointUrl}): HTTP {(int)customRes.StatusCode}");
+                using var customReq = new HttpRequestMessage(HttpMethod.Post, settings.CustomUnloadEndpointUrl.Trim());
+                AttachAuthHeader(customReq, settings.LocalAiApiKey);
+                using var customCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                customCts.CancelAfter(TimeSpan.FromSeconds(15));
+                using var customRes = await _httpClient.SendAsync(customReq, customCts.Token).ConfigureAwait(false);
+                log($"[VRAM] Запрос выгрузки ({settings.CustomUnloadEndpointUrl}): HTTP {(int)customRes.StatusCode}");
                 return;
             }
 
@@ -365,6 +540,34 @@ public sealed partial class LocalAiService : IDisposable
                 """;
     }
 
+    private static List<string> ExtractModelIds(string jsonBody)
+    {
+        var ids = new List<string>();
+        try
+        {
+            using var doc = JsonDocument.Parse(jsonBody);
+            if (doc.RootElement.TryGetProperty("data", out var dataProp) && dataProp.ValueKind == JsonValueKind.Array)
+            {
+                foreach (var item in dataProp.EnumerateArray())
+                {
+                    if (item.TryGetProperty("id", out var idProp) && idProp.ValueKind == JsonValueKind.String)
+                    {
+                        var val = idProp.GetString();
+                        if (!string.IsNullOrWhiteSpace(val))
+                        {
+                            ids.Add(val);
+                        }
+                    }
+                }
+            }
+        }
+        catch
+        {
+            // Игнорируем нестандартный ответ /models
+        }
+        return ids;
+    }
+
     private static string NormalizeBaseUrl(string raw) => raw.Trim().TrimEnd('/');
 
     private static void AttachAuthHeader(HttpRequestMessage request, string apiKey)
@@ -382,4 +585,7 @@ public sealed partial class LocalAiService : IDisposable
 
     [GeneratedRegex(@"<think>[\s\S]*?</think>", RegexOptions.IgnoreCase)]
     private static partial Regex ThinkBlockRegex();
+
+    [GeneratedRegex(@"```[\s\S]*?```", RegexOptions.Compiled)]
+    private static partial Regex CodeFenceRegex();
 }

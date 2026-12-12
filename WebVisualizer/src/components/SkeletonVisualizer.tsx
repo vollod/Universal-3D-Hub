@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import type { BoneMappingData, PrimaryPair, RawBone, RawSkeletonSpec } from '../types/mapping';
+import type { BoneMappingData, PrimaryPair, RawBone, RawSkeletonSpec, TargetSkeletonProfile } from '../types/mapping';
 
 interface SkeletonVisualizerProps {
   dazSpec: RawSkeletonSpec;
@@ -7,6 +7,7 @@ interface SkeletonVisualizerProps {
   mapping: BoneMappingData;
   selectedPair: PrimaryPair | null;
   onSelectPair: (pair: PrimaryPair | null) => void;
+  targetProfile?: TargetSkeletonProfile | null;
 }
 
 type ViewPlane = 'front' | 'side';
@@ -23,6 +24,7 @@ export function SkeletonVisualizer({
   mapping,
   selectedPair,
   onSelectPair,
+  targetProfile,
 }: SkeletonVisualizerProps) {
   const [plane, setPlane] = useState<ViewPlane>('front');
   const [layer, setLayer] = useState<LayerMode>('overlay');
@@ -339,9 +341,9 @@ export function SkeletonVisualizer({
                     </span>
                   </div>
                   <div className="flex items-center justify-between">
-                    <span className="text-slate-500">InzoiBase (Z-Up)</span>
+                    <span className="text-slate-500">{targetProfile?.targetKey ?? 'InzoiBase'}</span>
                     <span className="font-mono font-medium text-amber-700 tabular-nums">
-                      {selectedPair.inzoi} · [{activeInzCoord.head.map((v) => v.toFixed(2)).join(', ')}]
+                      {targetProfile?.canonicalToTargetMap?.[selectedPair.inzoi] ?? selectedPair.inzoi} · [{activeInzCoord.head.map((v) => v.toFixed(2)).join(', ')}]
                     </span>
                   </div>
                   <p className="text-slate-600 pt-1 border-t border-slate-200">
@@ -361,15 +363,15 @@ export function SkeletonVisualizer({
             <code className="font-mono text-slate-800">
               {mapping.animationRootMapping.dazRootMotionBone}
             </code>{' '}
-            ↔ InzoiBase{' '}
+            ↔ {targetProfile?.targetKey ?? 'InzoiBase'}{' '}
             <code className="font-mono text-slate-800">
-              {mapping.animationRootMapping.inzoiPelvisBone}
+              {targetProfile?.canonicalToTargetMap?.[mapping.animationRootMapping.inzoiPelvisBone] ?? mapping.animationRootMapping.inzoiPelvisBone}
             </code>{' '}
-            (под узлом{' '}
+            (узел{' '}
             <code className="font-mono text-slate-800">
-              {mapping.animationRootMapping.inzoiRootBone}
-            </code>{' '}
-            в 0,0,0).
+              {targetProfile?.rootBone ?? mapping.animationRootMapping.inzoiRootBone}
+            </code>
+            , ось {targetProfile?.upAxis ?? 'Z'}-Up, текстуры {targetProfile?.textureStandard ?? 'UE5_ORM_DirectX'}).
           </div>
         </div>
       </div>

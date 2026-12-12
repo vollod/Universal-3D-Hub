@@ -3,7 +3,7 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:models="clr-namespace:Universal3DHub.Models"
         xmlns:views="clr-namespace:Universal3DHub.Views"
-        Title="Universal 3D Hub — Двусторонний маршрутизатор (DAZ ↔ Blender ↔ 3ds Max ↔ ModKit + 3D-Копилот)"
+        Title="Universal 3D Hub — Мульти-движковая платформа (DAZ ↔ Blender ↔ 3ds Max ↔ ModKit / UE5 / Unity + 3D-Копилот)"
         Width="1420"
         Height="880"
         MinWidth="1120"
@@ -45,7 +45,7 @@
                     <Button Content="Диагностика"
                             Command="{Binding RunDiagnosticsCommand}"
                             Margin="0,0,8,0"
-                            ToolTip="Проверить пути DAZ/Blender/Max, эталоны Zoi, bone_mapping.json v2.0.0, скиллы Docs, Live Bridge и LocalAI (Doctor)" />
+                            ToolTip="Проверить пути DAZ/Blender/Max/UE5/Unity, эталоны Zoi, bone_mapping.json v3.0.0, скиллы Docs, Live Bridge и LocalAI (Doctor)" />
                     <Button Content="Открыть папку Job" Command="{Binding OpenJobFolderCommand}" Margin="0,0,8,0" />
                     <Button Content="Настройки..." Click="OnOpenSettingsClick" FontWeight="SemiBold" Background="{DynamicResource SettingsBtnBgBrush}" Foreground="#FFFFFF" BorderBrush="{DynamicResource SettingsBtnBorderBrush}" />
                 </StackPanel>
@@ -152,16 +152,20 @@
                         <WrapPanel Grid.Row="1" Margin="0,0,0,8">
                             <Button Content="Пресет: DAZ → Blender → AI → Max → ModKit" Command="{Binding PresetToModKitFullCommand}" FontSize="11" Padding="8,4" Margin="0,0,6,4" />
                             <Button Content="DAZ → Blender → ModKit" Command="{Binding PresetToModKitFastCommand}" FontSize="11" Padding="8,4" Margin="0,0,6,4" />
+                            <Button Content="DAZ → Blender → UE5" Command="{Binding PresetToUe5Command}" FontSize="11" Padding="8,4" Margin="0,0,6,4" />
+                            <Button Content="DAZ → Blender → Unity" Command="{Binding PresetToUnityCommand}" FontSize="11" Padding="8,4" Margin="0,0,6,4" />
                             <Button Content="ModKit → Blender → AI → DAZ" Command="{Binding PresetToDazCommand}" FontSize="11" Padding="8,4" Margin="0,0,0,4" />
                         </WrapPanel>
 
                         <!-- Добавление узлов -->
                         <WrapPanel Grid.Row="2" Margin="0,0,0,8">
-                            <Button Content="+ DAZ" Command="{Binding AddStepCommand}" CommandParameter="{x:Static models:NodeType.DAZ}" FontSize="11" Padding="8,4" Margin="0,0,5,0" />
-                            <Button Content="+ Blender" Command="{Binding AddStepCommand}" CommandParameter="{x:Static models:NodeType.Blender}" FontSize="11" Padding="8,4" Margin="0,0,5,0" />
-                            <Button Content="+ 3ds Max" Command="{Binding AddStepCommand}" CommandParameter="{x:Static models:NodeType.Max3ds}" FontSize="11" Padding="8,4" Margin="0,0,5,0" />
-                            <Button Content="+ LocalAI" Command="{Binding AddStepCommand}" CommandParameter="{x:Static models:NodeType.LocalAI}" FontSize="11" Padding="8,4" Margin="0,0,5,0" />
-                            <Button Content="+ ModKit" Command="{Binding AddStepCommand}" CommandParameter="{x:Static models:NodeType.ModKit}" FontSize="11" Padding="8,4" />
+                            <Button Content="+ DAZ" Command="{Binding AddStepCommand}" CommandParameter="{x:Static models:NodeType.DAZ}" FontSize="11" Padding="8,4" Margin="0,0,5,4" />
+                            <Button Content="+ Blender" Command="{Binding AddStepCommand}" CommandParameter="{x:Static models:NodeType.Blender}" FontSize="11" Padding="8,4" Margin="0,0,5,4" />
+                            <Button Content="+ 3ds Max" Command="{Binding AddStepCommand}" CommandParameter="{x:Static models:NodeType.Max3ds}" FontSize="11" Padding="8,4" Margin="0,0,5,4" />
+                            <Button Content="+ LocalAI" Command="{Binding AddStepCommand}" CommandParameter="{x:Static models:NodeType.LocalAI}" FontSize="11" Padding="8,4" Margin="0,0,5,4" />
+                            <Button Content="+ ModKit" Command="{Binding AddStepCommand}" CommandParameter="{x:Static models:NodeType.ModKit}" FontSize="11" Padding="8,4" Margin="0,0,5,4" />
+                            <Button Content="+ UE5" Command="{Binding AddStepCommand}" CommandParameter="{x:Static models:NodeType.Unreal}" FontSize="11" Padding="8,4" Margin="0,0,5,4" />
+                            <Button Content="+ Unity" Command="{Binding AddStepCommand}" CommandParameter="{x:Static models:NodeType.Unity}" FontSize="11" Padding="8,4" Margin="0,0,0,4" />
                         </WrapPanel>
 
                         <!-- Список шагов -->
@@ -271,6 +275,91 @@
                                          Background="{DynamicResource SubtleBgBrush}"
                                          Foreground="{DynamicResource BodyTextBrush}"
                                          VerticalContentAlignment="Top" />
+                            </Grid>
+                        </Border>
+                    </TabItem>
+
+                    <TabItem Header="Превью и текстуры">
+                        <Border Padding="12" Background="{DynamicResource CardBgBrush}">
+                            <Grid>
+                                <Grid.RowDefinitions>
+                                    <RowDefinition Height="Auto" />
+                                    <RowDefinition Height="*" />
+                                </Grid.RowDefinitions>
+                                <Grid Grid.Row="0" Margin="0,0,0,10">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock Grid.Column="0" Text="{Binding PreviewQaSummary}" FontSize="12" Foreground="{DynamicResource BodyTextBrush}" TextWrapping="Wrap" VerticalAlignment="Center" />
+                                    <Button Grid.Column="1" Content="Обновить превью" Command="{Binding RefreshPreviewCommand}" FontSize="11" Padding="10,4" Margin="8,0,0,0" />
+                                </Grid>
+                                <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto" Background="{DynamicResource SubtleBgBrush}" Padding="8">
+                                    <ItemsControl ItemsSource="{Binding PreviewItems}">
+                                        <ItemsControl.ItemsPanel>
+                                            <ItemsPanelTemplate>
+                                                <WrapPanel />
+                                            </ItemsPanelTemplate>
+                                        </ItemsControl.ItemsPanel>
+                                        <ItemsControl.ItemTemplate>
+                                            <DataTemplate>
+                                                <Border Background="{DynamicResource CardBgBrush}" BorderBrush="{DynamicResource BorderBrushToken}" BorderThickness="1" CornerRadius="6" Padding="8" Margin="0,0,10,10" Width="190">
+                                                    <StackPanel>
+                                                        <TextBlock Text="{Binding Category}" FontSize="10" FontWeight="SemiBold" Foreground="{DynamicResource SubtleTextBrush}" />
+                                                        <Image Source="{Binding Image}" Height="150" Stretch="Uniform" Margin="0,4,0,6" />
+                                                        <TextBlock Text="{Binding Title}" FontSize="11" FontWeight="SemiBold" Foreground="{DynamicResource PrimaryTextBrush}" TextTrimming="CharacterEllipsis" ToolTip="{Binding FilePath}" />
+                                                        <TextBlock Text="{Binding ResolutionLabel}" FontSize="10" FontFamily="Consolas" Foreground="{DynamicResource MutedTextBrush}" />
+                                                    </StackPanel>
+                                                </Border>
+                                            </DataTemplate>
+                                        </ItemsControl.ItemTemplate>
+                                    </ItemsControl>
+                                </ScrollViewer>
+                            </Grid>
+                        </Border>
+                    </TabItem>
+
+                    <TabItem Header="Пакетная очередь">
+                        <Border Padding="12" Background="{DynamicResource CardBgBrush}">
+                            <Grid>
+                                <Grid.RowDefinitions>
+                                    <RowDefinition Height="Auto" />
+                                    <RowDefinition Height="*" />
+                                    <RowDefinition Height="Auto" />
+                                </Grid.RowDefinitions>
+                                <StackPanel Grid.Row="0" Margin="0,0,0,10">
+                                    <TextBlock Text="Пакетная обработка папки или нескольких FBX по текущему маршруту (в Auto-режиме):" FontSize="12" FontWeight="SemiBold" Foreground="{DynamicResource PrimaryTextBrush}" Margin="0,0,0,6" />
+                                    <WrapPanel>
+                                        <Button Content="+ Добавить FBX-файлы..." Command="{Binding AddBatchFilesCommand}" FontSize="11" Padding="10,4" Margin="0,0,6,4" />
+                                        <Button Content="+ Добавить папку с FBX..." Command="{Binding AddBatchFolderCommand}" FontSize="11" Padding="10,4" Margin="0,0,6,4" />
+                                        <Button Content="Удалить" Command="{Binding RemoveBatchItemCommand}" FontSize="11" Padding="10,4" Margin="0,0,6,4" />
+                                        <Button Content="Очистить" Command="{Binding ClearBatchQueueCommand}" FontSize="11" Padding="10,4" Margin="0,0,0,4" />
+                                    </WrapPanel>
+                                </StackPanel>
+
+                                <ListBox Grid.Row="1" ItemsSource="{Binding BatchQueueItems}" SelectedItem="{Binding SelectedBatchItem}" BorderBrush="{DynamicResource BorderBrushToken}" BorderThickness="1" HorizontalContentAlignment="Stretch">
+                                    <ListBox.ItemTemplate>
+                                        <DataTemplate>
+                                            <Grid Margin="2,4">
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="170" />
+                                                    <ColumnDefinition Width="*" />
+                                                    <ColumnDefinition Width="180" />
+                                                    <ColumnDefinition Width="110" />
+                                                </Grid.ColumnDefinitions>
+                                                <TextBlock Grid.Column="0" Text="{Binding AssetName}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" Foreground="{DynamicResource PrimaryTextBrush}" Margin="0,0,8,0" />
+                                                <TextBlock Grid.Column="1" Text="{Binding SourceFbxPath}" FontSize="11" TextTrimming="CharacterEllipsis" Foreground="{DynamicResource MutedTextBrush}" Margin="0,0,8,0" />
+                                                <TextBlock Grid.Column="2" Text="{Binding Note}" FontSize="11" TextTrimming="CharacterEllipsis" Foreground="{DynamicResource SubtleTextBrush}" Margin="0,0,8,0" />
+                                                <TextBlock Grid.Column="3" Text="{Binding Status}" FontSize="11" FontWeight="SemiBold" HorizontalAlignment="Right" Foreground="{DynamicResource BodyTextBrush}" />
+                                            </Grid>
+                                        </DataTemplate>
+                                    </ListBox.ItemTemplate>
+                                </ListBox>
+
+                                <StackPanel Grid.Row="2" Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,10,0,0">
+                                    <Button Content="Отмена" Command="{Binding CancelPipelineCommand}" Margin="0,0,8,0" />
+                                    <Button Content="Запустить очередь" Command="{Binding RunBatchQueueCommand}" Background="#0D9488" Foreground="#FFFFFF" BorderBrush="#0D9488" FontWeight="SemiBold" Padding="14,6" />
+                                </StackPanel>
                             </Grid>
                         </Border>
                     </TabItem>

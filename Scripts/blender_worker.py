@@ -118,6 +118,42 @@ def export_fbx_for_ue5(
     log(f"Экспортирован FBX для UE5/ModKit: {fbx_path}")
 
 
+def export_fbx_for_unity(
+    fbx_path: Path,
+    export_anim: bool = False,
+    bake_anim: bool = False,
+    use_selection: bool = False,
+    use_mesh_modifiers: bool = False,
+) -> None:
+    fbx_path.parent.mkdir(parents=True, exist_ok=True)
+    unit_scale = float(bpy.context.scene.unit_settings.scale_length)
+    scale_val = 0.01 if abs(unit_scale - 0.01) < 1e-4 else 1.0
+    bpy.ops.export_scene.fbx(
+        filepath=str(fbx_path),
+        use_selection=use_selection,
+        global_scale=scale_val,
+        apply_unit_scale=True,
+        apply_scale_options="FBX_SCALE_UNITS",
+        axis_forward="-Z",
+        axis_up="Y",
+        mesh_smooth_type="FACE",
+        use_tspace=True,
+        add_leaf_bones=False,
+        primary_bone_axis="Y",
+        secondary_bone_axis="X",
+        armature_nodetype="NULL",
+        use_mesh_modifiers=use_mesh_modifiers,
+        bake_anim=bake_anim,
+        bake_anim_use_all_bones=True,
+        bake_anim_use_nla_strips=False,
+        bake_anim_use_all_actions=False,
+        bake_anim_force_startend_keying=True,
+        path_mode="COPY",
+        embed_textures=False,
+    )
+    log(f"Экспортирован FBX для Unity (Y-Up, global_scale={scale_val}): {fbx_path}")
+
+
 def export_fbx_for_daz(
     fbx_path: Path,
     export_anim: bool = False,
@@ -363,7 +399,13 @@ def resolve_active_mapping_profile(
     return mapping_doc, str(mapping_doc.get("sourceSkeleton", "Genesis8Female"))
 
 
-def get_effective_bone_map(mapping_profile: dict, direction: str, rigging_opts: dict) -> dict[str, str]:
+def get_effective_bone_map(
+    mapping_profile: dict,
+    direction: str,
+    rigging_opts: dict,
+    mapping_doc: dict | None = None,
+    target_skeleton: str = "InzoiBase",
+) -> dict[str, str]:
     force_strip_twist = bool(rigging_opts.get("forceMergeTwistToParent", False))
     preserve_pectoral = bool(rigging_opts.get("preservePectoralBones", False))
 
@@ -388,6 +430,17 @@ def get_effective_bone_map(mapping_profile: dict, direction: str, rigging_opts: 
     if preserve_pectoral:
         for pec_bone, target_pec in sec.get("optionalPreservePectoralMap", {}).items():
             eff[pec_bone] = target_pec
+
+    # Цепочка на целевой профиль движка (InzoiBase -> Ue5Mannequin / UnityHumanoid)
+    if mapping_doc and target_skeleton:
+        tp = mapping_doc.get("targetProfiles", {}).get(target_skeleton)
+        if isinstance(tp, dict):
+            c2t = tp.get("canonicalToTargetMap", {})
+            if isinstance(c2t, dict) and c2t:
+                for src_k in list(eff.keys()):
+                    canon = eff[src_k]
+                    if canon in c2t and c2t[canon]:
+                        eff[src_k] = c2t[canon]
 
     return eff
 
@@ -803,6 +856,7 @@ def autofit_clothing_to_zoi_reference(
     ref_body_fbx: Path,
     mapping_profile: dict,
     max_influences: int,
+    preserve_custom_proportions: bool = False,
 ) -> None:
     """
     Импортирует эталонный меш тела Zoi, подгоняет масштаб/посадку одежды по высоте,
@@ -825,7 +879,9 @@ def autofit_clothing_to_zoi_reference(
     coord_cfg = mapping_profile.get("coordinateSystem", {})
     scale_factor = float(coord_cfg.get("uniformHeightScaleToModKit", 0.944))
     pelvis_scale = float(coord_cfg.get("pelvisHeightScaleToModKit", 0.8935))
-    if abs(scale_factor - 1.0) > 5e-3 and clothing_meshes:
+    if preserve_custom_proportions:
+        log("PreserveCustomProportions=True: нормализация роста (0.944) пропущена для сохранения авторских пропорций.")
+    elif abs(scale_factor - 1.0) > 5e-3 and clothing_meshes:
         log(
             f"Применен базовый масштаб меша {scale_factor:.4f} (по высоте головы; "
             f"для таза/root motion ориентир ~{pelvis_scale:.4f}, сверьте посадку с {ref_body_fbx.name})."
@@ -964,6 +1020,86 @@ def sanitize_material_slots(meshes: list[bpy.types.Object]) -> list[str]:
             if clean not in collected_slots:
                 collected_slots.append(clean)
     return collected_slots
+
+
+def extract_and_save_material_specs(job_dir: Path, meshes: list[bpy.types.Object]) -> str:
+    """
+    Собирает параметры Principled BSDF для каждого слота материалов и сохраняет materials_spec.json,
+    чтобы Unreal Engine 5 и Unity могли автоматически собрать PBR-материалы без ручной настройки.
+    """
+    specs: list[dict] = []
+    seen: set[str] = set()
+
+    def _safe_float(node, name: str, default: float) -> float:
+        sock = node.inputs.get(name) if node else None
+        if sock is None:
+            return default
+        try:
+            return round(float(sock.default_value), 4)
+        except Exception:
+            return default
+
+    def _safe_rgba(node, name: str, default: list[float]) -> list[float]:
+        sock = node.inputs.get(name) if node else None
+        if sock is None:
+            return default
+        try:
+            val = list(sock.default_value)
+            return [round(float(x), 4) for x in val[:4]]
+        except Exception:
+            return default
+
+    for mesh_obj in meshes:
+        if mesh_obj.name.startswith("UCX_"):
+            continue
+        for slot in mesh_obj.material_slots:
+            mat = slot.material
+            if mat is None or mat.name in seen:
+                continue
+            seen.add(mat.name)
+
+            bsdf = None
+            if getattr(mat, "use_nodes", False) and mat.node_tree:
+                for n in mat.node_tree.nodes:
+                    if n.type == "BSDF_PRINCIPLED":
+                        bsdf = n
+                        break
+
+            alpha_val = _safe_float(bsdf, "Alpha", 1.0)
+            alpha_linked = bool(bsdf and bsdf.inputs.get("Alpha") and bsdf.inputs["Alpha"].is_linked)
+            lower_name = mat.name.lower()
+            alpha_mode = "OPAQUE"
+            if alpha_linked or alpha_val < 0.99 or any(k in lower_name for k in ("hair", "lash", "brow", "glass", "cornea", "lace", "transparent")):
+                alpha_mode = "BLEND" if any(k in lower_name for k in ("glass", "cornea", "water")) else "MASK"
+
+            em_strength = _safe_float(bsdf, "Emission Strength", 0.0)
+            if em_strength == 0.0 and bsdf and bsdf.inputs.get("Emission") is not None:
+                # Blender 3.x compatibility fallback
+                em_rgba = _safe_rgba(bsdf, "Emission", [0.0, 0.0, 0.0, 1.0])
+                if any(c > 0.01 for c in em_rgba[:3]):
+                    em_strength = 1.0
+            else:
+                em_rgba = _safe_rgba(bsdf, "Emission Color", [0.0, 0.0, 0.0, 1.0])
+
+            specs.append({
+                "name": mat.name,
+                "baseColor": _safe_rgba(bsdf, "Base Color", [0.8, 0.8, 0.8, 1.0]),
+                "metallic": _safe_float(bsdf, "Metallic", 0.0),
+                "roughness": _safe_float(bsdf, "Roughness", 0.5),
+                "specular": _safe_float(bsdf, "Specular IOR Level", _safe_float(bsdf, "Specular", 0.5)),
+                "emissionColor": em_rgba,
+                "emissionStrength": em_strength,
+                "alpha": alpha_val,
+                "alphaMode": alpha_mode,
+            })
+
+    if not specs:
+        return ""
+
+    spec_path = job_dir / "materials_spec.json"
+    save_json(spec_path, {"materials": specs})
+    log(f"Сохранена спецификация материалов ({len(specs)} шт.): {spec_path.name}")
+    return str(spec_path)
 
 
 # ---------------------------------------------------------------------------
@@ -1114,11 +1250,16 @@ def main() -> int:
         log(f"Manual режим: сцена загружена. После правки экспортируйте FBX в {fbx_path}.")
         return 0
 
-    # Применяем отложенные модификаторы перед обработкой геометрии и весов
-    for m in meshes:
-        apply_all_mesh_modifiers_except_armature(m)
+    target_skeleton = str(manifest.get("targetSkeleton", "InzoiBase"))
+    export_morphs = bool(rigging_opts.get("exportMorphs", False))
+    preserve_custom_proportions = bool(rigging_opts.get("preserveCustomProportions", False))
 
-    # 1. Выравнивание координатных осей (+90° ToModKit / -90° ToDaz)
+    # Применяем отложенные модификаторы перед обработкой геометрии и весов (кроме случаев сохранения Shape Keys)
+    if not export_morphs:
+        for m in meshes:
+            apply_all_mesh_modifiers_except_armature(m)
+
+    # 1. Выравнивание координатных осей (+90° ToModKit/UE5 / -90° ToDaz)
     align_coordinate_axes(direction, primary_armature, meshes, mapping_profile)
 
     # 2. Обработка StaticProp vs Skeletal (Clothing / Hair / Character / Animation)
@@ -1126,20 +1267,27 @@ def main() -> int:
         process_static_prop_geometry(meshes, str(manifest.get("aiDirectives", {}).get("userPrompt", "")))
         manifest["unmappedBones"] = []
     else:
-        # Коррекция дельты T/A-позы из выбранного профиля (G1/G2/G3/G8/G9 <-> InzoiBase)
-        if primary_armature is not None:
+        # Коррекция дельты T/A-позы из выбранного профиля (G1/G2/G3/G8/G9 <-> InzoiBase/UE5)
+        if primary_armature is not None and not export_morphs:
             apply_a_pose_correction(primary_armature, meshes, mapping_profile, direction, asset_type)
 
-        # Авто-посадка одежды по референсу Zoi (ToModKit)
-        if direction != "ToDaz" and asset_type in ("Clothing", "Hair"):
+        # Авто-посадка одежды по референсу Zoi (ToModKit и только для целевого скелета InzoiBase)
+        if direction != "ToDaz" and target_skeleton == "InzoiBase" and asset_type in ("Clothing", "Hair"):
             ref_body = pick_zoi_reference_body(manifest)
             if ref_body is not None:
-                autofit_clothing_to_zoi_reference(meshes, primary_armature, ref_body, mapping_profile, max_influences)
+                autofit_clothing_to_zoi_reference(
+                    meshes,
+                    primary_armature,
+                    ref_body,
+                    mapping_profile,
+                    max_influences,
+                    preserve_custom_proportions=preserve_custom_proportions,
+                )
                 armatures = get_armatures()
                 primary_armature = armatures[0] if armatures else None
 
-        # Слияние весов и перестройка скелета по bone_mapping.json v2.0.0
-        effective_map = get_effective_bone_map(mapping_profile, direction, rigging_opts)
+        # Слияние весов и перестройка скелета по bone_mapping.json v3.0.0
+        effective_map = get_effective_bone_map(mapping_profile, direction, rigging_opts, mapping_doc, target_skeleton)
         if bool(rigging_opts.get("exportAnatomicalMeshes", False)):
             append_anatomical_bone_fallbacks(effective_map, primary_armature, meshes, direction)
         utility_bones = (
@@ -1154,12 +1302,17 @@ def main() -> int:
             unmapped_all.update(unmapped_mesh)
 
         if primary_armature is not None:
-            unmapped_arm = remap_armature_bones(primary_armature, effective_map, direction, mapping_profile, utility_bones)
+            if target_skeleton == "UnityHumanoid" and direction != "ToDaz":
+                # Для Unity корневая кость Humanoid — Hips (без обертки root)
+                unmapped_arm = remap_armature_bones(primary_armature, effective_map, "ToDaz", mapping_profile, utility_bones)
+                primary_armature.name = str(manifest.get("assetName", "UnityCharacter") or "UnityCharacter")
+            else:
+                unmapped_arm = remap_armature_bones(primary_armature, effective_map, direction, mapping_profile, utility_bones)
             unmapped_all.update(unmapped_arm)
 
         manifest["unmappedBones"] = sorted(unmapped_all)
 
-    # 3. Анимация: ресемплинг FPS (30 fps) и удаление мешей для ToModKit Animation FBX
+    # 3. Анимация: ресемплинг FPS (30 fps) и удаление мешей для целевого Animation FBX
     if asset_type == "Animation":
         bpy.context.scene.render.fps = target_fps
         if direction != "ToDaz":
@@ -1167,8 +1320,9 @@ def main() -> int:
                 bpy.data.objects.remove(m, do_unlink=True)
             meshes = []
 
-    # 4. Санитизация слотов материалов и сбор статистики для manifest.json
+    # 4. Санитизация слотов материалов и экспорт спецификации Principled BSDF (materials_spec.json)
     manifest["materialSlots"] = sanitize_material_slots(meshes)
+    manifest["materialSpecsPath"] = extract_and_save_material_specs(job_dir, meshes)
 
     # 5. Рендер 2–3 превью-скриншотов для VLM-инспектора (LocalAiService)
     if meshes:
@@ -1178,6 +1332,8 @@ def main() -> int:
     is_anim = asset_type == "Animation"
     if direction == "ToDaz":
         export_fbx_for_daz(fbx_path, export_anim=is_anim, use_selection=False)
+    elif target_skeleton == "UnityHumanoid":
+        export_fbx_for_unity(fbx_path, export_anim=is_anim, bake_anim=is_anim, use_selection=False, use_mesh_modifiers=False)
     else:
         export_fbx_for_ue5(fbx_path, export_anim=is_anim, bake_anim=is_anim, use_selection=False)
 

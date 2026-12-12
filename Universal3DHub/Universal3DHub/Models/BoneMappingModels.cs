@@ -30,6 +30,51 @@ public sealed class BoneMappingDocument
 
     [JsonPropertyName("profiles")]
     public Dictionary<string, BoneMappingProfile> Profiles { get; set; } = new(StringComparer.OrdinalIgnoreCase);
+
+    [JsonPropertyName("targetProfiles")]
+    public Dictionary<string, TargetSkeletonProfile> TargetProfiles { get; set; } = new(StringComparer.OrdinalIgnoreCase);
+}
+
+public sealed class TargetSkeletonProfile
+{
+    [JsonPropertyName("targetKey")]
+    public string TargetKey { get; set; } = string.Empty;
+
+    [JsonPropertyName("displayName")]
+    public string DisplayName { get; set; } = string.Empty;
+
+    [JsonPropertyName("engine")]
+    public string Engine { get; set; } = string.Empty;
+
+    [JsonPropertyName("upAxis")]
+    public string UpAxis { get; set; } = "Z";
+
+    [JsonPropertyName("forwardAxis")]
+    public string ForwardAxis { get; set; } = "-Y";
+
+    [JsonPropertyName("unitScaleMeters")]
+    public double UnitScaleMeters { get; set; } = 0.01;
+
+    [JsonPropertyName("fbxGlobalScaleFromCm")]
+    public double FbxGlobalScaleFromCm { get; set; } = 1.0;
+
+    [JsonPropertyName("poseStandard")]
+    public string PoseStandard { get; set; } = "A-Pose";
+
+    [JsonPropertyName("rootBone")]
+    public string RootBone { get; set; } = "root";
+
+    [JsonPropertyName("maxBoneInfluencesPerVertex")]
+    public int MaxBoneInfluencesPerVertex { get; set; } = 4;
+
+    [JsonPropertyName("textureStandard")]
+    public string TextureStandard { get; set; } = "UE5_ORM_DirectX";
+
+    [JsonPropertyName("ikHelperBones")]
+    public List<string> IkHelperBones { get; set; } = [];
+
+    [JsonPropertyName("canonicalToTargetMap")]
+    public Dictionary<string, string> CanonicalToTargetMap { get; set; } = new(StringComparer.Ordinal);
 }
 
 public sealed class BoneMappingProfile

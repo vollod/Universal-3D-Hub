@@ -125,6 +125,45 @@
         return aProps;
     }
 
+    function collectNodeMaterials(oNode) {
+        var aMats = [];
+        if (!oNode) return aMats;
+        var oObj = oNode.getObject();
+        if (!oObj || typeof oObj.getCurrentShape !== "function") return aMats;
+        var oShape = oObj.getCurrentShape();
+        if (!oShape || typeof oShape.getNumMaterials !== "function") return aMats;
+        var nMats = Math.min(oShape.getNumMaterials(), 40);
+        for (var i = 0; i < nMats; i++) {
+            var oMat = oShape.getMaterial(i);
+            if (!oMat) continue;
+            var sName = String(oMat.getLabel() || oMat.getName() || "");
+            var oDiffMap = (typeof oMat.getColorMap === "function") ? oMat.getColorMap() : null;
+            aMats.push({
+                name: sName,
+                className: String(oMat.className ? oMat.className() : ""),
+                diffuseMap: oDiffMap ? String(oDiffMap.getFilename() || "") : ""
+            });
+        }
+        return aMats;
+    }
+
+    function collectActivePlugins() {
+        var aPlugins = [];
+        if (typeof App.getPluginMgr !== "function") return aPlugins;
+        var oPluginMgr = App.getPluginMgr();
+        if (!oPluginMgr) return aPlugins;
+        var nCount = Math.min(oPluginMgr.getNumPlugins(), 80);
+        for (var i = 0; i < nCount; i++) {
+            var oPlugin = oPluginMgr.getPlugin(i);
+            if (!oPlugin) continue;
+            var bLoaded = (typeof oPlugin.isLoaded === "function") ? oPlugin.isLoaded() : true;
+            if (bLoaded) {
+                aPlugins.push(String(oPlugin.getName() || ""));
+            }
+        }
+        return aPlugins;
+    }
+
     function inspectCurrentScene(nMaxPropsPerNode) {
         var oPrimary = Scene.getPrimarySelection();
         var nStepTicks = (typeof Scene.getTimeStep === "function") ? Scene.getTimeStep() : 160;
@@ -170,19 +209,32 @@
 
             if (bSelected || oNode === oPrimary || bIsFigure) {
                 oEntry.properties = collectNodeProperties(oNode, nMaxPropsPerNode || 60);
+                oEntry.materials = collectNodeMaterials(oNode);
             }
 
             if (bIsFigure && (bSelected || oNode === oPrimary) && typeof oNode.getAllBones === "function") {
                 var aBones = oNode.getAllBones();
                 var aBoneNames = [];
+                var nAnimatedKeys = 0;
                 for (var b = 0; b < aBones.length && b < 220; b++) {
-                    if (aBones[b]) aBoneNames.push(String(aBones[b].getName()));
+                    if (aBones[b]) {
+                        aBoneNames.push(String(aBones[b].getName()));
+                        if (typeof aBones[b].getXRotControl === "function") {
+                            var oXR = aBones[b].getXRotControl();
+                            if (oXR && typeof oXR.getNumKeys === "function") {
+                                nAnimatedKeys += oXR.getNumKeys();
+                            }
+                        }
+                    }
                 }
                 oEntry.bones = aBoneNames;
+                oEntry.totalBoneKeyframesSampled = nAnimatedKeys;
             }
 
             aNodes.push(oEntry);
         }
+
+        var aPlugins = collectActivePlugins();
 
         return {
             fps: nFps,
@@ -191,6 +243,8 @@
             animEndFrame: (oRange && nStepTicks > 0) ? Math.round(oRange.end / nStepTicks) : 30,
             totalNodesInScene: nTotal,
             primarySelection: oPrimary ? String(oPrimary.getLabel() || oPrimary.getName()) : "",
+            loadedPluginsCount: aPlugins.length,
+            loadedPlugins: aPlugins,
             nodes: aNodes
         };
     }

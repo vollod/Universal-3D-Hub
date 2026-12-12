@@ -25,6 +25,8 @@ public sealed class PipelineRouter
         BlenderAdapter blenderAdapter,
         MaxAdapter maxAdapter,
         ModKitAdapter modKitAdapter,
+        UnrealAdapter unrealAdapter,
+        UnityAdapter unityAdapter,
         LocalAiAdapter localAiAdapter)
     {
         _settings = settings;
@@ -38,7 +40,9 @@ public sealed class PipelineRouter
             [NodeType.DAZ] = dazAdapter,
             [NodeType.Blender] = blenderAdapter,
             [NodeType.Max3ds] = maxAdapter,
-            [NodeType.ModKit] = modKitAdapter
+            [NodeType.ModKit] = modKitAdapter,
+            [NodeType.Unreal] = unrealAdapter,
+            [NodeType.Unity] = unityAdapter
         };
     }
 
@@ -148,8 +152,15 @@ public sealed class PipelineRouter
                 PreservePectoralBones = _settings.PreservePectoralBones,
                 ExportAnatomicalMeshes = _settings.ExportAnatomicalMeshes,
                 ExportMorphs = _settings.ExportMorphs,
+                PreserveCustomProportions = _settings.PreserveCustomProportions,
                 MaxBoneInfluencesPerVertex = _settings.MaxBoneInfluencesPerVertex,
-                TargetAnimationFps = _settings.TargetAnimationFps
+                TargetAnimationFps = _settings.TargetAnimationFps,
+                TextureProfile = _settings.TextureProfile
+            },
+            CreativeContext = new CreativeContextState
+            {
+                CurrentGoal = string.IsNullOrWhiteSpace(aiPrompt) ? $"Подготовка ассета {assetName} ({assetType}) для {targetSkeleton}" : aiPrompt.Trim(),
+                TargetEngineProfile = targetSkeleton.ToString()
             }
         };
 
@@ -194,7 +205,7 @@ public sealed class PipelineRouter
             }
 
             // Перед тяжелым 3D-процессом выгружаем LLM из VRAM при включенной опции
-            if (step.Node is NodeType.Blender or NodeType.Max3ds or NodeType.ModKit)
+            if (step.Node is NodeType.Blender or NodeType.Max3ds or NodeType.ModKit or NodeType.Unreal or NodeType.Unity)
             {
                 await _localAiService.UnloadVramModelAsync(context.Settings, context.Log, ct).ConfigureAwait(false);
             }
@@ -254,6 +265,7 @@ public sealed class PipelineRouter
             var onDisk = PipelineManifest.LoadFromFile(context.ManifestPath);
             context.Manifest.PreviewRenders = onDisk.PreviewRenders;
             context.Manifest.MaterialSlots = onDisk.MaterialSlots;
+            context.Manifest.MaterialSpecsPath = onDisk.MaterialSpecsPath;
             context.Manifest.UnmappedBones = onDisk.UnmappedBones;
         }
         catch (Exception ex)

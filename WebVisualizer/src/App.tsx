@@ -15,7 +15,7 @@ import { MergeRulesTable, PrimaryMappingTable } from './components/MappingTables
 import { ProjectFilesPanel } from './components/ProjectFilesPanel';
 import { SkeletonVisualizer } from './components/SkeletonVisualizer';
 import { SpecViewer } from './components/SpecViewer';
-import type { BoneMappingData, PrimaryPair, RawSkeletonSpec } from './types/mapping';
+import type { BoneMappingData, PrimaryPair, RawSkeletonSpec, TargetSkeletonProfile } from './types/mapping';
 import { downloadGitHubRepoZip, getProjectFiles } from './utils/projectFiles';
 
 type ActiveTab =
@@ -46,11 +46,21 @@ export default function App() {
     () => Object.keys(mappingData.profiles ?? { Genesis8Female: mappingData }),
     []
   );
+  const targetKeys = useMemo(
+    () => Object.keys(mappingData.targetProfiles ?? {}),
+    []
+  );
   const [selectedProfileKey, setSelectedProfileKey] = useState<string>('Genesis8Female');
+  const [selectedTargetKey, setSelectedTargetKey] = useState<string>('InzoiBase');
+
   const activeProfile: BoneMappingData = useMemo(() => {
     const prof = mappingData.profiles?.[selectedProfileKey];
     return prof ? { ...mappingData, ...prof } : mappingData;
   }, [selectedProfileKey]);
+
+  const activeTargetProfile: TargetSkeletonProfile | null = useMemo(() => {
+    return mappingData.targetProfiles?.[selectedTargetKey] ?? null;
+  }, [selectedTargetKey]);
 
   const [activeTab, setActiveTab] = useState<ActiveTab>('overview');
   const [dazSpec, setDazSpec] = useState<RawSkeletonSpec | null>(null);
@@ -168,7 +178,7 @@ export default function App() {
             Universal 3D Hub
           </div>
           <div className="text-xs text-slate-500 mt-0.5">
-            Контракт v{mappingData.schemaVersion} · G1–G9 + WPF + Бриджи
+            Контракт v{mappingData.schemaVersion} · G1–G9 + UE5 + Unity
           </div>
         </div>
 
@@ -213,9 +223,9 @@ export default function App() {
             </span>
           </div>
           <div className="flex items-center justify-between">
-            <span>InzoiBase</span>
+            <span>{activeTargetProfile?.targetKey ?? 'InzoiBase'}</span>
             <span className="font-mono tabular-nums text-slate-900">
-              {activeProfile.targetBoneCount} костей
+              {activeTargetProfile ? `${activeTargetProfile.upAxis}-Up · ${activeTargetProfile.rootBone}` : `${activeProfile.targetBoneCount} костей`}
             </span>
           </div>
           <div className="flex items-center justify-between">
@@ -230,7 +240,7 @@ export default function App() {
       {/* Main Content */}
       <div className="flex-1 min-w-0 flex flex-col">
         <header className="bg-white border-b border-slate-200 px-6 py-3.5 flex flex-wrap items-center justify-between gap-4">
-          <div className="text-xs text-slate-500 flex items-center gap-2 min-w-0">
+          <div className="text-xs text-slate-500 flex flex-wrap items-center gap-2 min-w-0">
             <span className="whitespace-nowrap">Профиль:</span>
             <select
               value={selectedProfileKey}
@@ -244,10 +254,23 @@ export default function App() {
                 </option>
               ))}
             </select>
-            <span aria-hidden="true">/</span>
-            <span className="font-semibold text-slate-900 truncate">
-              {activeProfile.sourceSkeleton} ↔ InzoiBase
-            </span>
+            <span aria-hidden="true">→</span>
+            {targetKeys.length > 0 ? (
+              <select
+                value={selectedTargetKey}
+                onChange={(e) => setSelectedTargetKey(e.target.value)}
+                aria-label="Выбор целевого движка"
+                className="px-2.5 py-1 text-xs font-semibold text-slate-900 bg-white border border-slate-200 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500"
+              >
+                {targetKeys.map((tk) => (
+                  <option key={tk} value={tk}>
+                    {mappingData.targetProfiles?.[tk]?.displayName ?? tk}
+                  </option>
+                ))}
+              </select>
+            ) : (
+              <span className="font-semibold text-slate-900 truncate">InzoiBase</span>
+            )}
           </div>
 
           <div className="flex items-center gap-2.5 shrink-0">
@@ -302,12 +325,14 @@ export default function App() {
               </div>
             </div>
             <div className="bg-white border border-slate-200 rounded-lg p-4">
-              <div className="text-xs text-slate-500">Лимит влияний UE5</div>
+              <div className="text-xs text-slate-500">Лимит влияний ({activeTargetProfile?.targetKey ?? 'UE5'})</div>
               <div className="text-2xl font-semibold font-mono tabular-nums text-slate-900 mt-1">
-                {activeProfile.toModKit.maxBoneInfluencesPerVertex}
+                {activeTargetProfile?.maxBoneInfluencesPerVertex ?? activeProfile.toModKit.maxBoneInfluencesPerVertex}
               </div>
               <div className="text-xs text-slate-500 mt-1">
-                масштаб ×{activeProfile.coordinateSystem.uniformHeightScaleToModKit}
+                {activeTargetProfile?.fbxGlobalScaleFromCm
+                  ? `масштаб FBX ×${activeTargetProfile.fbxGlobalScaleFromCm} (м)`
+                  : `масштаб ×${activeProfile.coordinateSystem.uniformHeightScaleToModKit}`}
               </div>
             </div>
           </div>
@@ -329,6 +354,7 @@ export default function App() {
                   mapping={activeProfile}
                   selectedPair={selectedPair}
                   onSelectPair={setSelectedPair}
+                  targetProfile={activeTargetProfile}
                 />
               )}
 
@@ -337,6 +363,7 @@ export default function App() {
                 selectedPair={selectedPair}
                 onSelectPair={setSelectedPair}
                 sourceLabel={activeProfile.sourceSkeleton}
+                targetProfile={activeTargetProfile}
               />
             </div>
           )}
@@ -347,6 +374,7 @@ export default function App() {
               selectedPair={selectedPair}
               onSelectPair={setSelectedPair}
               sourceLabel={activeProfile.sourceSkeleton}
+              targetProfile={activeTargetProfile}
             />
           )}
 
@@ -355,6 +383,7 @@ export default function App() {
               direction="ToModKit"
               rules={activeProfile.toModKit.weightMergeRules}
               sourceLabel={activeProfile.sourceSkeleton}
+              targetProfile={activeTargetProfile}
             />
           )}
 
@@ -365,6 +394,7 @@ export default function App() {
               utilityBones={activeProfile.toDaz.nonDeformingUtilityBones}
               utilityFallback={activeProfile.toDaz.utilityBoneFallback}
               sourceLabel={activeProfile.sourceSkeleton}
+              targetProfile={activeTargetProfile}
             />
           )}
 
@@ -380,8 +410,8 @@ export default function App() {
 
           {activeTab === 'json' && (
             <SpecViewer
-              title="Двусторонний маппинг костей (bone_mapping.json)"
-              subtitle={`v${mappingData.schemaVersion} · ${profileKeys.length} профилей G1–G9 ↔ 363 кости InzoiBase · 100% покрытие`}
+              title="Мульти-движковый маппинг костей (bone_mapping.json)"
+              subtitle={`v${mappingData.schemaVersion} · ${profileKeys.length} профилей G1–G9 ↔ InzoiBase / Ue5Mannequin / UnityHumanoid`}
               filename="bone_mapping.json"
               mimeType="application/json;charset=utf-8"
               content={formattedJson}

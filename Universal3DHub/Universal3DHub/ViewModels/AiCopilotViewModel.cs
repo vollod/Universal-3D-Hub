@@ -22,6 +22,8 @@ public sealed partial class AiCopilotViewModel : ObservableObject
     private readonly LiveBridgeService _liveBridge;
     private readonly TexturePipelineService _texturePipeline;
     private readonly ModKitAdapter _modKitAdapter;
+    private readonly UnrealAdapter _unrealAdapter;
+    private readonly UnityAdapter _unityAdapter;
     private readonly Action<string> _appendMainLog;
     private readonly Action<string> _reportCliError;
 
@@ -39,8 +41,11 @@ public sealed partial class AiCopilotViewModel : ObservableObject
     private bool _blenderOnline;
     private bool _maxOnline;
     private bool _dazWatchOnline;
+    private bool _unrealOnline;
+    private bool _unityOnline;
     private string _lastCopilotError = string.Empty;
     private readonly List<AgentHandoffNote> _sessionHandoffs = [];
+    private CancellationTokenSource? _chatCts;
 
     private sealed record AgentToolRequest(string Tool, string Query, string Code, string RawJson);
 
@@ -64,12 +69,15 @@ public sealed partial class AiCopilotViewModel : ObservableObject
         _liveBridge = new LiveBridgeService(processRunner);
         _texturePipeline = new TexturePipelineService();
         _modKitAdapter = new ModKitAdapter();
+        _unrealAdapter = new UnrealAdapter(_texturePipeline, _liveBridge);
+        _unityAdapter = new UnityAdapter(_texturePipeline, _liveBridge);
         _appendMainLog = appendMainLog;
         _reportCliError = reportCliError;
 
         ReloadDocs();
 
         SendMessageCommand = new AsyncRelayCommand(SendMessageAsync, () => !IsSending && (!string.IsNullOrWhiteSpace(InputText) || HasPendingScreenshot));
+        StopGenerationCommand = new RelayCommand(() => _chatCts?.Cancel(), () => IsSending);
         CaptureScreenshotCommand = new RelayCommand(CaptureActiveWindowScreenshot);
         ClearScreenshotCommand = new RelayCommand(ClearPendingScreenshot, () => HasPendingScreenshot);
         ExecuteCodeBlockCommand = new AsyncRelayCommand(ExecuteCodeBlockAsync);
@@ -90,26 +98,31 @@ public sealed partial class AiCopilotViewModel : ObservableObject
             Messages.Clear();
             _latestSceneSnapshotJson = null;
             _sessionHandoffs.Clear();
+            SaveCopilotHistorySafe();
         }, () => Messages.Count > 0 && !IsSending);
         UnloadVramCommand = new AsyncRelayCommand(UnloadVramAsync, () => !IsSending);
 
-        Messages.Add(new CopilotChatMessage
+        LoadCopilotHistorySafe();
+        if (Messages.Count == 0)
         {
-            Role = "assistant",
-            Context = CopilotContext.DAZ,
-            RawText = "Готов к работе! В каждый момент активен 1 профильный Агент-Помощник (DAZ 3D / Blender / 3ds Max / inZOI ModKit), а остальные отключены.\n" +
-                      "• Переключайте активную станцию кнопками сверху или используйте «Передать →», чтобы Universal 3D Hub отключил текущего помощника, проверил/перенёс FBX и подключил следующего с эстафетой (Handoff).\n" +
-                      "• Скриншот активного окна: F9 (или Ctrl+Shift+F9).",
-            Segments =
-            [
-                new CopilotSegment
-                {
-                    Text = "Готов к работе! В каждый момент активен 1 профильный Агент-Помощник (DAZ 3D / Blender / 3ds Max / inZOI ModKit), а остальные отключены.\n" +
-                           "• Переключайте активную станцию кнопками сверху или используйте «Передать →», чтобы Universal 3D Hub отключил текущего помощника, проверил/перенёс FBX и подключил следующего с эстафетой (Handoff).\n" +
-                           "• Скриншот активного окна: F9 (или Ctrl+Shift+F9)."
-                }
-            ]
-        });
+            Messages.Add(new CopilotChatMessage
+            {
+                Role = "assistant",
+                Context = CopilotContext.DAZ,
+                RawText = "Готов к работе! В каждый момент активен 1 профильный Агент-Помощник (DAZ 3D / Blender 4.2–5.2 / 3ds Max / ModKit / Unreal UE5 / Unity) с общей памятью проекта (CreativeContext).\n" +
+                          "• Переключайте станцию сверху или используйте «Передать →», чтобы Universal 3D Hub отключил предыдущую станцию (экономия 8 ГБ VRAM), перенёс FBX/текстуры и передал эстафету.\n" +
+                          "• Скриншот активного окна: F9 (или Ctrl+Shift+F9).",
+                Segments =
+                [
+                    new CopilotSegment
+                    {
+                        Text = "Готов к работе! В каждый момент активен 1 профильный Агент-Помощник (DAZ 3D / Blender 4.2–5.2 / 3ds Max / ModKit / Unreal UE5 / Unity) с общей памятью проекта (CreativeContext).\n" +
+                               "• Переключайте станцию сверху или используйте «Передать →», чтобы Universal 3D Hub отключил предыдущую станцию (экономия 8 ГБ VRAM), перенёс FBX/текстуры и передал эстафету.\n" +
+                               "• Скриншот активного окна: F9 (или Ctrl+Shift+F9)."
+                    }
+                ]
+            });
+        }
     }
 
     public ObservableCollection<CopilotChatMessage> Messages { get; } = [];
@@ -121,7 +134,9 @@ public sealed partial class AiCopilotViewModel : ObservableObject
         CopilotContext.DAZ,
         CopilotContext.Blender,
         CopilotContext.Max3ds,
-        CopilotContext.ModKit
+        CopilotContext.ModKit,
+        CopilotContext.Unreal,
+        CopilotContext.Unity
     ];
 
     public CopilotContext SelectedContext
@@ -150,16 +165,26 @@ public sealed partial class AiCopilotViewModel : ObservableObject
     public bool IsBlenderActive => SelectedContext == CopilotContext.Blender;
     public bool IsMaxActive => SelectedContext == CopilotContext.Max3ds;
     public bool IsModKitActive => SelectedContext == CopilotContext.ModKit;
+    public bool IsUnrealActive => SelectedContext == CopilotContext.Unreal;
+    public bool IsUnityActive => SelectedContext == CopilotContext.Unity;
     public bool IsGeneralActive => SelectedContext == CopilotContext.General;
 
     public string ActiveAgentStatusText
     {
         get
         {
-            var stations = new[] { CopilotContext.DAZ, CopilotContext.Blender, CopilotContext.Max3ds, CopilotContext.ModKit };
+            var stations = new[]
+            {
+                CopilotContext.DAZ,
+                CopilotContext.Blender,
+                CopilotContext.Max3ds,
+                CopilotContext.ModKit,
+                CopilotContext.Unreal,
+                CopilotContext.Unity
+            };
             var activeLabel = GetShortStationName(SelectedContext);
             var idle = stations.Where(s => s != SelectedContext).Select(GetShortStationName);
-            return $"Активен: Агент {activeLabel} | Отключены: {string.Join(", ", idle)}";
+            return $"Активен: {activeLabel} | Отключены: {string.Join(", ", idle)}";
         }
     }
 
@@ -237,6 +262,18 @@ public sealed partial class AiCopilotViewModel : ObservableObject
         private set => SetProperty(ref _dazWatchOnline, value);
     }
 
+    public bool UnrealOnline
+    {
+        get => _unrealOnline;
+        private set => SetProperty(ref _unrealOnline, value);
+    }
+
+    public bool UnityOnline
+    {
+        get => _unityOnline;
+        private set => SetProperty(ref _unityOnline, value);
+    }
+
     public string LastCopilotError
     {
         get => _lastCopilotError;
@@ -244,6 +281,7 @@ public sealed partial class AiCopilotViewModel : ObservableObject
     }
 
     public AsyncRelayCommand SendMessageCommand { get; }
+    public RelayCommand StopGenerationCommand { get; }
     public RelayCommand CaptureScreenshotCommand { get; }
     public RelayCommand ClearScreenshotCommand { get; }
     public AsyncRelayCommand ExecuteCodeBlockCommand { get; }
@@ -303,6 +341,8 @@ public sealed partial class AiCopilotViewModel : ObservableObject
         OnPropertyChanged(nameof(IsBlenderActive));
         OnPropertyChanged(nameof(IsMaxActive));
         OnPropertyChanged(nameof(IsModKitActive));
+        OnPropertyChanged(nameof(IsUnrealActive));
+        OnPropertyChanged(nameof(IsUnityActive));
         OnPropertyChanged(nameof(IsGeneralActive));
         OnPropertyChanged(nameof(ActiveAgentStatusText));
 
@@ -331,6 +371,12 @@ public sealed partial class AiCopilotViewModel : ObservableObject
         if (manifest is not null)
         {
             manifest.HandoffHistory.Add(note);
+            manifest.CreativeContext ??= new CreativeContextState();
+            manifest.CreativeContext.StationWorkLog.Add($"[{note.Timestamp}] {note.FromAgent}: {TruncateOneLine(summary, 180)}");
+            if (manifest.CreativeContext.StationWorkLog.Count > 20)
+            {
+                manifest.CreativeContext.StationWorkLog.RemoveAt(0);
+            }
             PersistManifestSafe(manifest);
         }
     }
@@ -352,8 +398,10 @@ public sealed partial class AiCopilotViewModel : ObservableObject
     private static CopilotContext SuggestNextStation(CopilotContext current) => current switch
     {
         CopilotContext.DAZ => CopilotContext.Blender,
-        CopilotContext.Blender => CopilotContext.ModKit,
-        CopilotContext.Max3ds => CopilotContext.ModKit,
+        CopilotContext.Blender => CopilotContext.Unreal,
+        CopilotContext.Max3ds => CopilotContext.Unreal,
+        CopilotContext.Unreal => CopilotContext.ModKit,
+        CopilotContext.Unity => CopilotContext.Blender,
         CopilotContext.ModKit => CopilotContext.Blender,
         _ => CopilotContext.DAZ
     };
@@ -364,6 +412,8 @@ public sealed partial class AiCopilotViewModel : ObservableObject
         CopilotContext.Blender => "Blender",
         CopilotContext.Max3ds => "3ds Max",
         CopilotContext.ModKit => "inZOI ModKit",
+        CopilotContext.Unreal => "Unreal UE5",
+        CopilotContext.Unity => "Unity",
         _ => "Hub"
     };
 
@@ -443,6 +493,19 @@ public sealed partial class AiCopilotViewModel : ObservableObject
                 return await _liveBridge.InspectBlenderSceneAsync(settings, ct);
             case CopilotContext.Max3ds:
                 return await _liveBridge.InspectMaxSceneAsync(settings, ct);
+            case CopilotContext.Unreal:
+                return await _liveBridge.InspectUnrealSceneAsync(settings, ct);
+            case CopilotContext.Unity:
+            {
+                var draft = _getDraftAssetInfo();
+                return await _liveBridge.InspectUnityWorkspaceOrLiveAsync(
+                    settings,
+                    _getActiveManifest(),
+                    draft.SourceFbxPath,
+                    draft.TexturesDir,
+                    draft.AssetName,
+                    ct);
+            }
             case CopilotContext.ModKit:
             {
                 var draft = _getDraftAssetInfo();
@@ -465,7 +528,7 @@ public sealed partial class AiCopilotViewModel : ObservableObject
                     draft.TexturesDir,
                     draft.AssetName,
                     ct);
-                var summary = $"Мосты: Blender={(status.BlenderOnline ? "ON" : "OFF")}, Max={(status.MaxOnline ? "ON" : "OFF")}, DAZ={(status.DazWatchOnline ? "Watch" : "Queue")}.\n{qa.Output}";
+                var summary = $"Мосты: Blender={(status.BlenderOnline ? "ON" : "OFF")}, Max={(status.MaxOnline ? "ON" : "OFF")}, UE5={(status.UnrealOnline ? "ON" : "OFF")}, Unity={(status.UnityOnline ? "ON" : "OFF")}, DAZ={(status.DazWatchOnline ? "Watch" : "Queue")}.\n{qa.Output}";
                 return new LiveExecutionResult(true, summary, string.Empty, qa.DataJson);
             }
         }
@@ -525,12 +588,18 @@ public sealed partial class AiCopilotViewModel : ObservableObject
             var ping = await _liveBridge.CheckStatusesAsync(settings, ct);
             if (ping.BlenderOnline)
             {
+                var exportAction = to switch
+                {
+                    CopilotContext.Unity => "export_unity_fbx",
+                    CopilotContext.Unreal => "export_ue5_fbx",
+                    _ => "export_modkit_fbx"
+                };
                 var expRes = await _liveBridge.ExecuteBlenderStructuredActionAsync(
-                    new Dictionary<string, object?> { ["action"] = "export_modkit_fbx", ["path"] = workingFbx },
+                    new Dictionary<string, object?> { ["action"] = exportAction, ["path"] = workingFbx },
                     settings,
                     ct);
                 logLines.Add(expRes.Ok
-                    ? $"[Hub/Export Blender] {expRes.Output}"
+                    ? $"[Hub/Export Blender ({exportAction})] {expRes.Output}"
                     : $"[Hub/Export Blender WARN] {expRes.Error}");
             }
         }
@@ -549,7 +618,7 @@ public sealed partial class AiCopilotViewModel : ObservableObject
             }
         }
 
-        // 3. Проверка FBX и контракта ModKit
+        // 3. Проверка FBX и контракта
         var qa = await _liveBridge.InspectModKitWorkspaceAsync(
             settings,
             ctx.Manifest,
@@ -559,13 +628,27 @@ public sealed partial class AiCopilotViewModel : ObservableObject
             ct);
         logLines.Add($"[Hub Validate] {qa.Output}");
 
-        // 4. Если целевая станция — ModKit, сразу конвертируем текстуры и собираем пакет
+        // 4. Перенос в целевую станцию (ModKit / Unreal / Unity / Blender / 3ds Max)
         if (to == CopilotContext.ModKit && File.Exists(workingFbx))
         {
             var mkRes = await _modKitAdapter.ImportFromWorkspaceAsync(ctx, StepExecutionMode.Auto, ct);
             logLines.Add(mkRes.Success
                 ? $"[Hub -> ModKit] {mkRes.Message}"
                 : $"[Hub -> ModKit ERR] {mkRes.Message}");
+        }
+        else if (to == CopilotContext.Unreal && File.Exists(workingFbx))
+        {
+            var ueRes = await _unrealAdapter.ImportFromWorkspaceAsync(ctx, StepExecutionMode.Auto, ct);
+            logLines.Add(ueRes.Success
+                ? $"[Hub -> Unreal UE5] {ueRes.Message}"
+                : $"[Hub -> Unreal UE5 ERR] {ueRes.Message}");
+        }
+        else if (to == CopilotContext.Unity && File.Exists(workingFbx))
+        {
+            var unityRes = await _unityAdapter.ImportFromWorkspaceAsync(ctx, StepExecutionMode.Auto, ct);
+            logLines.Add(unityRes.Success
+                ? $"[Hub -> Unity] {unityRes.Message}"
+                : $"[Hub -> Unity ERR] {unityRes.Message}");
         }
         else if (to == CopilotContext.Blender && File.Exists(workingFbx))
         {
@@ -608,15 +691,30 @@ public sealed partial class AiCopilotViewModel : ObservableObject
             logLines.Add($"[Hub INFO] Рабочий FBX пока отсутствует ({workingFbx}) — переключаем только активного помощника.");
         }
 
+        if (ctx.Manifest.CreativeContext is not null && to is CopilotContext.ModKit or CopilotContext.Unreal or CopilotContext.Unity)
+        {
+            ctx.Manifest.CreativeContext.TargetEngineProfile = to switch
+            {
+                CopilotContext.Unreal => "Ue5Mannequin",
+                CopilotContext.Unity => "UnityHumanoid",
+                _ => "InzoiBase"
+            };
+            PersistManifestSafe(ctx.Manifest);
+        }
+
         // 5. Отключаем старого агента, записываем эстафету и подключаем нового агента
         var handoffSummary = $"{reason}. {qa.Output}";
         SwitchActiveAgentStation(to, recordHandoffIfWorked: true, explicitHandoffSummary: handoffSummary);
 
-        // 6. Снимаем свежий снимок новой станции (если она живая или ModKit)
+        // 6. Снимаем свежий снимок новой станции (если она живая или ModKit/Unity)
         var inspectNew = await InspectStationInternalAsync(to, settings, ct);
         if (inspectNew.Ok)
         {
             _latestSceneSnapshotJson = inspectNew.DataJson;
+            if (!string.IsNullOrWhiteSpace(inspectNew.DataJson))
+            {
+                UpdateCreativeContextFromObservation(to, inspectNew.DataJson);
+            }
             logLines.Add($"[Hub -> Агент {GetShortStationName(to)}] Снимок загружен: {inspectNew.Output}");
         }
 
@@ -723,7 +821,9 @@ public sealed partial class AiCopilotViewModel : ObservableObject
         Messages.Add(userMsg);
         InputText = string.Empty;
         ClearPendingScreenshot();
+        SaveCopilotHistorySafe();
         IsSending = true;
+        _chatCts = new CancellationTokenSource();
 
         try
         {
@@ -739,26 +839,53 @@ public sealed partial class AiCopilotViewModel : ObservableObject
                     latestUserPrompt: prompt,
                     handoffs: GetCombinedHandoffs());
 
-                var rawReply = await _localAiService.SendCopilotChatAsync(
-                    Messages.ToList(),
-                    systemPrompt,
-                    settings,
-                    CancellationToken.None);
-
-                var reply = LocalAiService.StripThinkBlocks(rawReply);
-                var segments = ParseMessageSegments(reply, activeStation);
-                Messages.Add(new CopilotChatMessage
+                var streamMsg = new CopilotChatMessage
                 {
                     Role = "assistant",
                     Context = activeStation,
-                    RawText = reply,
-                    Segments = segments
-                });
+                    RawText = "Генерация ответа...",
+                    Segments = [new CopilotSegment { Text = "Генерация ответа..." }]
+                };
+                Messages.Add(streamMsg);
+
+                var lastUiUpdate = DateTime.UtcNow;
+                var rawReply = await _localAiService.StreamCopilotChatAsync(
+                    Messages.Take(Messages.Count - 1).ToList(),
+                    systemPrompt,
+                    settings,
+                    accumulated =>
+                    {
+                        var now = DateTime.UtcNow;
+                        if ((now - lastUiUpdate).TotalMilliseconds < 75) return;
+                        lastUiUpdate = now;
+                        var preview = LocalAiService.StripThinkBlocks(accumulated);
+                        if (string.IsNullOrWhiteSpace(preview)) preview = "Модель размышляет...";
+                        Application.Current?.Dispatcher.InvokeAsync(() =>
+                        {
+                            streamMsg.RawText = preview;
+                            streamMsg.Segments = [new CopilotSegment { Text = preview }];
+                        });
+                    },
+                    _chatCts.Token,
+                    activeContext: activeStation,
+                    modelOverride: ResolveCopilotModelOverride(settings));
+
+                var reply = LocalAiService.StripThinkBlocks(rawReply);
+                streamMsg.RawText = reply;
+                streamMsg.Segments = ParseMessageSegments(reply, activeStation);
                 LastCopilotError = string.Empty;
+                SaveCopilotHistorySafe();
                 return;
             }
 
-            await RunAgentLoopAsync(activeStation, settings);
+            await RunAgentLoopAsync(activeStation, settings, _chatCts.Token);
+            SaveCopilotHistorySafe();
+        }
+        catch (OperationCanceledException)
+        {
+            _appendMainLog("[Copilot] Генерация остановлена пользователем.");
+            AddSystemNote("Генерация ответа остановлена пользователем.", SelectedContext);
+            SaveCopilotHistorySafe();
         }
         catch (Exception ex)
         {
@@ -770,9 +897,17 @@ public sealed partial class AiCopilotViewModel : ObservableObject
         }
         finally
         {
+            _chatCts?.Dispose();
+            _chatCts = null;
             IsSending = false;
         }
     }
+
+    private static string? ResolveCopilotModelOverride(AppSettings settings) =>
+        settings.UseAgentOrchestratorFastForCopilot &&
+        settings.LocalAiBaseUrl.Contains(":5055", StringComparison.OrdinalIgnoreCase)
+            ? "agent-orchestrator-fast"
+            : null;
 
     private IReadOnlyList<AgentHandoffNote> GetCombinedHandoffs()
     {
@@ -780,14 +915,17 @@ public sealed partial class AiCopilotViewModel : ObservableObject
         return manifest is { HandoffHistory.Count: > 0 } ? manifest.HandoffHistory : _sessionHandoffs;
     }
 
-    private async Task RunAgentLoopAsync(CopilotContext station, AppSettings settings)
+    private async Task RunAgentLoopAsync(CopilotContext station, AppSettings settings, CancellationToken ct)
     {
         const int maxIterations = 5;
         var conversation = Messages.ToList();
         var originalUserPrompt = conversation.LastOrDefault(m => m.IsUser)?.RawText ?? string.Empty;
+        var modelOverride = ResolveCopilotModelOverride(settings);
 
         for (var step = 1; step <= maxIterations; step++)
         {
+            ct.ThrowIfCancellationRequested();
+
             var systemPrompt = _contextLoader.BuildCopilotSystemPrompt(
                 station,
                 _getActiveManifest(),
@@ -797,11 +935,36 @@ public sealed partial class AiCopilotViewModel : ObservableObject
                 latestUserPrompt: originalUserPrompt,
                 handoffs: GetCombinedHandoffs());
 
-            var rawReply = await _localAiService.SendCopilotChatAsync(
+            var assistantMsg = new CopilotChatMessage
+            {
+                Role = "assistant",
+                Context = station,
+                RawText = $"[Шаг {step}/{maxIterations}] Анализ и подготовка...",
+                Segments = [new CopilotSegment { Text = $"[Шаг {step}/{maxIterations}] Анализ и подготовка..." }]
+            };
+            Messages.Add(assistantMsg);
+
+            var lastUiUpdate = DateTime.UtcNow;
+            var rawReply = await _localAiService.StreamCopilotChatAsync(
                 conversation,
                 systemPrompt,
                 settings,
-                CancellationToken.None);
+                accumulated =>
+                {
+                    var now = DateTime.UtcNow;
+                    if ((now - lastUiUpdate).TotalMilliseconds < 75) return;
+                    lastUiUpdate = now;
+                    var preview = LocalAiService.StripThinkBlocks(accumulated);
+                    if (string.IsNullOrWhiteSpace(preview)) preview = $"[Шаг {step}/{maxIterations}] Модель размышляет...";
+                    Application.Current?.Dispatcher.InvokeAsync(() =>
+                    {
+                        assistantMsg.RawText = preview;
+                        assistantMsg.Segments = [new CopilotSegment { Text = preview }];
+                    });
+                },
+                ct,
+                activeContext: station,
+                modelOverride: modelOverride);
 
             var reply = LocalAiService.StripThinkBlocks(rawReply);
             var toolReq = TryParseAgentToolRequest(reply);
@@ -813,6 +976,7 @@ public sealed partial class AiCopilotViewModel : ObservableObject
                 {
                     "exec_blender" => ("python", NodeType.Blender),
                     "exec_max" => ("pymxs", NodeType.Max3ds),
+                    "exec_ue5" => ("ue5", NodeType.Unreal),
                     _ => ("daz", NodeType.DAZ)
                 };
                 segments.Add(new CopilotSegment
@@ -826,14 +990,8 @@ public sealed partial class AiCopilotViewModel : ObservableObject
                 });
             }
 
-            var assistantMsg = new CopilotChatMessage
-            {
-                Role = "assistant",
-                Context = station,
-                RawText = reply,
-                Segments = segments
-            };
-            Messages.Add(assistantMsg);
+            assistantMsg.RawText = reply;
+            assistantMsg.Segments = segments;
             conversation.Add(assistantMsg);
             LastCopilotError = string.Empty;
 
@@ -855,12 +1013,13 @@ public sealed partial class AiCopilotViewModel : ObservableObject
                 continue;
             }
 
-            // Если модель в авто-цикле сразу выдала блок кода (DAZ / Blender / 3ds Max), выполняем его с Undo
+            // Если модель в авто-цикле сразу выдала блок кода (DAZ / Blender / 3ds Max / UE5), выполняем его с Undo
             var expectedToolNode = station switch
             {
                 CopilotContext.DAZ => NodeType.DAZ,
                 CopilotContext.Blender => NodeType.Blender,
                 CopilotContext.Max3ds => NodeType.Max3ds,
+                CopilotContext.Unreal => NodeType.Unreal,
                 _ => (NodeType?)null
             };
 
@@ -890,6 +1049,72 @@ public sealed partial class AiCopilotViewModel : ObservableObject
         }
     }
 
+    private static string GetDefaultCopilotHistoryPath()
+    {
+        var appData = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+        return Path.Combine(appData, "Universal3DHub", "copilot_history.json");
+    }
+
+    private void LoadCopilotHistorySafe()
+    {
+        try
+        {
+            var path = GetDefaultCopilotHistoryPath();
+            if (!File.Exists(path)) return;
+            var json = File.ReadAllText(path);
+            var saved = JsonSerializer.Deserialize<List<PersistedCopilotMessage>>(json);
+            if (saved is null || saved.Count == 0) return;
+
+            foreach (var item in saved.TakeLast(30))
+            {
+                var segments = item.Role.Equals("user", StringComparison.OrdinalIgnoreCase)
+                    ? [new CopilotSegment { Text = item.RawText }]
+                    : ParseMessageSegments(item.RawText, item.Context);
+
+                Messages.Add(new CopilotChatMessage
+                {
+                    Role = item.Role,
+                    RawText = item.RawText,
+                    Context = item.Context,
+                    Timestamp = item.Timestamp,
+                    Segments = segments
+                });
+            }
+        }
+        catch
+        {
+            // Игнорируем поврежденный кэш истории
+        }
+    }
+
+    private void SaveCopilotHistorySafe()
+    {
+        try
+        {
+            var snapshot = Messages
+                .TakeLast(40)
+                .Select(m => new PersistedCopilotMessage(m.Role, m.RawText, m.Context, m.Timestamp))
+                .ToList();
+            var json = JsonSerializer.Serialize(snapshot, new JsonSerializerOptions { WriteIndented = true });
+
+            var defaultPath = GetDefaultCopilotHistoryPath();
+            var dir = Path.GetDirectoryName(defaultPath);
+            if (!string.IsNullOrWhiteSpace(dir)) Directory.CreateDirectory(dir);
+            File.WriteAllText(defaultPath, json);
+
+            var manifestPath = _getActiveManifestPath();
+            var jobDir = string.IsNullOrWhiteSpace(manifestPath) ? null : Path.GetDirectoryName(manifestPath);
+            if (!string.IsNullOrWhiteSpace(jobDir) && Directory.Exists(jobDir))
+            {
+                File.WriteAllText(Path.Combine(jobDir, "copilot_history.json"), json);
+            }
+        }
+        catch
+        {
+            // Не прерываем чат из-за ошибки записи кэша
+        }
+    }
+
     private async Task<(string Observation, bool StopLoop)> ExecuteAgentToolAsync(
         CopilotContext station,
         AgentToolRequest req,
@@ -908,6 +1133,10 @@ public sealed partial class AiCopilotViewModel : ObservableObject
             if (res.Ok)
             {
                 _latestSceneSnapshotJson = res.DataJson;
+                if (!string.IsNullOrWhiteSpace(res.DataJson))
+                {
+                    UpdateCreativeContextFromObservation(station, res.DataJson);
+                }
                 AddSystemNote($"[Агент {stationLabel} {step}/{maxSteps}] {res.Output}", station);
                 return ($"[РЕЗУЛЬТАТ inspect_scene]:\n{TruncateForContext(res.DataJson ?? res.Output, 6500)}", false);
             }
@@ -923,7 +1152,7 @@ public sealed partial class AiCopilotViewModel : ObservableObject
             var reason = doc.RootElement.TryGetProperty("reason", out var rProp) ? rProp.GetString() ?? "Запрос агента" : "Запрос агента";
             if (!TryParseTargetContext(toRaw, out var targetContext))
             {
-                return ($"[ОШИБКА request_hub_handoff]: Неизвестная целевая станция '{toRaw}'. Доступны: DAZ, Blender, Max3ds, ModKit.", false);
+                return ($"[ОШИБКА request_hub_handoff]: Неизвестная целевая станция '{toRaw}'. Доступны: DAZ, Blender, Max3ds, ModKit, Unreal, Unity.", false);
             }
 
             var report = await ExecuteHubTransitionInternalAsync(station, targetContext, reason, CancellationToken.None);
@@ -956,6 +1185,7 @@ public sealed partial class AiCopilotViewModel : ObservableObject
             var res = await _liveBridge.ExecuteDazStructuredActionAsync(payload, settings, CancellationToken.None);
             if (res.Ok)
             {
+                RecordCreativeToolSuccess(station, toolLower, res.Output);
                 AddSystemNote($"[DAZ Agent {step}/{maxSteps}] {toolLower}: {res.Output}", CopilotContext.DAZ);
                 var dataNote = string.IsNullOrWhiteSpace(res.DataJson) ? string.Empty : $"\nData:\n{TruncateForContext(res.DataJson, 3000)}";
                 return ($"[РЕЗУЛЬТАТ {toolLower} OK]: {res.Output}{dataNote}", false);
@@ -972,10 +1202,12 @@ public sealed partial class AiCopilotViewModel : ObservableObject
         {
             var payload = JsonSerializer.Deserialize<Dictionary<string, object?>>(req.RawJson) ?? [];
             payload.Remove("tool");
-            _appendMainLog($"[Blender Agent {step}/{maxSteps}] Выполнение action={payload.GetValueOrDefault("action")}...");
+            var actName = payload.GetValueOrDefault("action")?.ToString() ?? "blender_action";
+            _appendMainLog($"[Blender Agent {step}/{maxSteps}] Выполнение action={actName}...");
             var res = await _liveBridge.ExecuteBlenderStructuredActionAsync(payload, settings, CancellationToken.None);
             if (res.Ok)
             {
+                RecordCreativeToolSuccess(station, actName, res.Output);
                 AddSystemNote($"[Blender Agent {step}/{maxSteps}] {res.Output}", CopilotContext.Blender);
                 var dataNote = string.IsNullOrWhiteSpace(res.DataJson) ? string.Empty : $"\nData:\n{TruncateForContext(res.DataJson, 3000)}";
                 return ($"[РЕЗУЛЬТАТ blender_action OK]: {res.Output}{dataNote}", false);
@@ -991,10 +1223,12 @@ public sealed partial class AiCopilotViewModel : ObservableObject
         {
             var payload = JsonSerializer.Deserialize<Dictionary<string, object?>>(req.RawJson) ?? [];
             payload.Remove("tool");
-            _appendMainLog($"[Max Agent {step}/{maxSteps}] Выполнение action={payload.GetValueOrDefault("action")}...");
+            var actName = payload.GetValueOrDefault("action")?.ToString() ?? "max_action";
+            _appendMainLog($"[Max Agent {step}/{maxSteps}] Выполнение action={actName}...");
             var res = await _liveBridge.ExecuteMaxStructuredActionAsync(payload, settings, CancellationToken.None);
             if (res.Ok)
             {
+                RecordCreativeToolSuccess(station, actName, res.Output);
                 AddSystemNote($"[Max Agent {step}/{maxSteps}] {res.Output}", CopilotContext.Max3ds);
                 var dataNote = string.IsNullOrWhiteSpace(res.DataJson) ? string.Empty : $"\nData:\n{TruncateForContext(res.DataJson, 3000)}";
                 return ($"[РЕЗУЛЬТАТ max_action OK]: {res.Output}{dataNote}", false);
@@ -1006,15 +1240,73 @@ public sealed partial class AiCopilotViewModel : ObservableObject
             return ($"[ОШИБКА max_action]: {res.Error}", false);
         }
 
-        // --- ModKit Tools ---
+        // --- Unreal Engine 5 & Unity Structured Actions ---
+        if (toolLower == "ue5_action")
+        {
+            var payload = JsonSerializer.Deserialize<Dictionary<string, object?>>(req.RawJson) ?? [];
+            payload.Remove("tool");
+            var actName = payload.GetValueOrDefault("action")?.ToString() ?? "ue5_action";
+            _appendMainLog($"[UE5 Agent {step}/{maxSteps}] Выполнение action={actName}...");
+            var res = await _liveBridge.ExecuteUnrealStructuredActionAsync(payload, settings, CancellationToken.None);
+            if (res.Ok)
+            {
+                RecordCreativeToolSuccess(station, actName, res.Output);
+                AddSystemNote($"[UE5 Agent {step}/{maxSteps}] {res.Output}", CopilotContext.Unreal);
+                var dataNote = string.IsNullOrWhiteSpace(res.DataJson) ? string.Empty : $"\nData:\n{TruncateForContext(res.DataJson, 3000)}";
+                return ($"[РЕЗУЛЬТАТ ue5_action OK]: {res.Output}{dataNote}", false);
+            }
+
+            LastCopilotError = $"[UE5 Agent] {res.Error}";
+            _reportCliError(LastCopilotError);
+            AddSystemNote($"[UE5 Agent {step}/{maxSteps}] Ошибка: {res.Error}", CopilotContext.Unreal);
+            return ($"[ОШИБКА ue5_action]: {res.Error}", false);
+        }
+
+        if (toolLower == "unity_action")
+        {
+            var payload = JsonSerializer.Deserialize<Dictionary<string, object?>>(req.RawJson) ?? [];
+            payload.Remove("tool");
+            var actName = payload.GetValueOrDefault("action")?.ToString() ?? "unity_action";
+            _appendMainLog($"[Unity Agent {step}/{maxSteps}] Выполнение action={actName}...");
+            var res = await _liveBridge.ExecuteUnityStructuredActionAsync(payload, settings, CancellationToken.None);
+            if (res.Ok)
+            {
+                RecordCreativeToolSuccess(station, actName, res.Output);
+                AddSystemNote($"[Unity Agent {step}/{maxSteps}] {res.Output}", CopilotContext.Unity);
+                var dataNote = string.IsNullOrWhiteSpace(res.DataJson) ? string.Empty : $"\nData:\n{TruncateForContext(res.DataJson, 3000)}";
+                return ($"[РЕЗУЛЬТАТ unity_action OK]: {res.Output}{dataNote}", false);
+            }
+
+            LastCopilotError = $"[Unity Agent] {res.Error}";
+            _reportCliError(LastCopilotError);
+            AddSystemNote($"[Unity Agent {step}/{maxSteps}] Ошибка: {res.Error}", CopilotContext.Unity);
+            return ($"[ОШИБКА unity_action]: {res.Error}", false);
+        }
+
+        // --- Engine Texture & Packaging Tools ---
         if (toolLower == "convert_textures_ue5")
         {
-            _appendMainLog($"[ModKit Agent {step}/{maxSteps}] Конвертация текстур в UE5 PBR...");
+            _appendMainLog($"[{stationLabel} Agent {step}/{maxSteps}] Конвертация текстур в UE5 PBR...");
             var ctx = BuildEffectiveJobContext(settings);
-            var summary = _texturePipeline.ProcessForModKit(ctx);
-            var note = $"UE5 PBR готово: _D={summary.ConvertedDiffuseCount}, _N={summary.ConvertedNormalCount}, _ORM={summary.PackedOrmCount}, _M={summary.ConvertedMaskCount}.";
-            AddSystemNote($"[ModKit Agent {step}/{maxSteps}] {note}", CopilotContext.ModKit);
+            var summary = _texturePipeline.ProcessForTarget(ctx, TargetTextureProfile.Ue5Inzoi);
+            var note = $"UE5 PBR готово: _D={summary.ConvertedDiffuseCount}, DirectX _N={summary.ConvertedNormalCount}, _ORM={summary.PackedOrmCount}, _M={summary.ConvertedMaskCount}.";
+            RecordCreativeToolSuccess(station, toolLower, note);
+            AddSystemNote($"[{stationLabel} Agent {step}/{maxSteps}] {note}", station);
             return ($"[РЕЗУЛЬТАТ convert_textures_ue5]: {note}", false);
+        }
+
+        if (toolLower == "convert_textures_unity")
+        {
+            var unityProfile = settings.TextureProfile == TargetTextureProfile.UnityHdrp
+                ? TargetTextureProfile.UnityHdrp
+                : TargetTextureProfile.UnityUrp;
+            _appendMainLog($"[Unity Agent {step}/{maxSteps}] Конвертация текстур под {unityProfile}...");
+            var ctx = BuildEffectiveJobContext(settings);
+            var summary = _texturePipeline.ProcessForTarget(ctx, unityProfile);
+            var note = $"Unity ({unityProfile}) готово: _Albedo={summary.ConvertedDiffuseCount}, OpenGL _Normal={summary.ConvertedNormalCount}, _MaskMap={summary.PackedOrmCount}.";
+            RecordCreativeToolSuccess(station, toolLower, note);
+            AddSystemNote($"[Unity Agent {step}/{maxSteps}] {note}", CopilotContext.Unity);
+            return ($"[РЕЗУЛЬТАТ convert_textures_unity]: {note}", false);
         }
 
         if (toolLower == "prepare_modkit_package")
@@ -1028,13 +1320,36 @@ public sealed partial class AiCopilotViewModel : ObservableObject
                 : $"[ОШИБКА prepare_modkit_package]: {mkRes.Message}", false);
         }
 
+        if (toolLower == "prepare_ue5_package")
+        {
+            _appendMainLog($"[UE5 Agent {step}/{maxSteps}] Подготовка пакета Unreal Engine 5...");
+            var ctx = BuildEffectiveJobContext(settings);
+            var ueRes = await _unrealAdapter.ImportFromWorkspaceAsync(ctx, StepExecutionMode.Auto, CancellationToken.None);
+            AddSystemNote($"[UE5 Agent {step}/{maxSteps}] {ueRes.Message}", CopilotContext.Unreal);
+            return (ueRes.Success
+                ? $"[РЕЗУЛЬТАТ prepare_ue5_package OK]: {ueRes.Message}"
+                : $"[ОШИБКА prepare_ue5_package]: {ueRes.Message}", false);
+        }
+
+        if (toolLower == "prepare_unity_package")
+        {
+            _appendMainLog($"[Unity Agent {step}/{maxSteps}] Подготовка пакета Unity URP/HDRP...");
+            var ctx = BuildEffectiveJobContext(settings);
+            var unRes = await _unityAdapter.ImportFromWorkspaceAsync(ctx, StepExecutionMode.Auto, CancellationToken.None);
+            AddSystemNote($"[Unity Agent {step}/{maxSteps}] {unRes.Message}", CopilotContext.Unity);
+            return (unRes.Success
+                ? $"[РЕЗУЛЬТАТ prepare_unity_package OK]: {unRes.Message}"
+                : $"[ОШИБКА prepare_unity_package]: {unRes.Message}", false);
+        }
+
         // --- Arbitrary Script Execution (with Undo) ---
-        if (toolLower is "exec_daz" or "exec_blender" or "exec_max")
+        if (toolLower is "exec_daz" or "exec_blender" or "exec_max" or "exec_ue5")
         {
             var targetNode = toolLower switch
             {
                 "exec_blender" => NodeType.Blender,
                 "exec_max" => NodeType.Max3ds,
+                "exec_ue5" => NodeType.Unreal,
                 _ => NodeType.DAZ
             };
 
@@ -1052,6 +1367,7 @@ public sealed partial class AiCopilotViewModel : ObservableObject
 
             if (res.Ok)
             {
+                RecordCreativeToolSuccess(station, toolLower, res.Output);
                 var dataNote = string.IsNullOrWhiteSpace(res.DataJson) ? string.Empty : $"\nData:\n{TruncateForContext(res.DataJson, 3000)}";
                 return ($"[РЕЗУЛЬТАТ {toolLower} OK]: {res.Output}{dataNote}", false);
             }
@@ -1062,6 +1378,78 @@ public sealed partial class AiCopilotViewModel : ObservableObject
         }
 
         return ($"[ОШИБКА]: Неизвестный инструмент '{req.Tool}'.", false);
+    }
+
+    private void UpdateCreativeContextFromObservation(CopilotContext station, string dataJson)
+    {
+        var manifest = _getActiveManifest();
+        if (manifest is null || string.IsNullOrWhiteSpace(dataJson)) return;
+
+        try
+        {
+            manifest.CreativeContext ??= new CreativeContextState();
+            using var doc = JsonDocument.Parse(dataJson);
+            var root = doc.RootElement;
+
+            var pluginNames = new List<string>();
+            foreach (var propName in new[] { "enabledAddons", "activePlugins", "plugins", "pluginPaths", "packages" })
+            {
+                if (root.TryGetProperty(propName, out var arr) && arr.ValueKind == JsonValueKind.Array)
+                {
+                    foreach (var item in arr.EnumerateArray().Take(25))
+                    {
+                        var val = item.ValueKind == JsonValueKind.String
+                            ? item.GetString()
+                            : (item.TryGetProperty("name", out var nProp) ? nProp.GetString() : null);
+                        if (!string.IsNullOrWhiteSpace(val)) pluginNames.Add(val);
+                    }
+                }
+            }
+
+            if (pluginNames.Count > 0)
+            {
+                manifest.CreativeContext.DiscoveredPluginsByStation[station.ToString()] = pluginNames.Distinct().Take(25).ToList();
+                PersistManifestSafe(manifest);
+            }
+        }
+        catch
+        {
+            // Не прерываем пайплайн при нестандартной структуре снимка
+        }
+    }
+
+    private void RecordCreativeToolSuccess(CopilotContext station, string toolName, string summary)
+    {
+        var manifest = _getActiveManifest();
+        if (manifest is null) return;
+
+        manifest.CreativeContext ??= new CreativeContextState();
+        var cc = manifest.CreativeContext;
+        var entry = $"[{GetShortStationName(station)}/{toolName}] {TruncateOneLine(summary, 160)}";
+
+        var t = toolName.ToLowerInvariant();
+        if (t.Contains("morph") || t.Contains("shape") || t.Contains("blend"))
+        {
+            cc.AppliedMorphsAndShapeKeys.Add(entry);
+            if (cc.AppliedMorphsAndShapeKeys.Count > 15) cc.AppliedMorphsAndShapeKeys.RemoveAt(0);
+        }
+        else if (t.Contains("pose") || t.Contains("anim") || t.Contains("keyframe"))
+        {
+            cc.AnimationAndPoseNotes.Add(entry);
+            if (cc.AnimationAndPoseNotes.Count > 15) cc.AnimationAndPoseNotes.RemoveAt(0);
+        }
+        else if (t.Contains("material") || t.Contains("texture") || t.Contains("pbr"))
+        {
+            cc.MaterialAndLightingEdits.Add(entry);
+            if (cc.MaterialAndLightingEdits.Count > 15) cc.MaterialAndLightingEdits.RemoveAt(0);
+        }
+        else
+        {
+            cc.StationWorkLog.Add(entry);
+            if (cc.StationWorkLog.Count > 20) cc.StationWorkLog.RemoveAt(0);
+        }
+
+        PersistManifestSafe(manifest);
     }
 
     private static bool TryParseTargetContext(string raw, out CopilotContext target)
@@ -1089,6 +1477,18 @@ public sealed partial class AiCopilotViewModel : ObservableObject
             case "inzoi_mod":
             case "inzoi modkit":
                 target = CopilotContext.ModKit;
+                return true;
+            case "unreal":
+            case "ue5":
+            case "unreal engine":
+            case "unreal engine 5":
+                target = CopilotContext.Unreal;
+                return true;
+            case "unity":
+            case "unity3d":
+            case "urp":
+            case "hdrp":
+                target = CopilotContext.Unity;
                 return true;
             default:
                 target = CopilotContext.General;
@@ -1205,10 +1605,14 @@ public sealed partial class AiCopilotViewModel : ObservableObject
         BlenderOnline = status.BlenderOnline;
         MaxOnline = status.MaxOnline;
         DazWatchOnline = status.DazWatchOnline;
+        UnrealOnline = status.UnrealOnline;
+        UnityOnline = status.UnityOnline;
 
         BridgeStatusSummary =
             $"Blender: {(status.BlenderOnline ? "ON" : "OFF")} | " +
             $"Max: {(status.MaxOnline ? "ON" : "OFF")} | " +
+            $"UE5: {(status.UnrealOnline ? "ON" : "OFF")} | " +
+            $"Unity: {(status.UnityOnline ? "ON" : "OFF")} | " +
             $"DAZ: {(status.DazWatchOnline ? "Watch" : "Queue")}";
         _appendMainLog($"[LiveBridge] {BridgeStatusSummary}");
     }
@@ -1293,6 +1697,24 @@ public sealed partial class AiCopilotViewModel : ObservableObject
         {
             return NodeType.Max3ds;
         }
+        if (l is "ue5" or "unreal")
+        {
+            return NodeType.Unreal;
+        }
+        if (l is "cs" or "csharp" or "unity")
+        {
+            return NodeType.Unity;
+        }
+        if (code.Contains("import unreal", StringComparison.OrdinalIgnoreCase) ||
+            code.Contains("unreal.ScopedEditorTransaction", StringComparison.OrdinalIgnoreCase))
+        {
+            return NodeType.Unreal;
+        }
+        if (code.Contains("using UnityEditor", StringComparison.OrdinalIgnoreCase) ||
+            code.Contains("using UnityEngine", StringComparison.OrdinalIgnoreCase))
+        {
+            return NodeType.Unity;
+        }
         if (code.Contains("import pymxs", StringComparison.OrdinalIgnoreCase) ||
             code.Contains("pymxs.runtime", StringComparison.OrdinalIgnoreCase))
         {
@@ -1314,6 +1736,8 @@ public sealed partial class AiCopilotViewModel : ObservableObject
         {
             CopilotContext.Max3ds => NodeType.Max3ds,
             CopilotContext.DAZ => NodeType.DAZ,
+            CopilotContext.Unreal => NodeType.Unreal,
+            CopilotContext.Unity => NodeType.Unity,
             _ => NodeType.Blender
         };
     }

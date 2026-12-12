@@ -3,6 +3,7 @@ using System.Diagnostics;
 using System.IO;
 using System.Text;
 using System.Windows;
+using System.Windows.Media.Imaging;
 using Microsoft.Win32;
 using Universal3DHub.Models;
 using Universal3DHub.Services;
@@ -37,6 +38,8 @@ public sealed class MainViewModel : ObservableObject
     private string _statusMessage = "Готов к сборке маршрута.";
     private string _logText = string.Empty;
     private string _lastCliErrorLog = string.Empty;
+    private string _previewQaSummary = "Запустите маршрут или выберите папку текстур, чтобы увидеть рендеры и PBR-карты (_D / _N / _ORM / _MaskMap).";
+    private BatchQueueItem? _selectedBatchItem;
 
     private readonly StringBuilder _logBuilder = new();
     private readonly object _logLock = new();
@@ -96,10 +99,23 @@ public sealed class MainViewModel : ObservableObject
 
         PresetToModKitFullCommand = new RelayCommand(ApplyPresetToModKitFull, () => !IsRunning);
         PresetToModKitFastCommand = new RelayCommand(ApplyPresetToModKitFast, () => !IsRunning);
+        PresetToUe5Command = new RelayCommand(ApplyPresetToUe5, () => !IsRunning);
+        PresetToUnityCommand = new RelayCommand(ApplyPresetToUnity, () => !IsRunning);
         PresetToDazCommand = new RelayCommand(ApplyPresetToDaz, () => !IsRunning);
 
         BrowseSourceFbxCommand = new RelayCommand(BrowseSourceFbx, () => !IsRunning);
         BrowseTexturesDirCommand = new RelayCommand(BrowseTexturesDir, () => !IsRunning);
+
+        RefreshPreviewCommand = new RelayCommand(RefreshPreviewItems);
+        AddBatchFilesCommand = new RelayCommand(AddBatchFiles, () => !IsRunning);
+        AddBatchFolderCommand = new RelayCommand(AddBatchFolder, () => !IsRunning);
+        RemoveBatchItemCommand = new RelayCommand(RemoveSelectedBatchItem, () => SelectedBatchItem is not null && !IsRunning);
+        ClearBatchQueueCommand = new RelayCommand(() =>
+        {
+            BatchQueueItems.Clear();
+            RelayCommand.RaiseCanExecuteChanged();
+        }, () => BatchQueueItems.Count > 0 && !IsRunning);
+        RunBatchQueueCommand = new AsyncRelayCommand(RunBatchQueueAsync, () => BatchQueueItems.Count > 0 && PipelineSteps.Count > 0 && !IsRunning);
     }
 
     public AppSettings Settings => _settings;
@@ -121,6 +137,8 @@ public sealed class MainViewModel : ObservableObject
     }
 
     public ObservableCollection<PipelineStep> PipelineSteps { get; } = [];
+    public ObservableCollection<PreviewMediaItem> PreviewItems { get; } = [];
+    public ObservableCollection<BatchQueueItem> BatchQueueItems { get; } = [];
 
     public IReadOnlyList<AssetType> AssetTypes { get; } = Enum.GetValues<AssetType>();
     public IReadOnlyList<TransferDirection> Directions { get; } = Enum.GetValues<TransferDirection>();
@@ -147,19 +165,22 @@ public sealed class MainViewModel : ObservableObject
             if (!SetProperty(ref _selectedDirection, value)) return;
             if (value == TransferDirection.ToModKit)
             {
-                var preservedDaz = TargetSkeleton is not (SkeletonType.None or SkeletonType.InzoiBase)
+                var preservedDaz = TargetSkeleton is not (SkeletonType.None or SkeletonType.InzoiBase or SkeletonType.Ue5Mannequin or SkeletonType.UnityHumanoid)
                     ? TargetSkeleton
-                    : (CurrentSkeleton is not (SkeletonType.None or SkeletonType.InzoiBase)
+                    : (CurrentSkeleton is not (SkeletonType.None or SkeletonType.InzoiBase or SkeletonType.Ue5Mannequin or SkeletonType.UnityHumanoid)
                         ? CurrentSkeleton
                         : SkeletonType.Genesis8Female);
                 CurrentSkeleton = preservedDaz;
-                TargetSkeleton = SkeletonType.InzoiBase;
+                if (TargetSkeleton is not (SkeletonType.Ue5Mannequin or SkeletonType.UnityHumanoid))
+                {
+                    TargetSkeleton = SkeletonType.InzoiBase;
+                }
             }
             else if (value == TransferDirection.ToDaz)
             {
-                var preservedDaz = CurrentSkeleton is not (SkeletonType.None or SkeletonType.InzoiBase)
+                var preservedDaz = CurrentSkeleton is not (SkeletonType.None or SkeletonType.InzoiBase or SkeletonType.Ue5Mannequin or SkeletonType.UnityHumanoid)
                     ? CurrentSkeleton
-                    : (TargetSkeleton is not (SkeletonType.None or SkeletonType.InzoiBase)
+                    : (TargetSkeleton is not (SkeletonType.None or SkeletonType.InzoiBase or SkeletonType.Ue5Mannequin or SkeletonType.UnityHumanoid)
                         ? TargetSkeleton
                         : SkeletonType.Genesis8Female);
                 CurrentSkeleton = SkeletonType.InzoiBase;
@@ -234,9 +255,29 @@ public sealed class MainViewModel : ObservableObject
         private set => SetProperty(ref _lastCliErrorLog, value);
     }
 
+    public string PreviewQaSummary
+    {
+        get => _previewQaSummary;
+        private set => SetProperty(ref _previewQaSummary, value);
+    }
+
+    public BatchQueueItem? SelectedBatchItem
+    {
+        get => _selectedBatchItem;
+        set
+        {
+            if (SetProperty(ref _selectedBatchItem, value))
+            {
+                RelayCommand.RaiseCanExecuteChanged();
+            }
+        }
+    }
+
     public string RiggingSummary =>
-        $"Twist 1:1: {(_settings.ForceMergeTwistToParent ? "Слияние в родителя" : "Вкл (по умолч.)")} | " +
-        $"Pectoral: {(_settings.PreservePectoralBones ? "1:1 (clavicle_pec)" : "Слияние -> spine_05 (по умолч.)")} | " +
+        $"Профиль: {_settings.TextureProfile} | " +
+        $"Twist 1:1: {(_settings.ForceMergeTwistToParent ? "Слияние" : "Вкл")} | " +
+        $"Pectoral: {(_settings.PreservePectoralBones ? "1:1" : "spine_05")} | " +
+        $"Рост: {(_settings.PreserveCustomProportions ? "Авторский" : "Zoi 0.944")} | " +
         $"VRAM Unload: {(_settings.UnloadModelBeforeHeavy3DStep ? "Вкл" : "Выкл")}";
 
     public AsyncRelayCommand RunPipelineCommand { get; }
@@ -256,10 +297,18 @@ public sealed class MainViewModel : ObservableObject
 
     public RelayCommand PresetToModKitFullCommand { get; }
     public RelayCommand PresetToModKitFastCommand { get; }
+    public RelayCommand PresetToUe5Command { get; }
+    public RelayCommand PresetToUnityCommand { get; }
     public RelayCommand PresetToDazCommand { get; }
 
     public RelayCommand BrowseSourceFbxCommand { get; }
     public RelayCommand BrowseTexturesDirCommand { get; }
+    public RelayCommand RefreshPreviewCommand { get; }
+    public RelayCommand AddBatchFilesCommand { get; }
+    public RelayCommand AddBatchFolderCommand { get; }
+    public RelayCommand RemoveBatchItemCommand { get; }
+    public RelayCommand ClearBatchQueueCommand { get; }
+    public AsyncRelayCommand RunBatchQueueCommand { get; }
 
     public void UpdateSettings(AppSettings updated)
     {
@@ -325,6 +374,7 @@ public sealed class MainViewModel : ObservableObject
 
     private void ApplyPresetToModKitFull()
     {
+        TargetSkeleton = SkeletonType.InzoiBase;
         SelectedDirection = TransferDirection.ToModKit;
         PipelineSteps.Clear();
         PipelineSteps.Add(new PipelineStep { StepIndex = 0, Node = NodeType.DAZ, Mode = StepExecutionMode.Auto });
@@ -336,11 +386,32 @@ public sealed class MainViewModel : ObservableObject
 
     private void ApplyPresetToModKitFast()
     {
+        TargetSkeleton = SkeletonType.InzoiBase;
         SelectedDirection = TransferDirection.ToModKit;
         PipelineSteps.Clear();
         PipelineSteps.Add(new PipelineStep { StepIndex = 0, Node = NodeType.DAZ, Mode = StepExecutionMode.Auto });
         PipelineSteps.Add(new PipelineStep { StepIndex = 1, Node = NodeType.Blender, Mode = StepExecutionMode.Auto });
         PipelineSteps.Add(new PipelineStep { StepIndex = 2, Node = NodeType.ModKit, Mode = StepExecutionMode.Auto });
+    }
+
+    private void ApplyPresetToUe5()
+    {
+        TargetSkeleton = SkeletonType.Ue5Mannequin;
+        SelectedDirection = TransferDirection.ToModKit;
+        PipelineSteps.Clear();
+        PipelineSteps.Add(new PipelineStep { StepIndex = 0, Node = NodeType.DAZ, Mode = StepExecutionMode.Auto });
+        PipelineSteps.Add(new PipelineStep { StepIndex = 1, Node = NodeType.Blender, Mode = StepExecutionMode.Auto });
+        PipelineSteps.Add(new PipelineStep { StepIndex = 2, Node = NodeType.Unreal, Mode = StepExecutionMode.Auto });
+    }
+
+    private void ApplyPresetToUnity()
+    {
+        TargetSkeleton = SkeletonType.UnityHumanoid;
+        SelectedDirection = TransferDirection.ToModKit;
+        PipelineSteps.Clear();
+        PipelineSteps.Add(new PipelineStep { StepIndex = 0, Node = NodeType.DAZ, Mode = StepExecutionMode.Auto });
+        PipelineSteps.Add(new PipelineStep { StepIndex = 1, Node = NodeType.Blender, Mode = StepExecutionMode.Auto });
+        PipelineSteps.Add(new PipelineStep { StepIndex = 2, Node = NodeType.Unity, Mode = StepExecutionMode.Auto });
     }
 
     private void ApplyPresetToDaz()
@@ -368,6 +439,10 @@ public sealed class MainViewModel : ObservableObject
         var blenderAdapter = new BlenderAdapter(_processRunner);
         var maxAdapter = new MaxAdapter(_processRunner);
         var modKitAdapter = new ModKitAdapter();
+        var texturePipeline = new TexturePipelineService();
+        var liveBridge = new LiveBridgeService(_processRunner);
+        var unrealAdapter = new UnrealAdapter(texturePipeline, liveBridge);
+        var unityAdapter = new UnityAdapter(texturePipeline, liveBridge);
         var localAiAdapter = new LocalAiAdapter(_localAiService, blenderAdapter, maxAdapter);
 
         _activeRouter = new PipelineRouter(
@@ -379,6 +454,8 @@ public sealed class MainViewModel : ObservableObject
             blenderAdapter,
             maxAdapter,
             modKitAdapter,
+            unrealAdapter,
+            unityAdapter,
             localAiAdapter);
 
         _activeRouter.WaitingStateChanged += waiting =>
@@ -411,6 +488,7 @@ public sealed class MainViewModel : ObservableObject
             _lastJobContext = context;
             RelayCommand.RaiseCanExecuteChanged();
             var ok = await _activeRouter.ExecutePipelineAsync(context, _cts.Token);
+            RefreshPreviewItems();
             StatusMessage = ok
                 ? $"Готово! Результат: {context.Manifest.FbxFilePath}"
                 : "Маршрут остановлен из-за ошибки (см. лог CLI).";
@@ -467,9 +545,20 @@ public sealed class MainViewModel : ObservableObject
         lines.Add($"{OkTag(!hasNonAsciiWorkspace)} WorkspaceRoot: {_settings.WorkspaceRoot}" + (hasNonAsciiWorkspace ? " (содержит не-ASCII/кириллицу!)" : ""));
         if (hasNonAsciiWorkspace) warnings++;
 
-        var requiredScripts = new[] { "blender_worker.py", "daz_bridge.dsa", "daz_live_exec.dsa", "max_worker.py", "max_manual_open.py" };
+        var requiredScripts = new[]
+        {
+            "blender_worker.py",
+            "blender_live_addon.py",
+            "daz_bridge.dsa",
+            "daz_live_exec.dsa",
+            "max_worker.py",
+            "max_manual_open.py",
+            "max_live_listener.py",
+            "ue5_live_bridge.py",
+            "UnityLiveBridge.cs"
+        };
         var missingScripts = requiredScripts.Where(s => !File.Exists(Path.Combine(_settings.ScriptsDirectory, s))).ToList();
-        lines.Add($"{OkTag(missingScripts.Count == 0)} Scripts ({_settings.ScriptsDirectory}): {(missingScripts.Count == 0 ? "все ключевые скрипты найдены" : "отсутствуют: " + string.Join(", ", missingScripts))}");
+        lines.Add($"{OkTag(missingScripts.Count == 0)} Scripts ({_settings.ScriptsDirectory}): {(missingScripts.Count == 0 ? "все ключевые скрипты и мосты найдены" : "отсутствуют: " + string.Join(", ", missingScripts))}");
         if (missingScripts.Count > 0) warnings++;
 
         if (File.Exists(_settings.BoneMappingFilePath))
@@ -477,8 +566,8 @@ public sealed class MainViewModel : ObservableObject
             try
             {
                 var doc = _boneMappingService.LoadMapping(_settings.BoneMappingFilePath);
-                lines.Add($"[OK] bone_mapping.json v{doc.SchemaVersion}: профилей {doc.Profiles.Count} (ожидается 9 для G1–G9)");
-                if (doc.Profiles.Count < 9) warnings++;
+                lines.Add($"[OK] bone_mapping.json v{doc.SchemaVersion}: исходных профилей {doc.Profiles.Count} (G1–G9), целевых движков {doc.TargetProfiles.Count} (inZOI / UE5 / Unity)");
+                if (doc.Profiles.Count < 9 || doc.TargetProfiles.Count < 3) warnings++;
             }
             catch (Exception ex)
             {
@@ -495,6 +584,7 @@ public sealed class MainViewModel : ObservableObject
         lines.Add($"{OkTag(File.Exists(_settings.BlenderExePath))} Blender: {_settings.BlenderExePath}");
         lines.Add($"{OkTag(File.Exists(_settings.DazExePath))} DAZ Studio: {_settings.DazExePath}");
         lines.Add($"[INFO] 3ds Max: {(File.Exists(_settings.MaxExePath) ? _settings.MaxExePath : "не найден (опционально)")}");
+        lines.Add($"[INFO] Папки движков: ModKit={_settings.ModKitProjectsDir} | UE5={_settings.UnrealProjectsDir} | Unity={_settings.UnityProjectsDir}");
         lines.Add($"[INFO] Эталоны Zoi: Female={(File.Exists(_settings.ZoiFemaleBodyFbxPath) ? "OK" : "нет")}, Male={(File.Exists(_settings.ZoiMaleBodyFbxPath) ? "OK" : "нет")}, Skeleton={(File.Exists(_settings.ZoiBaseSkeletonFbxPath) ? "OK" : "нет")}");
         if (!File.Exists(_settings.BlenderExePath)) warnings++;
 
@@ -503,7 +593,7 @@ public sealed class MainViewModel : ObservableObject
         if (!aiOk) warnings++;
 
         var bridge = await new LiveBridgeService(_processRunner).CheckStatusesAsync(_settings, CancellationToken.None);
-        lines.Add($"[INFO] Live Bridge: Blender={(bridge.BlenderOnline ? "ON" : "OFF")}, Max={(bridge.MaxOnline ? "ON" : "OFF")}, DAZ={(bridge.DazWatchOnline ? "Watch" : "Queue")}");
+        lines.Add($"[INFO] Live Bridge: Blender={(bridge.BlenderOnline ? "ON" : "OFF")}, Max={(bridge.MaxOnline ? "ON" : "OFF")}, UE5={(bridge.UnrealOnline ? "ON" : "OFF")}, Unity={(bridge.UnityOnline ? "ON" : "OFF")}, DAZ={(bridge.DazWatchOnline ? "Watch" : "Queue")}");
         lines.Add($"[INFO] База знаний: {Copilot.DocsStatusText}");
 
         var report = string.Join(Environment.NewLine, lines);
@@ -628,6 +718,239 @@ public sealed class MainViewModel : ObservableObject
         if (dialog.ShowDialog() == true)
         {
             TexturesDir = dialog.FolderName;
+            RefreshPreviewItems();
+        }
+    }
+
+    private void RefreshPreviewItems()
+    {
+        PreviewItems.Clear();
+        var manifest = _lastJobContext?.Manifest;
+        var summaryParts = new List<string>();
+
+        if (manifest is not null)
+        {
+            var fbxExists = File.Exists(manifest.FbxFilePath);
+            var sizeKb = fbxExists ? Math.Round(new FileInfo(manifest.FbxFilePath).Length / 1024.0, 1) : 0.0;
+            summaryParts.Add($"Ассет: {manifest.AssetName} | FBX: {(fbxExists ? $"{sizeKb} KB" : "нет")}");
+            summaryParts.Add($"Слоты ({manifest.MaterialSlots.Count}): {(manifest.MaterialSlots.Count > 0 ? string.Join(", ", manifest.MaterialSlots.Take(6)) : "—")}");
+            summaryParts.Add($"Немаппированных костей: {manifest.UnmappedBones.Count}");
+            if (!string.IsNullOrWhiteSpace(manifest.MaterialSpecsPath) && File.Exists(manifest.MaterialSpecsPath))
+            {
+                summaryParts.Add("materials_spec.json: Готов");
+            }
+
+            foreach (var renderPath in manifest.PreviewRenders.Where(File.Exists).Take(6))
+            {
+                AddPreviewCard(renderPath, "3D Рендер (VLM)");
+            }
+        }
+
+        var texDir = !string.IsNullOrWhiteSpace(manifest?.TexturesDir) && Directory.Exists(manifest.TexturesDir)
+            ? manifest.TexturesDir
+            : TexturesDir;
+
+        if (!string.IsNullOrWhiteSpace(texDir) && Directory.Exists(texDir))
+        {
+            var texFiles = Directory.GetFiles(texDir, "*.*", SearchOption.TopDirectoryOnly)
+                .Where(f => Path.GetExtension(f).ToLowerInvariant() is ".png" or ".jpg" or ".jpeg" or ".bmp")
+                .OrderByDescending(f => Path.GetFileName(f).StartsWith("T_", StringComparison.OrdinalIgnoreCase))
+                .Take(20);
+            foreach (var tf in texFiles)
+            {
+                var stem = Path.GetFileNameWithoutExtension(tf);
+                var cat = stem.StartsWith("T_", StringComparison.OrdinalIgnoreCase) ? "PBR Результат" : "Исходная текстура";
+                AddPreviewCard(tf, cat);
+            }
+        }
+
+        PreviewQaSummary = summaryParts.Count > 0
+            ? string.Join("  |  ", summaryParts)
+            : (PreviewItems.Count > 0 ? $"Найдено изображений для предпросмотра: {PreviewItems.Count}" : "Нет доступных рендеров и текстур.");
+    }
+
+    private void AddPreviewCard(string filePath, string category)
+    {
+        try
+        {
+            var bmp = new BitmapImage();
+            bmp.BeginInit();
+            bmp.CacheOption = BitmapCacheOption.OnLoad;
+            bmp.DecodePixelWidth = 340;
+            bmp.UriSource = new Uri(filePath, UriKind.Absolute);
+            bmp.EndInit();
+            bmp.Freeze();
+
+            PreviewItems.Add(new PreviewMediaItem
+            {
+                Title = Path.GetFileName(filePath),
+                Category = category,
+                FilePath = filePath,
+                ResolutionLabel = $"{bmp.PixelWidth}×{bmp.PixelHeight} px",
+                Image = bmp
+            });
+        }
+        catch
+        {
+            // Пропускаем неподдерживаемые форматы превью
+        }
+    }
+
+    private void AddBatchFiles()
+    {
+        var dialog = new OpenFileDialog
+        {
+            Title = "Выберите FBX-файлы для пакетной очереди",
+            Filter = "FBX files (*.fbx)|*.fbx|All files (*.*)|*.*",
+            Multiselect = true
+        };
+        if (dialog.ShowDialog() != true) return;
+
+        foreach (var file in dialog.FileNames)
+        {
+            EnqueueBatchFbx(file);
+        }
+        RelayCommand.RaiseCanExecuteChanged();
+    }
+
+    private void AddBatchFolder()
+    {
+        var dialog = new OpenFolderDialog
+        {
+            Title = "Выберите папку с FBX-файлами для пакетной обработки"
+        };
+        if (dialog.ShowDialog() != true) return;
+
+        foreach (var file in Directory.GetFiles(dialog.FolderName, "*.fbx", SearchOption.AllDirectories).Take(100))
+        {
+            EnqueueBatchFbx(file);
+        }
+        RelayCommand.RaiseCanExecuteChanged();
+    }
+
+    private void EnqueueBatchFbx(string fbxPath)
+    {
+        if (BatchQueueItems.Any(i => i.SourceFbxPath.Equals(fbxPath, StringComparison.OrdinalIgnoreCase))) return;
+        var dir = Path.GetDirectoryName(fbxPath) ?? string.Empty;
+        var texCandidate = Path.Combine(dir, "Textures");
+        var resolvedTexDir = Directory.Exists(texCandidate) ? texCandidate : (Directory.Exists(TexturesDir) ? TexturesDir : dir);
+        BatchQueueItems.Add(new BatchQueueItem
+        {
+            AssetName = Path.GetFileNameWithoutExtension(fbxPath),
+            SourceFbxPath = fbxPath,
+            TexturesDir = resolvedTexDir
+        });
+    }
+
+    private void RemoveSelectedBatchItem()
+    {
+        if (SelectedBatchItem is null || IsRunning) return;
+        BatchQueueItems.Remove(SelectedBatchItem);
+        SelectedBatchItem = BatchQueueItems.FirstOrDefault();
+        RelayCommand.RaiseCanExecuteChanged();
+    }
+
+    private async Task RunBatchQueueAsync()
+    {
+        if (IsRunning || BatchQueueItems.Count == 0 || PipelineSteps.Count == 0) return;
+
+        IsRunning = true;
+        IsWaitingForUser = false;
+        _cts = new CancellationTokenSource();
+        RelayCommand.RaiseCanExecuteChanged();
+
+        var dazAdapter = new DazAdapter(_processRunner);
+        var blenderAdapter = new BlenderAdapter(_processRunner);
+        var maxAdapter = new MaxAdapter(_processRunner);
+        var modKitAdapter = new ModKitAdapter();
+        var texturePipeline = new TexturePipelineService();
+        var liveBridge = new LiveBridgeService(_processRunner);
+        var unrealAdapter = new UnrealAdapter(texturePipeline, liveBridge);
+        var unityAdapter = new UnityAdapter(texturePipeline, liveBridge);
+        var localAiAdapter = new LocalAiAdapter(_localAiService, blenderAdapter, maxAdapter);
+
+        _activeRouter = new PipelineRouter(
+            _settings,
+            _backupService,
+            _boneMappingService,
+            _localAiService,
+            dazAdapter,
+            blenderAdapter,
+            maxAdapter,
+            modKitAdapter,
+            unrealAdapter,
+            unityAdapter,
+            localAiAdapter);
+
+        var okCount = 0;
+        var failCount = 0;
+        try
+        {
+            for (var idx = 0; idx < BatchQueueItems.Count; idx++)
+            {
+                _cts.Token.ThrowIfCancellationRequested();
+                var item = BatchQueueItems[idx];
+                item.Status = "Выполняется...";
+                item.Note = string.Empty;
+                StatusMessage = $"Пакетная очередь [{idx + 1}/{BatchQueueItems.Count}]: {item.AssetName}...";
+
+                var clonedSteps = PipelineSteps.Select(s => new PipelineStep
+                {
+                    StepIndex = s.StepIndex,
+                    Node = s.Node,
+                    Mode = StepExecutionMode.Auto,
+                    Status = StepStatus.Pending
+                }).ToList();
+
+                var ctx = _activeRouter.InitializeJob(
+                    item.AssetName,
+                    SelectedAssetType,
+                    SelectedDirection,
+                    CurrentSkeleton,
+                    TargetSkeleton,
+                    item.SourceFbxPath,
+                    item.TexturesDir,
+                    AiUserPrompt,
+                    clonedSteps,
+                    AppendLog,
+                    ReportCliError);
+
+                _lastJobContext = ctx;
+                var ok = await _activeRouter.ExecutePipelineAsync(ctx, _cts.Token);
+                if (ok)
+                {
+                    okCount++;
+                    item.Status = "Готово";
+                    item.Note = $"Слоты: {ctx.Manifest.MaterialSlots.Count}, Немап.: {ctx.Manifest.UnmappedBones.Count}";
+                }
+                else
+                {
+                    failCount++;
+                    item.Status = "Ошибка";
+                    item.Note = "См. журнал / CLI ошибки";
+                }
+            }
+
+            RefreshPreviewItems();
+            StatusMessage = $"Пакетная очередь завершена: успешно {okCount}, с ошибками {failCount}.";
+            AppendLog($"[BatchQueue] Итог: успешно={okCount}, ошибок={failCount}.");
+        }
+        catch (OperationCanceledException)
+        {
+            StatusMessage = $"Пакетная очередь прервана (выполнено {okCount}, ошибок {failCount}).";
+        }
+        catch (Exception ex)
+        {
+            ReportCliError(ex.ToString());
+            StatusMessage = $"Ошибка пакетной очереди: {ex.Message}";
+        }
+        finally
+        {
+            IsRunning = false;
+            IsWaitingForUser = false;
+            _cts?.Dispose();
+            _cts = null;
+            RelayCommand.RaiseCanExecuteChanged();
         }
     }
 }

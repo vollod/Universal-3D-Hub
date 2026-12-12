@@ -1,12 +1,13 @@
 import { useMemo, useState } from 'react';
 import { Search } from 'lucide-react';
-import type { BoneMappingData, PrimaryPair, WeightMergeRule } from '../types/mapping';
+import type { PrimaryPair, TargetSkeletonProfile, WeightMergeRule } from '../types/mapping';
 
 interface PrimaryTableProps {
   pairs: PrimaryPair[];
   selectedPair: PrimaryPair | null;
   onSelectPair: (pair: PrimaryPair) => void;
   sourceLabel?: string;
+  targetProfile?: TargetSkeletonProfile | null;
 }
 
 export function PrimaryMappingTable({
@@ -14,9 +15,15 @@ export function PrimaryMappingTable({
   selectedPair,
   onSelectPair,
   sourceLabel = 'DAZ',
+  targetProfile,
 }: PrimaryTableProps) {
   const [query, setQuery] = useState('');
   const [category, setCategory] = useState('all');
+
+  const resolveTargetBone = (canonicalInzoiBone: string) =>
+    targetProfile?.canonicalToTargetMap?.[canonicalInzoiBone] ?? canonicalInzoiBone;
+
+  const targetTitle = targetProfile ? `${targetProfile.engine} (${targetProfile.targetKey})` : 'InzoiBase (ModKit)';
 
   const categories = useMemo(() => {
     const set = new Set(pairs.map((p) => p.category));
@@ -28,13 +35,15 @@ export function PrimaryMappingTable({
     return pairs.filter((p) => {
       if (category !== 'all' && p.category !== category) return false;
       if (!q) return true;
+      const mappedTarget = resolveTargetBone(p.inzoi).toLowerCase();
       return (
         p.daz.toLowerCase().includes(q) ||
         p.inzoi.toLowerCase().includes(q) ||
+        mappedTarget.includes(q) ||
         p.notes.toLowerCase().includes(q)
       );
     });
-  }, [pairs, query, category]);
+  }, [pairs, query, category, targetProfile]);
 
   return (
     <div className="bg-white border border-slate-200 rounded-lg overflow-hidden">
@@ -44,7 +53,7 @@ export function PrimaryMappingTable({
             Прямое двустороннее соответствие 1:1 ({filtered.length} из {pairs.length})
           </h2>
           <p className="text-xs text-slate-500 mt-0.5">
-            ToModKit использует DAZ → InzoiBase · ToDaz автоматически инвертирует InzoiBase → DAZ
+            Целевой профиль: {targetTitle} · макс. {targetProfile?.maxBoneInfluencesPerVertex ?? 4} влияний на вершину
           </p>
         </div>
 
@@ -85,7 +94,7 @@ export function PrimaryMappingTable({
               <tr>
                 <th className="py-2.5 px-4 font-semibold">#</th>
                 <th className="py-2.5 px-4 font-semibold">{sourceLabel} (DAZ)</th>
-                <th className="py-2.5 px-4 font-semibold">InzoiBase (ModKit)</th>
+                <th className="py-2.5 px-4 font-semibold">{targetTitle}</th>
                 <th className="py-2.5 px-4 font-semibold">Группа</th>
                 <th className="py-2.5 px-4 font-semibold">Примечание</th>
               </tr>
@@ -93,6 +102,7 @@ export function PrimaryMappingTable({
             <tbody className="divide-y divide-slate-100">
               {filtered.map((p, idx) => {
                 const isSelected = selectedPair?.daz === p.daz;
+                const mappedTarget = resolveTargetBone(p.inzoi);
                 return (
                   <tr
                     key={p.daz}
@@ -103,7 +113,7 @@ export function PrimaryMappingTable({
                   >
                     <td className="py-2 px-4 font-mono tabular-nums text-slate-400">{idx + 1}</td>
                     <td className="py-2 px-4 font-mono font-medium text-blue-700">{p.daz}</td>
-                    <td className="py-2 px-4 font-mono font-medium text-amber-700">{p.inzoi}</td>
+                    <td className="py-2 px-4 font-mono font-medium text-amber-700">{mappedTarget}</td>
                     <td className="py-2 px-4 text-slate-600">{p.category}</td>
                     <td className="py-2 px-4 text-slate-500">{p.notes}</td>
                   </tr>
@@ -123,6 +133,7 @@ interface MergeRulesTableProps {
   utilityBones?: string[];
   utilityFallback?: Record<string, string>;
   sourceLabel?: string;
+  targetProfile?: TargetSkeletonProfile | null;
 }
 
 export function MergeRulesTable({
@@ -131,9 +142,17 @@ export function MergeRulesTable({
   utilityBones = [],
   utilityFallback = {},
   sourceLabel = 'DAZ',
+  targetProfile,
 }: MergeRulesTableProps) {
   const [query, setQuery] = useState('');
   const [category, setCategory] = useState('all');
+
+  const resolveMergeTarget = (canonicalTarget: string) =>
+    direction === 'ToModKit'
+      ? (targetProfile?.canonicalToTargetMap?.[canonicalTarget] ?? canonicalTarget)
+      : canonicalTarget;
+
+  const targetEngineName = targetProfile?.targetKey ?? 'InzoiBase';
 
   const entries = useMemo(() => Object.entries(rules), [rules]);
 
@@ -147,13 +166,15 @@ export function MergeRulesTable({
     return entries.filter(([src, rule]) => {
       if (category !== 'all' && rule.category !== category) return false;
       if (!q) return true;
+      const mapped = resolveMergeTarget(rule.targetBone).toLowerCase();
       return (
         src.toLowerCase().includes(q) ||
         rule.targetBone.toLowerCase().includes(q) ||
+        mapped.includes(q) ||
         rule.reason.toLowerCase().includes(q)
       );
     });
-  }, [entries, query, category]);
+  }, [entries, query, category, targetProfile, direction]);
 
   return (
     <div className="space-y-6">
@@ -162,12 +183,12 @@ export function MergeRulesTable({
           <div>
             <h2 className="text-sm font-semibold text-slate-900">
               {direction === 'ToModKit'
-                ? `Правила слияния весов DAZ → InzoiBase (${filtered.length} из ${entries.length})`
+                ? `Правила слияния весов DAZ → ${targetEngineName} (${filtered.length} из ${entries.length})`
                 : `Правила слияния весов InzoiBase → DAZ (${filtered.length} из ${entries.length})`}
             </h2>
             <p className="text-xs text-slate-500 mt-0.5">
               {direction === 'ToModKit'
-                ? `Лишние кости ${sourceLabel} (hip, грудные/лицевые/стопа) переносятся на ближайшего родителя; макс. 4 влияния на вершину.`
+                ? `Лишние кости ${sourceLabel} (hip, грудные/лицевые/стопа) переносятся на ближайшего родителя; макс. ${targetProfile?.maxBoneInfluencesPerVertex ?? 4} влияний.`
                 : `Корректирующие, объемные (bulge/half/correctiveRoot) и доп. twist-кости InzoiBase сворачиваются в соответствующие кости ${sourceLabel}.`}
             </p>
           </div>
@@ -214,7 +235,7 @@ export function MergeRulesTable({
                 <tr key={src} className="hover:bg-slate-50">
                   <td className="py-2 px-4 font-mono tabular-nums text-slate-400">{idx + 1}</td>
                   <td className="py-2 px-4 font-mono font-medium text-slate-900">{src}</td>
-                  <td className="py-2 px-4 font-mono font-medium text-blue-700">{rule.targetBone}</td>
+                  <td className="py-2 px-4 font-mono font-medium text-blue-700">{resolveMergeTarget(rule.targetBone)}</td>
                   <td className="py-2 px-4 text-slate-600">{rule.category}</td>
                   <td className="py-2 px-4 text-slate-500">{rule.reason}</td>
                 </tr>

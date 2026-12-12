@@ -108,6 +108,48 @@
                         </Button.Style>
                     </Button>
 
+                    <Button Content="Unreal UE5"
+                            Command="{Binding SelectStationCommand}"
+                            CommandParameter="{x:Static models:CopilotContext.Unreal}"
+                            FontSize="11"
+                            Padding="9,4"
+                            Margin="0,2,4,2"
+                            ToolTip="Активировать Агента Unreal Engine 5 (Python Live Bridge :17348)">
+                        <Button.Style>
+                            <Style TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
+                                <Style.Triggers>
+                                    <DataTrigger Binding="{Binding IsUnrealActive}" Value="True">
+                                        <Setter Property="Background" Value="#2563EB" />
+                                        <Setter Property="BorderBrush" Value="#2563EB" />
+                                        <Setter Property="Foreground" Value="#FFFFFF" />
+                                        <Setter Property="FontWeight" Value="SemiBold" />
+                                    </DataTrigger>
+                                </Style.Triggers>
+                            </Style>
+                        </Button.Style>
+                    </Button>
+
+                    <Button Content="Unity"
+                            Command="{Binding SelectStationCommand}"
+                            CommandParameter="{x:Static models:CopilotContext.Unity}"
+                            FontSize="11"
+                            Padding="9,4"
+                            Margin="0,2,4,2"
+                            ToolTip="Активировать Агента Unity URP/HDRP (UnityLiveBridge.cs :17349)">
+                        <Button.Style>
+                            <Style TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
+                                <Style.Triggers>
+                                    <DataTrigger Binding="{Binding IsUnityActive}" Value="True">
+                                        <Setter Property="Background" Value="#2563EB" />
+                                        <Setter Property="BorderBrush" Value="#2563EB" />
+                                        <Setter Property="Foreground" Value="#FFFFFF" />
+                                        <Setter Property="FontWeight" Value="SemiBold" />
+                                    </DataTrigger>
+                                </Style.Triggers>
+                            </Style>
+                        </Button.Style>
+                    </Button>
+
                     <Button Content="Hub"
                             Command="{Binding SelectStationCommand}"
                             CommandParameter="{x:Static models:CopilotContext.General}"
@@ -162,13 +204,13 @@
                               IsChecked="{Binding IsAgentLoopEnabled}"
                               FontSize="11"
                               Margin="0,2,10,2"
-                              ToolTip="Автономный цикл активного Агента (DAZ / Blender / 3ds Max / ModKit): сам инспектирует сцену, применяет инструменты с Undo и чинит ошибки" />
+                              ToolTip="Автономный цикл активного Агента (DAZ / Blender / 3ds Max / ModKit / UE5 / Unity): сам инспектирует сцену, применяет инструменты с Undo и чинит ошибки" />
                     <Button Content="Снимок сцены"
                             Command="{Binding InspectActiveSceneCommand}"
                             FontSize="11"
                             Padding="8,3"
                             Margin="0,2,6,2"
-                            ToolTip="Считать состояние сцены/проекта активной станции (DAZ, Blender, 3ds Max или ModKit) в контекст Агента" />
+                            ToolTip="Считать состояние сцены, плагинов, морфов и материалов активной станции в контекст Агента" />
                     <Button Content="Проверить мосты"
                             Command="{Binding CheckBridgesCommand}"
                             FontSize="11"
@@ -176,12 +218,12 @@
                             Margin="0,2,12,2" />
 
                     <TextBlock Text="Эстафета Hub →" VerticalAlignment="Center" FontSize="11" FontWeight="SemiBold" Foreground="{DynamicResource BodyTextBrush}" Margin="0,2,6,2" />
-                    <ComboBox Width="105"
+                    <ComboBox Width="118"
                               ItemsSource="{Binding AvailableTransitionTargets}"
                               SelectedItem="{Binding TransitionTargetContext}"
                               FontSize="11"
                               Margin="0,2,6,2"
-                              ToolTip="Выберите следующую программу, в которую Universal 3D Hub перенесет ассет" />
+                              ToolTip="Выберите следующую программу или движок, в который Universal 3D Hub перенесет ассет" />
                     <Button Content="Передать →"
                             Command="{Binding TransitionToAgentCommand}"
                             Background="#0D9488"
@@ -376,7 +418,7 @@
                          Height="56"
                          VerticalContentAlignment="Top"
                          VerticalScrollBarVisibility="Auto"
-                         ToolTip="Задайте задачу активному Агенту-Помощнику (DAZ / Blender / 3ds Max / inZOI ModKit)" />
+                         ToolTip="Задайте задачу активному Агенту-Помощнику (DAZ / Blender / 3ds Max / ModKit / UE5 / Unity)" />
                 <StackPanel Grid.Column="2" Orientation="Vertical" VerticalAlignment="Center">
                     <Button Content="Скриншот окна (F9)"
                             Command="{Binding CaptureScreenshotCommand}"
@@ -384,14 +426,27 @@
                             Padding="10,4"
                             Margin="0,0,0,5"
                             ToolTip="Захватить активное окно 3D-редактора или ModKit (также работает глобально по Ctrl+Shift+F9)" />
-                    <Button Content="Отправить ИИ"
-                            Command="{Binding SendMessageCommand}"
-                            Background="#2563EB"
-                            Foreground="#FFFFFF"
-                            BorderBrush="#2563EB"
-                            FontWeight="SemiBold"
-                            FontSize="12"
-                            Padding="10,5" />
+                    <StackPanel Orientation="Horizontal">
+                        <Button Content="Отправить ИИ"
+                                Command="{Binding SendMessageCommand}"
+                                Background="#2563EB"
+                                Foreground="#FFFFFF"
+                                BorderBrush="#2563EB"
+                                FontWeight="SemiBold"
+                                FontSize="12"
+                                Padding="10,5" />
+                        <Button Content="Стоп"
+                                Command="{Binding StopGenerationCommand}"
+                                Visibility="{Binding IsSending, Converter={StaticResource BoolToVis}}"
+                                Background="#DC2626"
+                                Foreground="#FFFFFF"
+                                BorderBrush="#DC2626"
+                                FontWeight="SemiBold"
+                                FontSize="12"
+                                Padding="10,5"
+                                Margin="6,0,0,0"
+                                ToolTip="Прервать текущую потоковую генерацию ИИ" />
+                    </StackPanel>
                 </StackPanel>
             </Grid>
         </Border>

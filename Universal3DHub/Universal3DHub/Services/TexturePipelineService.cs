@@ -31,6 +31,9 @@ public sealed partial class TexturePipelineService
     private static readonly int[] AllowedPotSizes = [512, 1024, 2048, 4096];
 
     public TextureConversionSummary ProcessForModKit(JobContext context)
+        => ProcessForTarget(context, TargetTextureProfile.Ue5Inzoi);
+
+    public TextureConversionSummary ProcessForTarget(JobContext context, TargetTextureProfile profile)
     {
         var assetPrefix = SanitizeToken(context.Manifest.AssetName);
         if (string.IsNullOrWhiteSpace(assetPrefix))
@@ -71,52 +74,108 @@ public sealed partial class TexturePipelineService
             var metalSrc = FindFirstByRole(files, TextureRole.Metallic);
             var maskSrc = FindFirstByRole(files, TextureRole.Mask);
 
-            if (diffuseSrc is not null)
+            if (profile == TargetTextureProfile.Ue5Inzoi)
             {
-                var outDiffuse = Path.Combine(outputDir, $"{baseTag}_D.png");
-                var bmp = LoadAsBgra32(diffuseSrc);
-                bmp = ResizeToNearestPowerOfTwo(bmp);
-                SavePng(outDiffuse, bmp);
-                generated.Add(outDiffuse);
-                diffuseCount++;
-                context.Log($"[TexturePipeline] BaseColor -> {Path.GetFileName(outDiffuse)} ({bmp.PixelWidth}x{bmp.PixelHeight})");
-            }
-
-            if (normalSrc is not null)
-            {
-                var outNormal = Path.Combine(outputDir, $"{baseTag}_N.png");
-                var bmp = LoadAsBgra32(normalSrc);
-                bmp = ResizeToNearestPowerOfTwo(bmp);
-                var alreadyDx = IsAlreadyDirectXNormal(normalSrc);
-                if (!alreadyDx)
+                if (diffuseSrc is not null)
                 {
-                    bmp = InvertGreenChannel(bmp);
+                    var outDiffuse = Path.Combine(outputDir, $"{baseTag}_D.png");
+                    var bmp = ResizeToNearestPowerOfTwo(LoadAsBgra32(diffuseSrc));
+                    SavePng(outDiffuse, bmp);
+                    generated.Add(outDiffuse);
+                    diffuseCount++;
+                    context.Log($"[TexturePipeline/UE5] BaseColor -> {Path.GetFileName(outDiffuse)} ({bmp.PixelWidth}x{bmp.PixelHeight})");
                 }
-                SavePng(outNormal, bmp);
-                generated.Add(outNormal);
-                normalCount++;
-                context.Log($"[TexturePipeline] Normal ({(alreadyDx ? "DirectX" : "OpenGL -> DirectX Y-Invert")}) -> {Path.GetFileName(outNormal)} ({bmp.PixelWidth}x{bmp.PixelHeight})");
-            }
 
-            if (aoSrc is not null || roughSrc is not null || glossSrc is not null || metalSrc is not null)
-            {
-                var outOrm = Path.Combine(outputDir, $"{baseTag}_ORM.png");
-                var packed = PackOrmTexture(aoSrc, roughSrc, glossSrc, metalSrc);
-                SavePng(outOrm, packed);
-                generated.Add(outOrm);
-                ormCount++;
-                context.Log($"[TexturePipeline] Packed ORM (R=AO, G=Rough, B=Metal) -> {Path.GetFileName(outOrm)} ({packed.PixelWidth}x{packed.PixelHeight})");
-            }
+                if (normalSrc is not null)
+                {
+                    var outNormal = Path.Combine(outputDir, $"{baseTag}_N.png");
+                    var bmp = ResizeToNearestPowerOfTwo(LoadAsBgra32(normalSrc));
+                    var alreadyDx = IsAlreadyDirectXNormal(normalSrc);
+                    if (!alreadyDx)
+                    {
+                        bmp = InvertGreenChannel(bmp);
+                    }
+                    SavePng(outNormal, bmp);
+                    generated.Add(outNormal);
+                    normalCount++;
+                    context.Log($"[TexturePipeline/UE5] Normal ({(alreadyDx ? "DirectX" : "OpenGL -> DirectX Y-Invert")}) -> {Path.GetFileName(outNormal)} ({bmp.PixelWidth}x{bmp.PixelHeight})");
+                }
 
-            if (maskSrc is not null)
+                if (aoSrc is not null || roughSrc is not null || glossSrc is not null || metalSrc is not null)
+                {
+                    var outOrm = Path.Combine(outputDir, $"{baseTag}_ORM.png");
+                    var packed = PackOrmTexture(aoSrc, roughSrc, glossSrc, metalSrc);
+                    SavePng(outOrm, packed);
+                    generated.Add(outOrm);
+                    ormCount++;
+                    context.Log($"[TexturePipeline/UE5] Packed ORM (R=AO, G=Rough, B=Metal) -> {Path.GetFileName(outOrm)} ({packed.PixelWidth}x{packed.PixelHeight})");
+                }
+
+                if (maskSrc is not null)
+                {
+                    var outMask = Path.Combine(outputDir, $"{baseTag}_M.png");
+                    var bmp = ResizeToNearestPowerOfTwo(LoadAsBgra32(maskSrc));
+                    SavePng(outMask, bmp);
+                    generated.Add(outMask);
+                    maskCount++;
+                    context.Log($"[TexturePipeline/UE5] Mask/Opacity -> {Path.GetFileName(outMask)}");
+                }
+            }
+            else
             {
-                var outMask = Path.Combine(outputDir, $"{baseTag}_M.png");
-                var bmp = LoadAsBgra32(maskSrc);
-                bmp = ResizeToNearestPowerOfTwo(bmp);
-                SavePng(outMask, bmp);
-                generated.Add(outMask);
-                maskCount++;
-                context.Log($"[TexturePipeline] Mask/Opacity -> {Path.GetFileName(outMask)}");
+                // Unity HDRP / URP: OpenGL Normal (БЕЗ инверсии Y из DAZ/Blender), MaskMap (R=Metallic, G=AO, B=Detail, A=Smoothness)
+                if (diffuseSrc is not null)
+                {
+                    var outAlbedo = Path.Combine(outputDir, $"{baseTag}_Albedo.png");
+                    var bmp = ResizeToNearestPowerOfTwo(LoadAsBgra32(diffuseSrc));
+                    SavePng(outAlbedo, bmp);
+                    generated.Add(outAlbedo);
+                    diffuseCount++;
+                    context.Log($"[TexturePipeline/Unity] Albedo -> {Path.GetFileName(outAlbedo)} ({bmp.PixelWidth}x{bmp.PixelHeight})");
+                }
+
+                if (normalSrc is not null)
+                {
+                    var outNormal = Path.Combine(outputDir, $"{baseTag}_Normal.png");
+                    var bmp = ResizeToNearestPowerOfTwo(LoadAsBgra32(normalSrc));
+                    var isDxSource = IsAlreadyDirectXNormal(normalSrc);
+                    if (isDxSource)
+                    {
+                        bmp = InvertGreenChannel(bmp); // Приводим DirectX обратно в OpenGL для Unity
+                    }
+                    SavePng(outNormal, bmp);
+                    generated.Add(outNormal);
+                    normalCount++;
+                    context.Log($"[TexturePipeline/Unity] Normal ({(isDxSource ? "DirectX -> OpenGL Y-Invert" : "OpenGL без инверсии Y")}) -> {Path.GetFileName(outNormal)}");
+                }
+
+                if (aoSrc is not null || roughSrc is not null || glossSrc is not null || metalSrc is not null)
+                {
+                    var outMaskMap = Path.Combine(outputDir, $"{baseTag}_MaskMap.png");
+                    var maskBmp = PackUnityMaskMap(aoSrc, roughSrc, glossSrc, metalSrc);
+                    SavePng(outMaskMap, maskBmp);
+                    generated.Add(outMaskMap);
+                    ormCount++;
+                    context.Log($"[TexturePipeline/Unity] MaskMap (R=Metal, G=AO, B=Detail, A=Smoothness) -> {Path.GetFileName(outMaskMap)}");
+
+                    if (profile == TargetTextureProfile.UnityUrp)
+                    {
+                        var outUrpMetal = Path.Combine(outputDir, $"{baseTag}_MetallicSmoothness.png");
+                        var urpBmp = PackUnityUrpMetallicSmoothness(roughSrc, glossSrc, metalSrc);
+                        SavePng(outUrpMetal, urpBmp);
+                        generated.Add(outUrpMetal);
+                        context.Log($"[TexturePipeline/Unity URP] MetallicSmoothness (_MetallicGlossMap: RGB=Metal, A=Smoothness) -> {Path.GetFileName(outUrpMetal)}");
+                    }
+                }
+
+                if (maskSrc is not null)
+                {
+                    var outOpacity = Path.Combine(outputDir, $"{baseTag}_Alpha.png");
+                    var bmp = ResizeToNearestPowerOfTwo(LoadAsBgra32(maskSrc));
+                    SavePng(outOpacity, bmp);
+                    generated.Add(outOpacity);
+                    maskCount++;
+                }
             }
         }
 
@@ -489,6 +548,115 @@ public sealed partial class TexturePipelineService
         return result;
     }
 
+    /// <summary>
+    /// Упаковывает карту Unity HDRP/URP MaskMap: R=Metallic, G=AO, B=DetailMask (255), A=Smoothness (255 - Roughness).
+    /// </summary>
+    private static BitmapSource PackUnityMaskMap(string? aoPath, string? roughPath, string? glossPath, string? metalPath)
+    {
+        var firstValid = metalPath ?? aoPath ?? roughPath ?? glossPath
+            ?? throw new InvalidOperationException("Нет ни одного канала для упаковки Unity MaskMap.");
+        var refBmp = LoadAsBgra32(firstValid);
+        var width = NearestAllowedPot(refBmp.PixelWidth);
+        var height = NearestAllowedPot(refBmp.PixelHeight);
+        var stride = width * 4;
+
+        byte[]? ExtractLuma(string? filePath)
+        {
+            if (filePath is null) return null;
+            var bmp = ResizeToNearestPowerOfTwo(LoadAsBgra32(filePath), width, height);
+            var buf = new byte[height * stride];
+            bmp.CopyPixels(buf, stride, 0);
+            var luma = new byte[width * height];
+            for (var p = 0; p < luma.Length; p++)
+            {
+                var off = p * 4;
+                luma[p] = (byte)((buf[off + 2] * 77 + buf[off + 1] * 150 + buf[off] * 29) >> 8);
+            }
+            return luma;
+        }
+
+        var aoLuma = ExtractLuma(aoPath);
+        var roughLuma = ExtractLuma(roughPath);
+        var glossLuma = roughLuma is null ? ExtractLuma(glossPath) : null;
+        var metalLuma = ExtractLuma(metalPath);
+
+        var packed = new byte[height * stride];
+        var pixelCount = width * height;
+        for (var p = 0; p < pixelCount; p++)
+        {
+            var rMetal = metalLuma is not null ? metalLuma[p] : (byte)0;
+            var gAo = aoLuma is not null ? aoLuma[p] : (byte)255;
+            byte bDetail = 255;
+            var aSmooth = glossLuma is not null
+                ? glossLuma[p]
+                : roughLuma is not null
+                    ? (byte)(255 - roughLuma[p])
+                    : (byte)75;
+
+            var off = p * 4;
+            // Bgra32: B, G, R, A
+            packed[off] = bDetail;
+            packed[off + 1] = gAo;
+            packed[off + 2] = rMetal;
+            packed[off + 3] = aSmooth;
+        }
+
+        var result = BitmapSource.Create(width, height, 96, 96, PixelFormats.Bgra32, null, packed, stride);
+        result.Freeze();
+        return result;
+    }
+
+    private static BitmapSource PackUnityUrpMetallicSmoothness(string? roughPath, string? glossPath, string? metalPath)
+    {
+        var firstValid = metalPath ?? roughPath ?? glossPath
+            ?? throw new InvalidOperationException("Нет каналов для Unity URP MetallicSmoothness.");
+        var refBmp = LoadAsBgra32(firstValid);
+        var width = NearestAllowedPot(refBmp.PixelWidth);
+        var height = NearestAllowedPot(refBmp.PixelHeight);
+        var stride = width * 4;
+
+        byte[]? ExtractLuma(string? filePath)
+        {
+            if (filePath is null) return null;
+            var bmp = ResizeToNearestPowerOfTwo(LoadAsBgra32(filePath), width, height);
+            var buf = new byte[height * stride];
+            bmp.CopyPixels(buf, stride, 0);
+            var luma = new byte[width * height];
+            for (var p = 0; p < luma.Length; p++)
+            {
+                var off = p * 4;
+                luma[p] = (byte)((buf[off + 2] * 77 + buf[off + 1] * 150 + buf[off] * 29) >> 8);
+            }
+            return luma;
+        }
+
+        var roughLuma = ExtractLuma(roughPath);
+        var glossLuma = roughLuma is null ? ExtractLuma(glossPath) : null;
+        var metalLuma = ExtractLuma(metalPath);
+
+        var packed = new byte[height * stride];
+        var pixelCount = width * height;
+        for (var p = 0; p < pixelCount; p++)
+        {
+            var metal = metalLuma is not null ? metalLuma[p] : (byte)0;
+            var smooth = glossLuma is not null
+                ? glossLuma[p]
+                : roughLuma is not null
+                    ? (byte)(255 - roughLuma[p])
+                    : (byte)75;
+
+            var off = p * 4;
+            packed[off] = metal;
+            packed[off + 1] = metal;
+            packed[off + 2] = metal;
+            packed[off + 3] = smooth;
+        }
+
+        var result = BitmapSource.Create(width, height, 96, 96, PixelFormats.Bgra32, null, packed, stride);
+        result.Freeze();
+        return result;
+    }
+
     private static void SavePng(string path, BitmapSource bitmap)
     {
         var dir = Path.GetDirectoryName(path);
@@ -509,6 +677,6 @@ public sealed partial class TexturePipelineService
         return cleaned;
     }
 
-    [GeneratedRegex(@"^T_.+_(D|N|ORM|M)$", RegexOptions.IgnoreCase)]
+    [GeneratedRegex(@"^T_.+_(D|N|ORM|M|Albedo|Normal|MaskMap|MetallicSmoothness|Alpha)$", RegexOptions.IgnoreCase)]
     private static partial Regex AlreadyConvertedRegex();
 }

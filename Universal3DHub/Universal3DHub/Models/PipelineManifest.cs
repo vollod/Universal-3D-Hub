@@ -97,11 +97,17 @@ public sealed class RiggingOptionsContract
     [JsonPropertyName("exportMorphs")]
     public bool ExportMorphs { get; set; }
 
+    [JsonPropertyName("preserveCustomProportions")]
+    public bool PreserveCustomProportions { get; set; }
+
     [JsonPropertyName("maxBoneInfluencesPerVertex")]
     public int MaxBoneInfluencesPerVertex { get; set; } = 4;
 
     [JsonPropertyName("targetAnimationFps")]
     public int TargetAnimationFps { get; set; } = 30;
+
+    [JsonPropertyName("textureProfile")]
+    public TargetTextureProfile TextureProfile { get; set; } = TargetTextureProfile.Ue5Inzoi;
 }
 
 public sealed class AgentHandoffNote
@@ -117,6 +123,33 @@ public sealed class AgentHandoffNote
 
     [JsonPropertyName("timestamp")]
     public string Timestamp { get; set; } = string.Empty;
+}
+
+public sealed class CreativeContextState
+{
+    [JsonPropertyName("currentGoal")]
+    public string CurrentGoal { get; set; } = string.Empty;
+
+    [JsonPropertyName("targetEngineProfile")]
+    public string TargetEngineProfile { get; set; } = "InzoiBase";
+
+    [JsonPropertyName("appliedMorphsAndShapeKeys")]
+    public List<string> AppliedMorphsAndShapeKeys { get; set; } = [];
+
+    [JsonPropertyName("animationAndPoseNotes")]
+    public List<string> AnimationAndPoseNotes { get; set; } = [];
+
+    [JsonPropertyName("materialAndLightingEdits")]
+    public List<string> MaterialAndLightingEdits { get; set; } = [];
+
+    [JsonPropertyName("discoveredPluginsByStation")]
+    public Dictionary<string, List<string>> DiscoveredPluginsByStation { get; set; } = new(StringComparer.OrdinalIgnoreCase);
+
+    [JsonPropertyName("stationWorkLog")]
+    public List<string> StationWorkLog { get; set; } = [];
+
+    [JsonPropertyName("remainingTasks")]
+    public List<string> RemainingTasks { get; set; } = [];
 }
 
 public sealed class PipelineManifest
@@ -162,6 +195,9 @@ public sealed class PipelineManifest
     [JsonPropertyName("materialSlots")]
     public List<string> MaterialSlots { get; set; } = [];
 
+    [JsonPropertyName("materialSpecsPath")]
+    public string MaterialSpecsPath { get; set; } = string.Empty;
+
     [JsonPropertyName("unmappedBones")]
     public List<string> UnmappedBones { get; set; } = [];
 
@@ -179,6 +215,9 @@ public sealed class PipelineManifest
 
     [JsonPropertyName("handoffHistory")]
     public List<AgentHandoffNote> HandoffHistory { get; set; } = [];
+
+    [JsonPropertyName("creativeContext")]
+    public CreativeContextState CreativeContext { get; set; } = new();
 
     public void SaveToFile(string manifestPath)
     {

@@ -89,7 +89,9 @@ public sealed class WindowCaptureService
             CopilotContext.Blender => ["blender"],
             CopilotContext.Max3ds => ["3ds max", "autodesk 3ds"],
             CopilotContext.DAZ => ["daz studio", "daz 3d"],
-            CopilotContext.ModKit => ["inzoi", "modkit", "unreal editor"],
+            CopilotContext.ModKit => ["inzoi", "modkit"],
+            CopilotContext.Unreal => ["unreal editor", "unreal engine", "unrealeditor"],
+            CopilotContext.Unity => ["unity", "unity editor"],
             _ => Array.Empty<string>()
         };
 

@@ -28,6 +28,9 @@ public sealed class OpenAiChatRequest
     [JsonPropertyName("temperature")]
     public double Temperature { get; set; } = 0.1;
 
+    [JsonPropertyName("stream")]
+    public bool Stream { get; set; }
+
     [JsonPropertyName("messages")]
     public List<OpenAiMessage> Messages { get; set; } = [];
 }
@@ -71,6 +74,9 @@ public sealed class OpenAiChoice
 {
     [JsonPropertyName("message")]
     public OpenAiChoiceMessage? Message { get; set; }
+
+    [JsonPropertyName("delta")]
+    public OpenAiChoiceMessage? Delta { get; set; }
 }
 
 public sealed class OpenAiChoiceMessage

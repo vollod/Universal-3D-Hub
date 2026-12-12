@@ -24,6 +24,8 @@ public sealed class AppSettings
     public string MaxBatchExePath { get; set; } = @"C:\Program Files\Autodesk\3ds Max 2024\3dsmaxbatch.exe";
     public string DazExePath { get; set; } = @"C:\Program Files\DAZ 3D\DAZStudio4\DAZStudio.exe";
     public string ModKitProjectsDir { get; set; } = @"D:\inZOI_ModKit\Projects";
+    public string UnrealProjectsDir { get; set; } = @"D:\UE5_Projects\Imported";
+    public string UnityProjectsDir { get; set; } = @"D:\Unity_Projects\MyProject\Assets\Imported";
 
     // Эталонные FBX-меши и скелет inZOI для автоподгонки одежды и переноса весов (Этап 3)
     public string ZoiFemaleBodyFbxPath { get; set; } = @"D:\inZOI_ModKit\Reference\Zoi_Female_Body.fbx";
@@ -35,21 +37,26 @@ public sealed class AppSettings
     public bool PreservePectoralBones { get; set; } = false;
     public bool ExportAnatomicalMeshes { get; set; } = false;
     public bool ExportMorphs { get; set; } = false;
+    public bool PreserveCustomProportions { get; set; } = false;
     public int MaxBoneInfluencesPerVertex { get; set; } = 4;
     public int TargetAnimationFps { get; set; } = 30;
     public bool AutoConvertTexturesToUe5Pbr { get; set; } = true;
+    public TargetTextureProfile TextureProfile { get; set; } = TargetTextureProfile.Ue5Inzoi;
 
-    // Локальный ИИ (OpenAI-compatible API: LM Studio / Ollama) и Live Bridge
+    // Локальный ИИ (OpenAI-compatible API: LM Studio / Ollama / AgentOrchestrator) и Live Bridge
     public string LocalAiBaseUrl { get; set; } = "http://localhost:1234/v1";
     public string TextModelName { get; set; } = "qwen2.5-coder-14b-instruct";
     public string VlmModelName { get; set; } = "qwen2.5-vl-7b-instruct";
     public string LocalAiApiKey { get; set; } = "lm-studio";
     public bool UnloadModelBeforeHeavy3DStep { get; set; } = true;
     public string CustomUnloadEndpointUrl { get; set; } = string.Empty;
+    public bool UseAgentOrchestratorFastForCopilot { get; set; } = true;
     public int AiTimeoutSeconds { get; set; } = 120;
     public int MaxAiRetries { get; set; } = 2;
     public int BlenderLivePort { get; set; } = 17346;
     public int MaxLivePort { get; set; } = 17347;
+    public int UnrealLivePort { get; set; } = 17348;
+    public int UnityLivePort { get; set; } = 17349;
 
     public string InboxDir => Path.Combine(WorkspaceRoot, "Inbox");
     public string StagingDir => Path.Combine(WorkspaceRoot, "Staging");

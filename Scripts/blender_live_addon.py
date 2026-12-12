@@ -14,10 +14,10 @@ Universal 3D Hub — Live Command Bridge Addon for Blender 4.2 – 5.x (Этап
 bl_info = {
     "name": "Universal 3D Hub Live Bridge",
     "author": "Universal 3D Hub",
-    "version": (1, 2, 0),
+    "version": (1, 5, 0),
     "blender": (4, 2, 0),
     "location": "View3D > Sidebar (N) > 3D Hub",
-    "description": "Живой мост TCP для агента Blender из Universal 3D Hub (inspect_scene, action, exec + Undo)",
+    "description": "Живой мост TCP для агента Blender 4.2–5.x из Universal 3D Hub (inspect_scene с аддонами/морфами/материалами/ключами, creative action, exec + Undo)",
     "category": "3D View",
 }
 
@@ -60,6 +60,57 @@ def _mark_command(label: str) -> None:
     _state["last_command"] = label
 
 
+def _collect_enabled_addons() -> list[str]:
+    addons = []
+    with contextlib.suppress(Exception):
+        for addon in bpy.context.preferences.addons:
+            addons.append(str(addon.module))
+    return sorted(addons)[:60]
+
+
+def _collect_materials_summary(max_mats: int = 35) -> list[dict]:
+    mats = []
+    for mat in list(bpy.data.materials)[:max_mats]:
+        info = {"name": mat.name, "useNodes": bool(mat.use_nodes), "textures": []}
+        if mat.use_nodes and mat.node_tree:
+            for node in mat.node_tree.nodes:
+                if node.type == "TEX_IMAGE" and getattr(node, "image", None):
+                    info["textures"].append(node.image.name)
+                elif node.type == "BSDF_PRINCIPLED":
+                    base_col = node.inputs.get("Base Color")
+                    rough = node.inputs.get("Roughness")
+                    metal = node.inputs.get("Metallic")
+                    em_str = node.inputs.get("Emission Strength")
+                    if base_col:
+                        info["baseColor"] = [round(float(c), 3) for c in base_col.default_value[:4]]
+                    if rough:
+                        info["roughness"] = round(float(rough.default_value), 3)
+                    if metal:
+                        info["metallic"] = round(float(metal.default_value), 3)
+                    if em_str:
+                        info["emissionStrength"] = round(float(em_str.default_value), 3)
+        mats.append(info)
+    return mats
+
+
+def _collect_actions_summary(max_actions: int = 20) -> list[dict]:
+    items = []
+    for act in list(bpy.data.actions)[:max_actions]:
+        entry = {
+            "name": act.name,
+            "frameRange": [round(float(act.frame_range[0]), 2), round(float(act.frame_range[1]), 2)],
+        }
+        # Совместимость со старым API (fcurves) и новым Slotted Actions (Blender 4.4–5.x)
+        with contextlib.suppress(Exception):
+            if hasattr(act, "layers"):
+                entry["layersCount"] = len(act.layers)
+                entry["slotsCount"] = len(getattr(act, "slots", []))
+            elif hasattr(act, "fcurves"):
+                entry["fcurvesCount"] = len(act.fcurves)
+        items.append(entry)
+    return items
+
+
 def _inspect_scene(payload: dict) -> dict:
     scene = bpy.context.scene
     active = bpy.context.active_object
@@ -81,6 +132,8 @@ def _inspect_scene(payload: dict) -> dict:
             "dimensions": [round(float(v), 4) for v in obj.dimensions],
             "modifiers": [f"{m.type}:{m.name}" for m in obj.modifiers[:10]],
         }
+        if obj.animation_data and obj.animation_data.action:
+            entry["activeAction"] = obj.animation_data.action.name
 
         if obj.type == "MESH" and obj.data is not None:
             mesh_count += 1
@@ -105,7 +158,14 @@ def _inspect_scene(payload: dict) -> dict:
             entry["vertexGroupsCount"] = len(obj.vertex_groups)
             entry["sampleVertexGroups"] = [vg.name for vg in obj.vertex_groups[:25]]
             entry["maxBoneInfluencesSampled"] = max_inf
-            entry["shapeKeysCount"] = len(mesh.shape_keys.key_blocks) if mesh.shape_keys else 0
+            if mesh.shape_keys:
+                entry["shapeKeysCount"] = len(mesh.shape_keys.key_blocks)
+                entry["shapeKeys"] = [
+                    {"name": kb.name, "value": round(float(kb.value), 3)}
+                    for kb in list(mesh.shape_keys.key_blocks)[:35]
+                ]
+            else:
+                entry["shapeKeysCount"] = 0
         elif obj.type == "ARMATURE" and obj.data is not None:
             armature_count += 1
             bones = obj.data.bones
@@ -121,6 +181,10 @@ def _inspect_scene(payload: dict) -> dict:
 
         objects_info.append(entry)
 
+    enabled_addons = _collect_enabled_addons()
+    materials_summary = _collect_materials_summary()
+    actions_summary = _collect_actions_summary()
+
     data = {
         "blenderVersion": bpy.app.version_string,
         "sceneName": scene.name,
@@ -135,12 +199,16 @@ def _inspect_scene(payload: dict) -> dict:
         "meshCount": mesh_count,
         "armatureCount": armature_count,
         "meshesExceeding4BoneLimit": over_limit_meshes,
+        "enabledAddons": enabled_addons,
+        "materials": materials_summary,
+        "actions": actions_summary,
         "objects": objects_info,
     }
 
     summary = (
         f"Blender {bpy.app.version_string}: объектов={len(scene.objects)} "
-        f"(Mesh={mesh_count}, Armature={armature_count}), активный={data['activeObject']}"
+        f"(Mesh={mesh_count}, Armature={armature_count}), аддонов={len(enabled_addons)}, "
+        f"материалов={len(materials_summary)}, экшенов={len(actions_summary)}, активный={data['activeObject']}"
     )
     if over_limit_meshes:
         summary += f", >4 весов: {', '.join(over_limit_meshes)}"
@@ -285,7 +353,7 @@ def _run_structured_action(payload: dict) -> dict:
             "data": {"importedPath": fbx_path, "totalObjects": len(bpy.context.scene.objects)},
         }
 
-    if action == "export_modkit_fbx":
+    if action in ("export_modkit_fbx", "export_ue5_fbx"):
         fbx_path = str(payload.get("path", "")).strip()
         if not fbx_path:
             return {"ok": False, "output": "", "error": "Не указан путь экспорта (path)."}
@@ -301,14 +369,198 @@ def _run_structured_action(payload: dict) -> dict:
             armature_nodetype="NULL",
             add_leaf_bones=False,
             mesh_smooth_type="FACE",
+            use_mesh_modifiers=bool(payload.get("applyMeshModifiers", False)),
             bake_anim=bool(payload.get("bakeAnim", True)),
         )
         _mark_command(action)
         return {
             "ok": True,
-            "output": f"FBX экспортирован по правилам inZOI ModKit: {fbx_path}",
+            "output": f"FBX экспортирован по правилам UE5 / inZOI ModKit: {fbx_path}",
             "error": "",
             "data": {"exportedPath": fbx_path},
+        }
+
+    if action == "export_unity_fbx":
+        fbx_path = str(payload.get("path", "")).strip()
+        if not fbx_path:
+            return {"ok": False, "output": "", "error": "Не указан путь экспорта (path)."}
+
+        os.makedirs(os.path.dirname(os.path.abspath(fbx_path)), exist_ok=True)
+        unit_scale = float(bpy.context.scene.unit_settings.scale_length)
+        scale_val = 0.01 if abs(unit_scale - 0.01) < 1e-4 else float(payload.get("globalScale", 1.0))
+        bpy.ops.export_scene.fbx(
+            filepath=fbx_path,
+            use_selection=bool(payload.get("selectedOnly", False)),
+            global_scale=scale_val,
+            apply_unit_scale=True,
+            apply_scale_options="FBX_SCALE_UNITS",
+            axis_forward="-Z",
+            axis_up="Y",
+            armature_nodetype="NULL",
+            add_leaf_bones=False,
+            mesh_smooth_type="FACE",
+            use_mesh_modifiers=bool(payload.get("applyMeshModifiers", False)),
+            bake_anim=bool(payload.get("bakeAnim", True)),
+        )
+        _mark_command(action)
+        return {
+            "ok": True,
+            "output": f"FBX экспортирован для Unity (Y-Up, global_scale={scale_val}): {fbx_path}",
+            "error": "",
+            "data": {"exportedPath": fbx_path, "globalScale": scale_val},
+        }
+
+    if action == "list_addons":
+        addons = _collect_enabled_addons()
+        _mark_command(action)
+        return {
+            "ok": True,
+            "output": f"Активных аддонов Blender: {len(addons)}",
+            "error": "",
+            "data": {"enabledAddons": addons},
+        }
+
+    if action == "set_shape_keys":
+        target_name = payload.get("target")
+        meshes = _resolve_target_meshes(target_name)
+        if not meshes:
+            return {"ok": False, "output": "", "error": "Целевой Mesh-объект не найден."}
+        mesh_obj = meshes[0]
+        if not mesh_obj.data.shape_keys:
+            mesh_obj.shape_key_add(name="Basis", from_mix=False)
+
+        shape_items = payload.get("shapes") or payload.get("shapeKeys") or {}
+        if isinstance(shape_items, list):
+            items_iter = [(str(x.get("name", "")), float(x.get("value", 0.0))) for x in shape_items if isinstance(x, dict)]
+        elif isinstance(shape_items, dict):
+            items_iter = [(str(k), float(v)) for k, v in shape_items.items()]
+        else:
+            s_name = str(payload.get("name", "")).strip()
+            items_iter = [(s_name, float(payload.get("value", 1.0)))] if s_name else []
+
+        if not items_iter:
+            return {"ok": False, "output": "", "error": "Не указаны Shape Keys для изменения."}
+
+        frame = payload.get("frame")
+        applied = []
+        missing = []
+        for sk_name, sk_val in items_iter:
+            kb = mesh_obj.data.shape_keys.key_blocks.get(sk_name)
+            if kb is None:
+                missing.append(sk_name)
+                continue
+            kb.value = sk_val
+            if frame is not None:
+                kb.keyframe_insert(data_path="value", frame=int(frame))
+            applied.append(f"{sk_name}={sk_val}")
+
+        _mark_command(action)
+        return {
+            "ok": True,
+            "output": f"Shape Keys на {mesh_obj.name}: {', '.join(applied) or 'не найдены'}" + (f" (пропущено: {', '.join(missing)})" if missing else ""),
+            "error": "",
+            "data": {"mesh": mesh_obj.name, "applied": applied, "missing": missing},
+        }
+
+    if action == "pose_bone_keyframe":
+        import math
+        target_name = payload.get("target")
+        arm_obj = bpy.data.objects.get(target_name) if target_name else None
+        if arm_obj is None:
+            arm_obj = bpy.context.active_object if (bpy.context.active_object and bpy.context.active_object.type == "ARMATURE") else next((o for o in bpy.context.scene.objects if o.type == "ARMATURE"), None)
+        if arm_obj is None or arm_obj.type != "ARMATURE":
+            return {"ok": False, "output": "", "error": "Арматура не найдена."}
+
+        keyframes = payload.get("keyframes")
+        if not isinstance(keyframes, list) or not keyframes:
+            keyframes = [payload]
+
+        bpy.ops.object.select_all(action="DESELECT")
+        arm_obj.select_set(True)
+        bpy.context.view_layer.objects.active = arm_obj
+        bpy.ops.object.mode_set(mode="POSE")
+
+        applied = []
+        missing = []
+        for kf in keyframes:
+            bone_name = str(kf.get("bone", "")).strip()
+            pbone = arm_obj.pose.bones.get(bone_name)
+            if pbone is None:
+                missing.append(bone_name)
+                continue
+            pbone.rotation_mode = "XYZ"
+            if "rotationDeg" in kf and isinstance(kf["rotationDeg"], (list, tuple)) and len(kf["rotationDeg"]) == 3:
+                pbone.rotation_euler = Euler([math.radians(float(a)) for a in kf["rotationDeg"]], "XYZ")
+            if "location" in kf and isinstance(kf["location"], (list, tuple)) and len(kf["location"]) == 3:
+                pbone.location = Vector([float(v) for v in kf["location"]])
+            if "scale" in kf and isinstance(kf["scale"], (list, tuple)) and len(kf["scale"]) == 3:
+                pbone.scale = Vector([float(v) for v in kf["scale"]])
+
+            frame = kf.get("frame")
+            if frame is not None:
+                f_int = int(frame)
+                bpy.context.scene.frame_set(f_int)
+                if "rotationDeg" in kf:
+                    pbone.keyframe_insert(data_path="rotation_euler", frame=f_int)
+                if "location" in kf:
+                    pbone.keyframe_insert(data_path="location", frame=f_int)
+                if "scale" in kf:
+                    pbone.keyframe_insert(data_path="scale", frame=f_int)
+            applied.append(bone_name)
+
+        _mark_command(action)
+        return {
+            "ok": True,
+            "output": f"Поза/ключи обновлены на {arm_obj.name}: {', '.join(applied) or '0 костей'}" + (f" (не найдены: {', '.join(missing)})" if missing else ""),
+            "error": "",
+            "data": {"armature": arm_obj.name, "applied": applied, "missing": missing},
+        }
+
+    if action == "assign_pbr_material":
+        mat_name = str(payload.get("material", "MI_Hub_Material")).strip()
+        mat = bpy.data.materials.get(mat_name) or bpy.data.materials.new(name=mat_name)
+        mat.use_nodes = True
+        nt = mat.node_tree
+        bsdf = next((n for n in nt.nodes if n.type == "BSDF_PRINCIPLED"), None)
+        if bsdf is None:
+            nt.nodes.clear()
+            out_node = nt.nodes.new("ShaderNodeOutputMaterial")
+            bsdf = nt.nodes.new("ShaderNodeBsdfPrincipled")
+            nt.links.new(bsdf.outputs["BSDF"], out_node.inputs["Surface"])
+
+        if "baseColor" in payload and isinstance(payload["baseColor"], (list, tuple)) and len(payload["baseColor"]) >= 3:
+            c = [float(x) for x in payload["baseColor"][:3]] + [float(payload["baseColor"][3]) if len(payload["baseColor"]) > 3 else 1.0]
+            bsdf.inputs["Base Color"].default_value = c
+        if "roughness" in payload and "Roughness" in bsdf.inputs:
+            bsdf.inputs["Roughness"].default_value = float(payload["roughness"])
+        if "metallic" in payload and "Metallic" in bsdf.inputs:
+            bsdf.inputs["Metallic"].default_value = float(payload["metallic"])
+        if "emissionColor" in payload and isinstance(payload["emissionColor"], (list, tuple)) and "Emission Color" in bsdf.inputs:
+            ec = [float(x) for x in payload["emissionColor"][:3]] + [1.0]
+            bsdf.inputs["Emission Color"].default_value = ec
+        if "emissionStrength" in payload and "Emission Strength" in bsdf.inputs:
+            bsdf.inputs["Emission Strength"].default_value = float(payload["emissionStrength"])
+        if "specular" in payload:
+            # Blender 4.0–5.x использует 'Specular IOR Level' вместо 'Specular'
+            spec_sock = bsdf.inputs.get("Specular IOR Level") or bsdf.inputs.get("Specular")
+            if spec_sock:
+                spec_sock.default_value = float(payload["specular"])
+
+        target_name = payload.get("target")
+        if target_name:
+            meshes = _resolve_target_meshes(target_name)
+            if meshes:
+                if len(meshes[0].data.materials) == 0:
+                    meshes[0].data.materials.append(mat)
+                else:
+                    meshes[0].data.materials[0] = mat
+
+        _mark_command(action)
+        return {
+            "ok": True,
+            "output": f"Материал Principled BSDF обновлен: {mat.name}",
+            "error": "",
+            "data": {"material": mat.name},
         }
 
     return {"ok": False, "output": "", "error": f"Неизвестное действие Blender: {action}"}

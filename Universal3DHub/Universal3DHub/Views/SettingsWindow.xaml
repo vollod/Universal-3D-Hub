@@ -35,6 +35,9 @@
                             <RowDefinition Height="Auto" />
                             <RowDefinition Height="Auto" />
                             <RowDefinition Height="Auto" />
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="Auto" />
                         </Grid.RowDefinitions>
 
                         <TextBlock Grid.Row="0" Grid.Column="0" Text="Тема интерфейса" VerticalAlignment="Center" Margin="0,0,8,8" />
@@ -76,6 +79,24 @@
                         <TextBlock Grid.Row="8" Grid.Column="0" Text="Проекты inZOI ModKit" VerticalAlignment="Center" Margin="0,0,8,8" />
                         <TextBox Grid.Row="8" Grid.Column="1" Text="{Binding EditableSettings.ModKitProjectsDir}" Margin="0,0,6,8" />
                         <Button Grid.Row="8" Grid.Column="2" Content="..." Command="{Binding BrowseFolderCommand}" CommandParameter="ModKitProjectsDir" Margin="0,0,0,8" />
+
+                        <TextBlock Grid.Row="9" Grid.Column="0" Text="Проекты Unreal Engine 5" VerticalAlignment="Center" Margin="0,0,8,8" />
+                        <TextBox Grid.Row="9" Grid.Column="1" Text="{Binding EditableSettings.UnrealProjectsDir}" Margin="0,0,6,8" />
+                        <Button Grid.Row="9" Grid.Column="2" Content="..." Command="{Binding BrowseFolderCommand}" CommandParameter="UnrealProjectsDir" Margin="0,0,0,8" />
+
+                        <TextBlock Grid.Row="10" Grid.Column="0" Text="Проекты Unity (Assets)" VerticalAlignment="Center" Margin="0,0,8,8" />
+                        <TextBox Grid.Row="10" Grid.Column="1" Text="{Binding EditableSettings.UnityProjectsDir}" Margin="0,0,6,8" />
+                        <Button Grid.Row="10" Grid.Column="2" Content="..." Command="{Binding BrowseFolderCommand}" CommandParameter="UnityProjectsDir" Margin="0,0,0,8" />
+
+                        <StackPanel Grid.Row="11" Grid.Column="0" Grid.ColumnSpan="3" Margin="0,8,0,0">
+                            <TextBlock Text="Установка Live-мостов в 1 клик:" FontWeight="SemiBold" Margin="0,0,0,6" />
+                            <WrapPanel Margin="0,0,0,6">
+                                <Button Content="Установить аддон в Blender" Command="{Binding InstallBlenderAddonCommand}" FontSize="11" Padding="10,4" Margin="0,0,6,4" />
+                                <Button Content="Установить UnityLiveBridge.cs" Command="{Binding InstallUnityBridgeCommand}" FontSize="11" Padding="10,4" Margin="0,0,6,4" />
+                                <Button Content="Скопировать мост UE5 (.py)" Command="{Binding InstallUe5BridgeCommand}" FontSize="11" Padding="10,4" Margin="0,0,0,4" />
+                            </WrapPanel>
+                            <TextBlock Text="{Binding BridgeInstallResult}" FontSize="11" Foreground="{DynamicResource MutedTextBrush}" TextWrapping="Wrap" />
+                        </StackPanel>
                     </Grid>
                 </ScrollViewer>
             </TabItem>
@@ -123,24 +144,35 @@
                         <CheckBox Content="Экспортировать морфы из DAZ как Shape Keys (doMorphs = true)"
                                   IsChecked="{Binding EditableSettings.ExportMorphs}"
                                   Margin="0,0,0,8" />
-                        <CheckBox Content="Авто-конвертация текстур в PBR UE5 (T_*_D, DirectX _N с инверсией Y, упаковка _ORM)"
+                        <CheckBox Content="Сохранять нестандартные пропорции и рост (без нормализации 0.944 для карликов/гигантов)"
+                                  IsChecked="{Binding EditableSettings.PreserveCustomProportions}"
+                                  Margin="0,0,0,8" />
+                        <CheckBox Content="Авто-конвертация текстур под выбранный движок (UE5 PBR / Unity URP / Unity HDRP)"
                                   IsChecked="{Binding EditableSettings.AutoConvertTexturesToUe5Pbr}"
                                   Margin="0,0,0,14" />
 
                         <Grid>
                             <Grid.ColumnDefinitions>
                                 <ColumnDefinition Width="220" />
-                                <ColumnDefinition Width="100" />
+                                <ColumnDefinition Width="160" />
                             </Grid.ColumnDefinitions>
                             <Grid.RowDefinitions>
                                 <RowDefinition Height="Auto" />
                                 <RowDefinition Height="Auto" />
+                                <RowDefinition Height="Auto" />
                             </Grid.RowDefinitions>
-                            <TextBlock Grid.Row="0" Grid.Column="0" Text="Макс. влияний на вершину (UE5)" VerticalAlignment="Center" Margin="0,0,8,8" />
-                            <TextBox Grid.Row="0" Grid.Column="1" Text="{Binding EditableSettings.MaxBoneInfluencesPerVertex}" Margin="0,0,0,8" />
+                            <TextBlock Grid.Row="0" Grid.Column="0" Text="Целевой профиль текстур" VerticalAlignment="Center" Margin="0,0,8,8" />
+                            <ComboBox Grid.Row="0" Grid.Column="1"
+                                      ItemsSource="{Binding AvailableTextureProfiles}"
+                                      SelectedItem="{Binding EditableSettings.TextureProfile}"
+                                      Margin="0,0,0,8"
+                                      ToolTip="Ue5Inzoi: DirectX _N + _ORM | UnityHdrp: OpenGL _Normal + _MaskMap | UnityUrp: _Albedo + _Normal + _MetallicSmoothness" />
 
-                            <TextBlock Grid.Row="1" Grid.Column="0" Text="Целевой FPS анимаций" VerticalAlignment="Center" Margin="0,0,8,8" />
-                            <TextBox Grid.Row="1" Grid.Column="1" Text="{Binding EditableSettings.TargetAnimationFps}" Margin="0,0,0,8" />
+                            <TextBlock Grid.Row="1" Grid.Column="0" Text="Макс. влияний на вершину (UE5)" VerticalAlignment="Center" Margin="0,0,8,8" />
+                            <TextBox Grid.Row="1" Grid.Column="1" Text="{Binding EditableSettings.MaxBoneInfluencesPerVertex}" Margin="0,0,0,8" />
+
+                            <TextBlock Grid.Row="2" Grid.Column="0" Text="Целевой FPS анимаций" VerticalAlignment="Center" Margin="0,0,8,8" />
+                            <TextBox Grid.Row="2" Grid.Column="1" Text="{Binding EditableSettings.TargetAnimationFps}" Margin="0,0,0,8" />
                         </Grid>
                     </StackPanel>
                 </ScrollViewer>
@@ -150,6 +182,45 @@
             <TabItem Header="Локальный ИИ и VRAM">
                 <ScrollViewer VerticalScrollBarVisibility="Auto" Padding="14">
                     <StackPanel>
+                        <TextBlock Text="Быстрые пресеты AI-провайдеров (1 клик):" FontWeight="SemiBold" Margin="0,0,0,6" />
+                        <WrapPanel Margin="0,0,0,12">
+                            <Button Content="Agent Orchestrator (:5055)"
+                                    Command="{Binding ApplyAiPresetCommand}"
+                                    CommandParameter="agentorchestrator"
+                                    Background="#0D9488"
+                                    Foreground="#FFFFFF"
+                                    BorderBrush="#0D9488"
+                                    FontWeight="SemiBold"
+                                    FontSize="11"
+                                    Padding="10,5"
+                                    Margin="0,0,6,6"
+                                    ToolTip="Мульти-ролевой сервер Agent Orchestrator: http://127.0.0.1:5055/v1, agent-orchestrator-auto / vision, /v1/unload, таймаут 450 сек." />
+                            <Button Content="LM Studio (:1234)"
+                                    Command="{Binding ApplyAiPresetCommand}"
+                                    CommandParameter="lmstudio"
+                                    FontSize="11"
+                                    Padding="10,5"
+                                    Margin="0,0,6,6" />
+                            <Button Content="Ollama (:11434)"
+                                    Command="{Binding ApplyAiPresetCommand}"
+                                    CommandParameter="ollama"
+                                    FontSize="11"
+                                    Padding="10,5"
+                                    Margin="0,0,6,6" />
+                            <Button Content="Strata (:8080)"
+                                    Command="{Binding ApplyAiPresetCommand}"
+                                    CommandParameter="strata"
+                                    FontSize="11"
+                                    Padding="10,5"
+                                    Margin="0,0,6,6" />
+                            <Button Content="OpenAI API"
+                                    Command="{Binding ApplyAiPresetCommand}"
+                                    CommandParameter="openai"
+                                    FontSize="11"
+                                    Padding="10,5"
+                                    Margin="0,0,0,6" />
+                        </WrapPanel>
+
                         <Grid Margin="0,0,0,12">
                             <Grid.ColumnDefinitions>
                                 <ColumnDefinition Width="210" />
@@ -165,31 +236,42 @@
                                 <RowDefinition Height="Auto" />
                                 <RowDefinition Height="Auto" />
                                 <RowDefinition Height="Auto" />
+                                <RowDefinition Height="Auto" />
+                                <RowDefinition Height="Auto" />
                             </Grid.RowDefinitions>
 
                             <TextBlock Grid.Row="0" Grid.Column="0" Text="Base URL (OpenAI-compatible)" VerticalAlignment="Center" Margin="0,0,8,8" />
                             <TextBox Grid.Row="0" Grid.Column="1"
                                      Text="{Binding EditableSettings.LocalAiBaseUrl}"
                                      Margin="0,0,0,8"
-                                     ToolTip="LM Studio: http://localhost:1234/v1 | Ollama: http://localhost:11434/v1 | Strata (qwen4-35b-a3b): http://127.0.0.1:8080/v1" />
+                                     ToolTip="Agent Orchestrator: http://127.0.0.1:5055/v1 | LM Studio: http://localhost:1234/v1 | Ollama: http://localhost:11434/v1 | Strata: http://127.0.0.1:8080/v1" />
 
                             <TextBlock Grid.Row="1" Grid.Column="0" Text="Текстовая модель (bpy/pymxs)" VerticalAlignment="Center" Margin="0,0,8,8" />
                             <TextBox Grid.Row="1" Grid.Column="1"
                                      Text="{Binding EditableSettings.TextModelName}"
                                      Margin="0,0,0,8"
-                                     ToolTip="Например: qwen3.5-9B-super-coder.Q4_0.gguf, qwen3.5-4B-super-coder.Q4_0.gguf или qwen4-35b-a3b (Strata)" />
+                                     ToolTip="Agent Orchestrator: agent-orchestrator-auto (3 роли) или agent-orchestrator-fast | Либо имя GGUF (qwen3.5-9B-super-coder, qwen4-35b-a3b)" />
 
                             <TextBlock Grid.Row="2" Grid.Column="0" Text="VLM модель (анализ рендеров)" VerticalAlignment="Center" Margin="0,0,8,8" />
-                            <TextBox Grid.Row="2" Grid.Column="1" Text="{Binding EditableSettings.VlmModelName}" Margin="0,0,0,8" />
+                            <TextBox Grid.Row="2" Grid.Column="1"
+                                     Text="{Binding EditableSettings.VlmModelName}"
+                                     Margin="0,0,0,8"
+                                     ToolTip="Для Agent Orchestrator: agent-orchestrator-vision | Для LM Studio/Ollama: qwen2.5-vl-7b-instruct" />
 
                             <TextBlock Grid.Row="3" Grid.Column="0" Text="API Key (опционально)" VerticalAlignment="Center" Margin="0,0,8,8" />
                             <TextBox Grid.Row="3" Grid.Column="1" Text="{Binding EditableSettings.LocalAiApiKey}" Margin="0,0,0,8" />
 
                             <TextBlock Grid.Row="4" Grid.Column="0" Text="Custom VRAM Unload URL" VerticalAlignment="Center" Margin="0,0,8,8" />
-                            <TextBox Grid.Row="4" Grid.Column="1" Text="{Binding EditableSettings.CustomUnloadEndpointUrl}" Margin="0,0,0,8" />
+                            <TextBox Grid.Row="4" Grid.Column="1"
+                                     Text="{Binding EditableSettings.CustomUnloadEndpointUrl}"
+                                     Margin="0,0,0,8"
+                                     ToolTip="Для Agent Orchestrator: http://127.0.0.1:5055/v1/unload (с автоматической передачей Bearer API Key, если указан)" />
 
                             <TextBlock Grid.Row="5" Grid.Column="0" Text="Таймаут запроса (сек.)" VerticalAlignment="Center" Margin="0,0,8,8" />
-                            <TextBox Grid.Row="5" Grid.Column="1" Text="{Binding EditableSettings.AiTimeoutSeconds}" Margin="0,0,0,8" />
+                            <TextBox Grid.Row="5" Grid.Column="1"
+                                     Text="{Binding EditableSettings.AiTimeoutSeconds}"
+                                     Margin="0,0,0,8"
+                                     ToolTip="Для Agent Orchestrator (agent-orchestrator-auto: 3 роли на 8 ГБ VRAM) рекомендуется 300–600 сек." />
 
                             <TextBlock Grid.Row="6" Grid.Column="0" Text="Повторов при сбое JSON" VerticalAlignment="Center" Margin="0,0,8,8" />
                             <TextBox Grid.Row="6" Grid.Column="1" Text="{Binding EditableSettings.MaxAiRetries}" Margin="0,0,0,8" />
@@ -199,15 +281,24 @@
 
                             <TextBlock Grid.Row="8" Grid.Column="0" Text="3ds Max Live Bridge Port" VerticalAlignment="Center" Margin="0,0,8,8" />
                             <TextBox Grid.Row="8" Grid.Column="1" Text="{Binding EditableSettings.MaxLivePort}" Margin="0,0,0,8" />
+
+                            <TextBlock Grid.Row="9" Grid.Column="0" Text="Unreal UE5 Live Bridge Port" VerticalAlignment="Center" Margin="0,0,8,8" />
+                            <TextBox Grid.Row="9" Grid.Column="1" Text="{Binding EditableSettings.UnrealLivePort}" Margin="0,0,0,8" />
+
+                            <TextBlock Grid.Row="10" Grid.Column="0" Text="Unity Live Bridge Port" VerticalAlignment="Center" Margin="0,0,8,8" />
+                            <TextBox Grid.Row="10" Grid.Column="1" Text="{Binding EditableSettings.UnityLivePort}" Margin="0,0,0,8" />
                         </Grid>
 
-                        <CheckBox Content="Выгружать ИИ-модель из VRAM перед запуском тяжелых 3D-шагов (Blender / 3ds Max / ModKit)"
+                        <CheckBox Content="Использовать agent-orchestrator-fast в интерактивном чате 3D-Копилота (быстрые шаги без 3-ролевого ожидания)"
+                                  IsChecked="{Binding EditableSettings.UseAgentOrchestratorFastForCopilot}"
+                                  Margin="0,0,0,8" />
+                        <CheckBox Content="Выгружать ИИ-модель из VRAM перед запуском тяжелых 3D-шагов (Blender / Max / ModKit / UE5 / Unity)"
                                   IsChecked="{Binding EditableSettings.UnloadModelBeforeHeavy3DStep}"
                                   Margin="0,0,0,14" />
 
                         <StackPanel Orientation="Horizontal">
                             <Button Content="Проверить подключение ИИ" Command="{Binding TestAiConnectionCommand}" Margin="0,0,10,0" />
-                            <TextBlock Text="{Binding AiTestResult}" VerticalAlignment="Center" Foreground="{DynamicResource BodyTextBrush}" />
+                            <TextBlock Text="{Binding AiTestResult}" VerticalAlignment="Center" Foreground="{DynamicResource BodyTextBrush}" TextWrapping="Wrap" />
                         </StackPanel>
                     </StackPanel>
                 </ScrollViewer>

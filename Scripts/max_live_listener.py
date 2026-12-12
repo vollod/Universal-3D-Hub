@@ -47,11 +47,13 @@ def _inspect_scene(payload: dict) -> dict:
     for obj in all_objects[:max_objects]:
         mods = []
         skin_info = None
+        morpher_channels = []
         with contextlib.suppress(Exception):
             for m in obj.modifiers:
                 mod_name = str(m.name)
                 mods.append(mod_name)
-                if str(rt.classOf(m)) == "Skin":
+                mod_class = str(rt.classOf(m))
+                if mod_class == "Skin":
                     bone_count = 0
                     bone_limit = 0
                     sample_bones = []
@@ -68,6 +70,13 @@ def _inspect_scene(payload: dict) -> dict:
                     }
                     if bone_limit == 0 or bone_limit > 4:
                         skin_issues.append(f"{obj.name}(bone_Limit={bone_limit})")
+                elif mod_class == "Morpher":
+                    with contextlib.suppress(Exception):
+                        for ch in range(1, 51):
+                            if rt.WM3_MC_HasData(m, ch):
+                                ch_name = str(rt.WM3_MC_GetName(m, ch))
+                                ch_val = float(rt.WM3_MC_GetValue(m, ch))
+                                morpher_channels.append({"index": ch, "name": ch_name, "value": round(ch_val, 2)})
 
         num_verts = 0
         num_faces = 0
@@ -91,11 +100,27 @@ def _inspect_scene(payload: dict) -> dict:
             "numFaces": num_faces,
             "material": str(obj.material.name) if obj.material else None,
             "modifiers": mods,
+            "isAnimated": bool(getattr(obj, "isAnimated", False)),
         }
         if skin_info is not None:
             entry["skin"] = skin_info
+        if morpher_channels:
+            entry["morpherChannels"] = morpher_channels
 
         objects_info.append(entry)
+
+    scene_materials = []
+    with contextlib.suppress(Exception):
+        for mat in list(rt.sceneMaterials)[:30]:
+            scene_materials.append({"name": str(mat.name), "className": str(rt.classOf(mat))})
+
+    plugin_paths = []
+    with contextlib.suppress(Exception):
+        for p_idx in range(1, min(int(rt.pluginPaths.count()), 25) + 1):
+            plugin_paths.append(str(rt.pluginPaths.get(p_idx)))
+
+    anim_start = int(rt.animationRange.start.frame) if hasattr(rt.animationRange.start, "frame") else 0
+    anim_end = int(rt.animationRange.end.frame) if hasattr(rt.animationRange.end, "frame") else 100
 
     sel_names = [str(o.name) for o in list(rt.selection)[:20]]
     data = {
@@ -103,13 +128,20 @@ def _inspect_scene(payload: dict) -> dict:
         "systemUnitType": str(rt.units.SystemType),
         "systemUnitScale": float(rt.units.SystemScale),
         "fps": int(rt.frameRate),
+        "frameRange": [anim_start, anim_end],
+        "activeRenderer": str(rt.classOf(rt.renderers.current)) if rt.renderers.current else None,
+        "pluginPaths": plugin_paths,
+        "materials": scene_materials,
         "selection": sel_names,
         "totalObjects": len(all_objects),
         "skinLimitWarnings": skin_issues,
         "objects": objects_info,
     }
 
-    summary = f"3ds Max: объектов={len(all_objects)}, выделено={len(sel_names)}"
+    summary = (
+        f"3ds Max: объектов={len(all_objects)}, выделено={len(sel_names)}, "
+        f"материалов={len(scene_materials)}, кадры={anim_start}..{anim_end} ({int(rt.frameRate)} fps)"
+    )
     if skin_issues:
         summary += f", Skin bone_Limit > 4: {', '.join(skin_issues)}"
 
@@ -205,6 +237,29 @@ def _run_structured_action(payload: dict) -> dict:
                 "output": f"FBX экспортирован из 3ds Max: {fbx_path}",
                 "error": "",
                 "data": {"exportedPath": fbx_path},
+            }
+
+        if action == "set_morpher_channels":
+            nodes = _resolve_target_nodes(payload.get("target"))
+            channels = payload.get("channels") or {}
+            updated = []
+            for obj in nodes:
+                for m in obj.modifiers:
+                    if str(rt.classOf(m)) != "Morpher":
+                        continue
+                    for ch_idx in range(1, 51):
+                        if not rt.WM3_MC_HasData(m, ch_idx):
+                            continue
+                        ch_name = str(rt.WM3_MC_GetName(m, ch_idx))
+                        if isinstance(channels, dict) and ch_name in channels:
+                            rt.WM3_MC_SetValue(m, ch_idx, float(channels[ch_name]))
+                            updated.append(f"{obj.name}.{ch_name}={channels[ch_name]}")
+            rt.redrawViews()
+            return {
+                "ok": True,
+                "output": f"Morpher каналы обновлены: {', '.join(updated) or 'совпадений не найдено'}",
+                "error": "",
+                "data": {"updated": updated},
             }
 
     return {"ok": False, "output": "", "error": f"Неизвестное действие 3ds Max: {action}"}
