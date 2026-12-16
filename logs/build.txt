@@ -1,0 +1,45 @@
+=== Verify started: 2026-12-16 16:54:37 +03:00 ===
+== dotnet build ==
+  ╨Ю╨┐╤А╨╡╨┤╨╡╨╗╨╡╨╜╨╕╨╡ ╨┐╤А╨╛╨╡╨║╤В╨╛╨▓ ╨┤╨╗╤П ╨▓╨╛╤Б╤Б╤В╨░╨╜╨╛╨▓╨╗╨╡╨╜╨╕╤П...
+  ╨Т╨╛╤Б╤Б╤В╨░╨╜╨╛╨▓╨╗╨╡╨╜ D:\AAA_Test\Universal3DHub\Universal3DHub\Universal3DHub.csproj (╨╖╨░ 80┬а╨╝╤Б).
+  ╨Т╨╛╤Б╤Б╤В╨░╨╜╨╛╨▓╨╗╨╡╨╜ D:\AAA_Test\Universal3DHub\Universal3DHub.Tests\Universal3DHub.Tests.csproj (╨╖╨░ 814┬а╨╝╤Б).
+  Universal3DHub -> D:\AAA_Test\Universal3DHub\Universal3DHub\bin\Release\net9.0-windows\win-x64\Universal3DHub.dll
+  Universal3DHub.Tests -> D:\AAA_Test\Universal3DHub\Universal3DHub.Tests\bin\Release\net9.0-windows\Universal3DHub.Tests.dll
+
+╨б╨▒╨╛╤А╨║╨░ ╤Г╤Б╨┐╨╡╤И╨╜╨╛ ╨╖╨░╨▓╨╡╤А╤И╨╡╨╜╨░.
+    ╨Я╤А╨╡╨┤╤Г╨┐╤А╨╡╨╢╨┤╨╡╨╜╨╕╨╣: 0
+    ╨Ю╤И╨╕╨▒╨╛╨║: 0
+
+╨Я╤А╨╛╤И╨╗╨╛ ╨▓╤А╨╡╨╝╨╡╨╜╨╕ 00:00:04.77
+== dotnet test ==
+╨в╨╡╤Б╤В╨╛╨▓╤Л╨╣ ╨╖╨░╨┐╤Г╤Б╨║ ╨┤╨╗╤П D:\AAA_Test\Universal3DHub\Universal3DHub.Tests\bin\Release\net9.0-windows\Universal3DHub.Tests.dll (.NETCoreApp,Version=v9.0)
+╨Ю╨▒╤Й╨╡╨╡ ╨║╨╛╨╗╨╕╤З╨╡╤Б╤В╨▓╨╛ ╤В╨╡╤Б╤В╨╛╨▓╤Л╤Е ╤Д╨░╨╣╨╗╨╛╨▓ (1), ╤Б╨╛╨╛╤В╨▓╨╡╤В╤Б╤В╨▓╤Г╤О╤Й╨╕╤Е ╤Г╨║╨░╨╖╨░╨╜╨╜╨╛╨╝╤Г ╤И╨░╨▒╨╗╨╛╨╜╤Г.
+
+╨Я╤А╨╛╨╣╨┤╨╡╨╜!   : ╨╜╨╡ ╨┐╤А╨╛╨╣╨┤╨╡╨╜╨╛     0, ╨┐╤А╨╛╨╣╨┤╨╡╨╜╨╛   100, ╨┐╤А╨╛╨┐╤Г╤Й╨╡╨╜╨╛     0, ╨▓╤Б╨╡╨│╨╛   100, ╨┤╨╗╨╕╤В╨╡╨╗╤М╨╜╨╛╤Б╤В╤М 3 s. - Universal3DHub.Tests.dll (net9.0)
+== py_compile: Scripts/*.py ==
+  py_compile blender_live_addon.py
+  py_compile blender_ops_modeling.py
+  py_compile blender_worker.py
+  py_compile max_live_listener.py
+python : D:\AAA_Test\Scripts\max_live_listener.py:6: SyntaxWarning: "\." is an invalid escape sequence. Such sequences 
+will not work in the future. Did you mean "\\."? A raw string is also an option.
+D:\AAA_Test\tools\verify.ps1:77 знак:51
++ ... nvoke-Logged "  py_compile $($_.Name)" { python -m py_compile $file }
++                                              ~~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : NotSpecified: (D:\AAA_Test\Scr...also an option.:String) [], RemoteException
+    + FullyQualifiedErrorId : NativeCommandError
+ 
+  ╨Ы╨╕╨▒╨╛ ╤З╨╡╤А╨╡╨╖ ╨╝╨╡╨╜╤О Listener: python.ExecuteFile @"D:\...\Scripts\max_live_listener.py"
+  py_compile max_manual_open.py
+  py_compile max_worker.py
+  py_compile ue5_live_bridge.py
+== py_compile: tools/*.py ==
+  py_compile apply_answer.py
+  py_compile make_bundle.py
+== json ==
+bone_mapping.json ok
+== state ==
+STATE.json ok, turn=agent
+
+Р’РЎРЃ Р—Р•Р›РЃРќРћР•
+STATUS: PASS

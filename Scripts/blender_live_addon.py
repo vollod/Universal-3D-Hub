@@ -29,10 +29,15 @@ import os
 import queue
 import re
 import socket
+import sys
 import tempfile
 import threading
 import time
 import traceback
+
+_SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
+if _SCRIPT_DIR and _SCRIPT_DIR not in sys.path:
+    sys.path.insert(0, _SCRIPT_DIR)
 
 import bmesh
 import bpy
@@ -41,6 +46,11 @@ try:
     from mathutils.bvhtree import BVHTree
 except Exception:
     BVHTree = None
+
+try:
+    import blender_ops_modeling as _modeling_ops
+except Exception:
+    _modeling_ops = None
 
 HOST = "127.0.0.1"
 DEFAULT_PORT = 17346
@@ -569,6 +579,24 @@ def _run_structured_action(payload: dict) -> dict:
             "data": {"material": mat.name},
         }
 
+    if action == "pose_to_pose_ik" or action == "apply_foot_ik_contacts":
+        return _apply_foot_ik_contacts(payload)
+
+    if action in ("fit_clothing_cross_gen", "cross_gen_fit_clothing", "fit_cross_gen"):
+        return _fit_clothing_cross_gen(payload)
+
+    if action in ("create_primitive_part", "edit_mesh_bmesh", "add_or_apply_modifier"):
+        global _modeling_ops
+        if _modeling_ops is None:
+            if _SCRIPT_DIR and _SCRIPT_DIR not in sys.path:
+                sys.path.insert(0, _SCRIPT_DIR)
+            import blender_ops_modeling as _modeling_ops
+        fn = getattr(_modeling_ops, action)
+        res = fn(payload)
+        if res.get("ok"):
+            _mark_command(action)
+        return res
+
     if action == "render_qa_views":
         return _render_qa_views(payload)
 
@@ -576,6 +604,997 @@ def _run_structured_action(payload: dict) -> dict:
         return _validate_scene_qa(payload)
 
     return {"ok": False, "output": "", "error": f"Неизвестное действие Blender: {action}"}
+
+
+def _find_bone_by_candidates(arm_obj, candidates: tuple[str, ...]):
+    pbones = arm_obj.pose.bones
+    for name in candidates:
+        if name in pbones:
+            return pbones[name]
+
+    lower_map = {pb.name.lower(): pb for pb in pbones}
+    for name in candidates:
+        hit = lower_map.get(name.lower())
+        if hit is not None:
+            return hit
+
+    stripped_map = {_SUFFIX_RE.sub("", pb.name).lower(): pb for pb in pbones}
+    for name in candidates:
+        hit = stripped_map.get(name.lower())
+        if hit is not None:
+            return hit
+    return None
+
+
+def _resolve_leg_chains(arm_obj) -> dict:
+    pelvis = _find_bone_by_candidates(arm_obj, ("pelvis", "hip", "hips", "root_motion", "spine_00"))
+    left = {
+        "side": "left",
+        "thigh": _find_bone_by_candidates(arm_obj, ("thigh_l", "lThighBend", "lThigh", "l_thigh", "LeftUpperLeg", "LeftUpLeg", "thigh.L", "Thigh_L")),
+        "shin": _find_bone_by_candidates(arm_obj, ("calf_l", "lShin", "l_shin", "LeftLowerLeg", "LeftLeg", "shin.L", "Calf_L")),
+        "foot": _find_bone_by_candidates(arm_obj, ("foot_l", "lFoot", "l_foot", "LeftFoot", "foot.L", "Foot_L")),
+        "toe": _find_bone_by_candidates(arm_obj, ("ball_l", "lToe", "l_toes", "LeftToes", "toe.L", "Ball_L")),
+    }
+    right = {
+        "side": "right",
+        "thigh": _find_bone_by_candidates(arm_obj, ("thigh_r", "rThighBend", "rThigh", "r_thigh", "RightUpperLeg", "RightUpLeg", "thigh.R", "Thigh_R")),
+        "shin": _find_bone_by_candidates(arm_obj, ("calf_r", "rShin", "r_shin", "RightLowerLeg", "RightLeg", "shin.R", "Calf_R")),
+        "foot": _find_bone_by_candidates(arm_obj, ("foot_r", "rFoot", "r_foot", "RightFoot", "foot.R", "Foot_R")),
+        "toe": _find_bone_by_candidates(arm_obj, ("ball_r", "rToe", "r_toes", "RightToes", "toe.R", "Ball_R")),
+    }
+
+    skeleton_type = "Custom"
+    if left["thigh"] and left["thigh"].name == "thigh_l":
+        skeleton_type = "InzoiBase/UE5"
+    elif left["thigh"] and left["thigh"].name in ("lThighBend", "lThigh", "l_thigh"):
+        skeleton_type = "Genesis/DAZ"
+    elif left["thigh"] and left["thigh"].name == "LeftUpperLeg":
+        skeleton_type = "UnityHumanoid"
+    elif left["thigh"] and left["thigh"].name == "thigh.L":
+        skeleton_type = "Rigify"
+
+    return {
+        "skeletonType": skeleton_type,
+        "pelvis": pelvis,
+        "left": left,
+        "right": right,
+    }
+
+
+def _collect_action_keyframe_frames(arm_obj) -> list[int]:
+    frames = set()
+    ad = getattr(arm_obj, "animation_data", None)
+    act = ad.action if ad else None
+    if act is not None:
+        # Blender 4.4–5.2 Slotted Actions API
+        if hasattr(act, "layers"):
+            for layer in act.layers:
+                for strip in getattr(layer, "strips", []):
+                    for bag in getattr(strip, "channelbags", []):
+                        for fc in getattr(bag, "fcurves", []):
+                            for kp in getattr(fc, "keyframe_points", []):
+                                frames.add(int(round(float(kp.co[0]))))
+        if hasattr(act, "fcurves"):
+            for fc in act.fcurves:
+                for kp in getattr(fc, "keyframe_points", []):
+                    frames.add(int(round(float(kp.co[0]))))
+    if not frames:
+        frames.add(int(bpy.context.scene.frame_current))
+    return sorted(frames)
+
+
+def _estimate_character_mesh_z_bounds(arm_obj) -> tuple[float | None, float | None]:
+    min_z = None
+    max_z = None
+    for obj in bpy.context.scene.objects:
+        if obj.type != "MESH" or obj.data is None:
+            continue
+        bound_to_arm = obj.parent == arm_obj or any(
+            m.type == "ARMATURE" and m.object == arm_obj for m in obj.modifiers
+        )
+        if not bound_to_arm:
+            continue
+        with contextlib.suppress(Exception):
+            for corner in obj.bound_box:
+                wpt = obj.matrix_world @ Vector(corner)
+                if math.isfinite(float(wpt.z)):
+                    z_val = float(wpt.z)
+                    min_z = z_val if min_z is None else min(min_z, z_val)
+                    max_z = z_val if max_z is None else max(max_z, z_val)
+    return min_z, max_z
+
+
+def _compute_knee_pole_world(arm_obj, chain: dict, fallback_forward: Vector) -> Vector:
+    thigh_w = arm_obj.matrix_world @ chain["thigh"].head
+    knee_w = arm_obj.matrix_world @ chain["shin"].head
+    ankle_w = arm_obj.matrix_world @ chain["foot"].head
+
+    leg_vec = ankle_w - thigh_w
+    leg_len = max(leg_vec.length, 0.05)
+    if leg_vec.length > 1e-5:
+        leg_axis = leg_vec.normalized()
+        to_knee = knee_w - thigh_w
+        bend_dir = to_knee - leg_axis * to_knee.dot(leg_axis)
+    else:
+        bend_dir = Vector((0.0, 0.0, 0.0))
+
+    if bend_dir.length < max(0.005, leg_len * 0.02):
+        bend_dir = fallback_forward.copy()
+        bend_dir.z = 0.0
+    if bend_dir.length < 1e-5:
+        bend_dir = Vector((0.0, -1.0, 0.0))
+
+    return knee_w + bend_dir.normalized() * max(0.35, leg_len * 0.75)
+
+
+def _insert_pose_bone_rotation_key(pbone, frame_int: int) -> None:
+    if pbone.rotation_mode == "QUATERNION":
+        pbone.keyframe_insert(data_path="rotation_quaternion", frame=frame_int)
+    elif pbone.rotation_mode == "AXIS_ANGLE":
+        pbone.keyframe_insert(data_path="rotation_axis_angle", frame=frame_int)
+    else:
+        pbone.keyframe_insert(data_path="rotation_euler", frame=frame_int)
+
+
+def _apply_foot_ik_contacts(payload: dict) -> dict:
+    scene = bpy.context.scene
+    target_name = payload.get("target")
+    arm_obj = bpy.data.objects.get(target_name) if target_name else None
+    if arm_obj is None:
+        arm_obj = (
+            bpy.context.active_object
+            if (bpy.context.active_object and bpy.context.active_object.type == "ARMATURE")
+            else next((o for o in scene.objects if o.type == "ARMATURE"), None)
+        )
+    if arm_obj is None or arm_obj.type != "ARMATURE":
+        return {"ok": False, "output": "", "error": "Арматура для IK/контактов стоп не найдена."}
+
+    feet_mode = str(payload.get("feet", "both")).strip().lower()
+    if feet_mode in ("none", "off", "false"):
+        return {
+            "ok": True,
+            "output": "IK/контакты стоп пропущены (feet=none).",
+            "error": "",
+            "data": {"armature": arm_obj.name, "skipped": True},
+        }
+    if feet_mode in ("true", "all"):
+        feet_mode = "both"
+
+    pin_mode = str(payload.get("pinMode", "hybrid")).strip().lower()
+    if pin_mode not in ("lock_world", "snap_floor", "hybrid"):
+        return {
+            "ok": False,
+            "output": "",
+            "error": f"Неподдерживаемый pinMode='{pin_mode}'. Допустимы: lock_world, snap_floor, hybrid.",
+        }
+
+    floor_z = float(payload.get("floorZ", 0.0))
+    bake_to_keyframes = bool(payload.get("bakeToKeyframes", True))
+    adjust_pelvis_z = bool(payload.get("adjustPelvisZ", True))
+    lock_rotation = bool(payload.get("lockRotation", True))
+    explicit_sole_offset = payload.get("soleOffsetZ")
+
+    raw_frames = payload.get("frames")
+    frames: list[int] = []
+    if isinstance(raw_frames, (list, tuple)) and len(raw_frames) > 0:
+        frames = sorted({int(f) for f in raw_frames})
+    elif payload.get("frameStart") is not None and payload.get("frameEnd") is not None:
+        f_start = int(payload["frameStart"])
+        f_end = int(payload["frameEnd"])
+        f_step = max(1, int(payload.get("frameStep", 1)))
+        frames = list(range(min(f_start, f_end), max(f_start, f_end) + 1, f_step))
+    else:
+        frames = _collect_action_keyframe_frames(arm_obj)
+
+    if not frames:
+        frames = [int(scene.frame_current)]
+
+    dense_step = payload.get("denseSampleStep")
+    if dense_step is not None and len(frames) >= 2:
+        step_val = max(1, int(dense_step))
+        sampled = set(frames)
+        sampled.update(range(frames[0], frames[-1] + 1, step_val))
+        frames = sorted(sampled)
+
+    bpy.ops.object.select_all(action="DESELECT")
+    arm_obj.select_set(True)
+    bpy.context.view_layer.objects.active = arm_obj
+    bpy.ops.object.mode_set(mode="POSE")
+
+    rig = _resolve_leg_chains(arm_obj)
+    active_sides: list[str] = []
+    if feet_mode in ("both", "left", "l"):
+        active_sides.append("left")
+    if feet_mode in ("both", "right", "r"):
+        active_sides.append("right")
+
+    valid_chains: dict[str, dict] = {}
+    for side in active_sides:
+        ch = rig[side]
+        if ch["thigh"] is not None and ch["shin"] is not None and ch["foot"] is not None:
+            valid_chains[side] = ch
+
+    if not valid_chains:
+        return {
+            "ok": False,
+            "output": "",
+            "error": f"Не найдены цепочки костей ног (thigh/calf/foot) у арматуры '{arm_obj.name}'.",
+        }
+
+    prev_frame = int(scene.frame_current)
+    ref_frame = frames[0]
+    scene.frame_set(ref_frame)
+    bpy.context.view_layer.update()
+
+    # Определяем прямую ось персонажа (-Y для ModKit/Blender) и масштаб сцены
+    arm_rot3 = arm_obj.matrix_world.to_3x3()
+    char_forward = (arm_rot3 @ Vector((0.0, -1.0, 0.0))).normalized()
+
+    sample_chain = next(iter(valid_chains.values()))
+    thigh_len = ((arm_obj.matrix_world @ sample_chain["shin"].head) - (arm_obj.matrix_world @ sample_chain["thigh"].head)).length
+    shin_len = ((arm_obj.matrix_world @ sample_chain["foot"].head) - (arm_obj.matrix_world @ sample_chain["shin"].head)).length
+    leg_len = max(thigh_len + shin_len, 0.1)
+
+    # Высота лодыжки над подошвой меша на опорном кадре
+    mesh_min_z_ref, mesh_max_z_ref = _estimate_character_mesh_z_bounds(arm_obj)
+    sole_offsets: dict[str, float] = {}
+    for side, ch in valid_chains.items():
+        if explicit_sole_offset is not None:
+            sole_offsets[side] = float(explicit_sole_offset)
+        else:
+            ankle_z = float((arm_obj.matrix_world @ ch["foot"].head).z)
+            if ch["toe"] is not None:
+                toe_z = float((arm_obj.matrix_world @ ch["toe"].head).z)
+                lowest_bone_z = min(ankle_z, toe_z)
+            else:
+                lowest_bone_z = ankle_z
+            if mesh_min_z_ref is not None:
+                est = max(0.0, ankle_z - mesh_min_z_ref)
+                sole_offsets[side] = min(est, leg_len * 0.35)
+            else:
+                sole_offsets[side] = max(0.0, ankle_z - lowest_bone_z)
+
+    # Индексируем явные контакты (если переданы)
+    raw_contacts = payload.get("contacts")
+    explicit_contacts: dict[tuple[str, int], dict] = {}
+    if isinstance(raw_contacts, list):
+        for c_item in raw_contacts:
+            if not isinstance(c_item, dict):
+                continue
+            c_side = str(c_item.get("foot", "both")).strip().lower()
+            target_sides = list(valid_chains.keys()) if c_side in ("both", "all") else (["left"] if c_side in ("left", "l") else (["right"] if c_side in ("right", "r") else []))
+            if c_item.get("frame") is not None:
+                c_frames = [int(c_item["frame"])]
+            elif c_item.get("startFrame") is not None and c_item.get("endFrame") is not None:
+                fs = int(c_item["startFrame"])
+                fe = int(c_item["endFrame"])
+                c_frames = [f for f in frames if min(fs, fe) <= f <= max(fs, fe)] or [fs, fe]
+            else:
+                c_frames = frames
+            for ts in target_sides:
+                if ts not in valid_chains:
+                    continue
+                for cf in c_frames:
+                    explicit_contacts[(ts, int(cf))] = c_item
+
+    # Снимаем опорные позиции стоп и их исходное поведение до IK
+    anchor_world: dict[str, Vector] = {}
+    anchor_rot_euler: dict[str, Euler] = {}
+    fk_foot_positions: dict[tuple[str, int], Vector] = {}
+    fk_foot_rotations: dict[tuple[str, int], Euler] = {}
+
+    for f in frames:
+        scene.frame_set(f)
+        bpy.context.view_layer.update()
+        for side, ch in valid_chains.items():
+            foot_w = arm_obj.matrix_world @ ch["foot"].matrix
+            pos = foot_w.to_translation()
+            rot = foot_w.to_euler("XYZ")
+            fk_foot_positions[(side, f)] = pos.copy()
+            fk_foot_rotations[(side, f)] = rot.copy()
+            if side not in anchor_world:
+                anchored = pos.copy()
+                anchored.z = floor_z + sole_offsets[side]
+                anchor_world[side] = anchored
+                anchor_rot_euler[side] = rot.copy()
+
+    def _calc_drift(pos_map: dict[tuple[str, int], Vector]) -> float:
+        max_d = 0.0
+        for side in valid_chains:
+            base = anchor_world[side]
+            for f in frames:
+                p = pos_map[(side, f)]
+                spec = explicit_contacts.get((side, f))
+                check_pin = (pin_mode == "lock_world") or (spec is not None and bool(spec.get("pinXY", True)))
+                if check_pin:
+                    d_xy = math.hypot(p.x - base.x, p.y - base.y)
+                    d_z = abs(p.z - (floor_z + sole_offsets[side]))
+                    max_d = max(max_d, math.sqrt(d_xy * d_xy + d_z * d_z))
+                else:
+                    max_d = max(max_d, abs(p.z - (floor_z + sole_offsets[side])))
+        return max_d
+
+    drift_before = _calc_drift(fk_foot_positions)
+
+    # Создаём временные IK-таргеты, полюса и ограничения
+    created_empties = []
+    created_constraints = []
+    ik_targets: dict[str, object] = {}
+    ik_poles: dict[str, object] = {}
+
+    try:
+        scene.frame_set(ref_frame)
+        bpy.context.view_layer.update()
+
+        for side, ch in valid_chains.items():
+            tag = "L" if side == "left" else "R"
+            tgt_empty = bpy.data.objects.new(f"_Hub_IK_Target_{tag}", None)
+            tgt_empty.empty_display_type = "PLAIN_AXES"
+            tgt_empty.empty_display_size = max(0.05, leg_len * 0.12)
+            tgt_empty.location = anchor_world[side]
+            tgt_empty.rotation_euler = anchor_rot_euler[side]
+            scene.collection.objects.link(tgt_empty)
+            created_empties.append(tgt_empty)
+            ik_targets[side] = tgt_empty
+
+            pole_empty = bpy.data.objects.new(f"_Hub_IK_Pole_{tag}", None)
+            pole_empty.empty_display_type = "SPHERE"
+            pole_empty.empty_display_size = max(0.03, leg_len * 0.08)
+            pole_empty.location = _compute_knee_pole_world(arm_obj, ch, char_forward)
+            scene.collection.objects.link(pole_empty)
+            created_empties.append(pole_empty)
+            ik_poles[side] = pole_empty
+
+            # Калибруем pole_angle так, чтобы колено не проворачивалось при включении IK
+            shin_pb = ch["shin"]
+            orig_knee_w = (arm_obj.matrix_world @ shin_pb.head).copy()
+            orig_foot_w = (arm_obj.matrix_world @ ch["foot"].head).copy()
+            tgt_empty.location = orig_foot_w
+
+            ik_c = shin_pb.constraints.new(type="IK")
+            ik_c.name = f"_Hub_FootIK_{tag}"
+            ik_c.target = tgt_empty
+            ik_c.pole_target = pole_empty
+            ik_c.chain_count = 2
+            ik_c.use_tail = True
+            created_constraints.append((shin_pb, ik_c))
+
+            best_angle = 0.0
+            best_dist = 1e9
+            for deg_candidate in (-90, -45, 0, 45, 90, 135, 180, -135):
+                ik_c.pole_angle = math.radians(deg_candidate)
+                bpy.context.view_layer.update()
+                eval_knee_w = arm_obj.matrix_world @ shin_pb.head
+                d = (eval_knee_w - orig_knee_w).length
+                if d < best_dist:
+                    best_dist = d
+                    best_angle = float(ik_c.pole_angle)
+            ik_c.pole_angle = best_angle
+
+            if lock_rotation:
+                rot_c = ch["foot"].constraints.new(type="COPY_ROTATION")
+                rot_c.name = f"_Hub_FootRot_{tag}"
+                rot_c.target = tgt_empty
+                rot_c.target_space = "WORLD"
+                rot_c.owner_space = "WORLD"
+                created_constraints.append((ch["foot"], rot_c))
+
+        # Проход 1: решаем IK на каждом кадре (при необходимости компенсируя высоту pelvis)
+        solved_frame_data: dict[int, dict] = {}
+        pelvis_pb = rig["pelvis"]
+
+        for f in frames:
+            scene.frame_set(f)
+            bpy.context.view_layer.update()
+
+            frame_targets: dict[str, tuple[Vector, Euler, bool]] = {}
+            max_down_shift = 0.0
+            max_up_shift = 0.0
+
+            for side, ch in valid_chains.items():
+                fk_pos = fk_foot_positions[(side, f)]
+                fk_rot = fk_foot_rotations[(side, f)]
+                spec = explicit_contacts.get((side, f))
+                f_floor = float(spec["floorZ"]) if (spec and spec.get("floorZ") is not None) else floor_z
+                target_z = f_floor + sole_offsets[side]
+
+                if spec and isinstance(spec.get("anchorWorld"), (list, tuple)) and len(spec["anchorWorld"]) >= 3:
+                    aw = spec["anchorWorld"]
+                    t_pos = Vector((float(aw[0]), float(aw[1]), float(aw[2]) + (sole_offsets[side] if explicit_sole_offset is not None else 0.0)))
+                elif pin_mode == "lock_world" or (spec is not None and bool(spec.get("pinXY", True))):
+                    base = anchor_world[side]
+                    t_pos = Vector((base.x, base.y, target_z))
+                elif pin_mode == "snap_floor":
+                    t_pos = Vector((fk_pos.x, fk_pos.y, target_z))
+                else:
+                    # hybrid: удерживаем X/Y если нога близко к полу (<= 8% длины ноги), и всегда прижимаем к floorZ при провале
+                    z_snap_band = max(0.04, leg_len * 0.08)
+                    if abs(fk_pos.z - target_z) <= z_snap_band:
+                        base = anchor_world[side]
+                        t_pos = Vector((base.x, base.y, target_z))
+                    else:
+                        t_pos = Vector((fk_pos.x, fk_pos.y, max(fk_pos.z, target_z)))
+
+                use_rot_lock = bool(spec.get("lockRotation", lock_rotation)) if spec else lock_rotation
+                t_rot = anchor_rot_euler[side] if (use_rot_lock and pin_mode != "snap_floor") else fk_rot
+                frame_targets[side] = (t_pos, t_rot, use_rot_lock)
+
+                if adjust_pelvis_z and pelvis_pb is not None:
+                    thigh_w = arm_obj.matrix_world @ ch["thigh"].head
+                    need_dist = (thigh_w - t_pos).length
+                    safe_reach = max(0.05, (thigh_len + shin_len) * 0.985)
+                    if need_dist > safe_reach:
+                        # Опускаем таз, если нога не дотягивается до пола
+                        dz = thigh_w.z - t_pos.z
+                        horiz2 = max(0.0, (thigh_w.x - t_pos.x) ** 2 + (thigh_w.y - t_pos.y) ** 2)
+                        max_dz = math.sqrt(max(0.0, safe_reach * safe_reach - horiz2))
+                        shift = max(0.0, dz - max_dz)
+                        max_down_shift = max(max_down_shift, min(shift, leg_len * 0.45))
+                    elif fk_pos.z < target_z - 1e-4:
+                        max_up_shift = max(max_up_shift, min(target_z - fk_pos.z, leg_len * 0.45))
+
+            pelvis_world_mat = None
+            if adjust_pelvis_z and pelvis_pb is not None and (max_down_shift > 1e-5 or max_up_shift > 1e-5):
+                pelvis_shift_z = max_up_shift - max_down_shift
+                pw = (arm_obj.matrix_world @ pelvis_pb.matrix).copy()
+                pw.translation.z += pelvis_shift_z
+                pelvis_pb.matrix = arm_obj.matrix_world.inverted() @ pw
+                bpy.context.view_layer.update()
+                pelvis_world_mat = pelvis_pb.matrix.copy()
+
+            for side, (t_pos, t_rot, use_rot_lock) in frame_targets.items():
+                ik_targets[side].location = t_pos
+                ik_targets[side].rotation_euler = t_rot
+                ik_poles[side].location = _compute_knee_pole_world(arm_obj, valid_chains[side], char_forward)
+                for pb_c, c_obj in created_constraints:
+                    if c_obj.type == "COPY_ROTATION" and pb_c == valid_chains[side]["foot"]:
+                        c_obj.mute = not use_rot_lock
+
+            bpy.context.view_layer.update()
+
+            frame_bones = {}
+            if pelvis_world_mat is not None and pelvis_pb is not None:
+                frame_bones[pelvis_pb.name] = ("pelvis", pelvis_world_mat)
+            for side, ch in valid_chains.items():
+                for role in ("thigh", "shin", "foot"):
+                    pb = ch[role]
+                    frame_bones[pb.name] = (role, pb.matrix.copy())
+
+            solved_frame_data[f] = {
+                "bones": frame_bones,
+                "targets": frame_targets,
+            }
+
+            if not bake_to_keyframes:
+                for side, (t_pos, t_rot, _) in frame_targets.items():
+                    ik_targets[side].keyframe_insert(data_path="location", frame=f)
+                    ik_targets[side].keyframe_insert(data_path="rotation_euler", frame=f)
+                if pelvis_world_mat is not None and pelvis_pb is not None:
+                    pelvis_pb.keyframe_insert(data_path="location", frame=f)
+
+        # Проход 2: при bakeToKeyframes удаляем временные IK-объекты и запекаем прямые ключи костей
+        if bake_to_keyframes:
+            for pb, c_obj in created_constraints:
+                with contextlib.suppress(Exception):
+                    pb.constraints.remove(c_obj)
+            created_constraints.clear()
+            for emp in created_empties:
+                with contextlib.suppress(Exception):
+                    bpy.data.objects.remove(emp, do_unlink=True)
+            created_empties.clear()
+
+            for f in frames:
+                scene.frame_set(f)
+                bpy.context.view_layer.update()
+                bone_mats = solved_frame_data[f]["bones"]
+
+                if pelvis_pb is not None and pelvis_pb.name in bone_mats:
+                    _, pmat = bone_mats[pelvis_pb.name]
+                    pelvis_pb.matrix = pmat
+                    bpy.context.view_layer.update()
+                    pelvis_pb.keyframe_insert(data_path="location", frame=f)
+
+                for side, ch in valid_chains.items():
+                    for role in ("thigh", "shin", "foot"):
+                        pb = ch[role]
+                        _, smat = bone_mats[pb.name]
+                        pb.matrix = smat
+                        bpy.context.view_layer.update()
+                        _insert_pose_bone_rotation_key(pb, f)
+
+        # Замеряем остаточный дрифт стоп после IK
+        after_positions: dict[tuple[str, int], Vector] = {}
+        for f in frames:
+            scene.frame_set(f)
+            bpy.context.view_layer.update()
+            for side, ch in valid_chains.items():
+                after_positions[(side, f)] = (arm_obj.matrix_world @ ch["foot"].matrix).to_translation().copy()
+        drift_after = _calc_drift(after_positions)
+    finally:
+        if bake_to_keyframes:
+            for pb, c_obj in created_constraints:
+                with contextlib.suppress(Exception):
+                    pb.constraints.remove(c_obj)
+            for emp in created_empties:
+                with contextlib.suppress(Exception):
+                    bpy.data.objects.remove(emp, do_unlink=True)
+        with contextlib.suppress(Exception):
+            scene.frame_set(prev_frame)
+            bpy.context.view_layer.update()
+
+    _mark_command("apply_foot_ik_contacts")
+    return {
+        "ok": True,
+        "output": (
+            f"IK и контакты стоп ({rig['skeletonType']}, pinMode={pin_mode}, floorZ={floor_z:.3f}) "
+            f"применены к {len(frames)} кадрам; отклонение стоп: {drift_before:.4f} -> {drift_after:.4f} (baked={bake_to_keyframes})."
+        ),
+        "error": "",
+        "data": {
+            "armature": arm_obj.name,
+            "skeletonType": rig["skeletonType"],
+            "feet": feet_mode,
+            "pinMode": pin_mode,
+            "floorZ": floor_z,
+            "soleOffsetZ": {k: round(v, 4) for k, v in sole_offsets.items()},
+            "framesSolved": frames,
+            "bakedToKeyframes": bake_to_keyframes,
+            "maxFootDriftBefore": round(drift_before, 5),
+            "maxFootDriftAfter": round(drift_after, 5),
+            "chains": {
+                s: {k: (v.name if v is not None else None) for k, v in ch.items() if k != "side"}
+                for s, ch in valid_chains.items()
+            },
+        },
+    }
+
+
+def _parse_bool_flag(raw, default: bool) -> bool:
+    if raw is None:
+        return default
+    if isinstance(raw, bool):
+        return raw
+    s = str(raw).strip().lower()
+    if s in ("true", "1", "yes", "on", "da", "да"):
+        return True
+    if s in ("false", "0", "no", "off", "net", "нет"):
+        return False
+    return default
+
+
+def _count_mesh_bvh_overlap(mesh_a, mesh_b) -> int | None:
+    if BVHTree is None:
+        return None
+    with contextlib.suppress(Exception):
+        depsgraph = bpy.context.evaluated_depsgraph_get()
+        bvh_a = BVHTree.FromObject(mesh_a, depsgraph)
+        bvh_b = BVHTree.FromObject(mesh_b, depsgraph)
+        return len(bvh_a.overlap(bvh_b))
+    return None
+
+
+def _apply_or_bake_modifier_safe(mesh_obj, mod_name: str) -> None:
+    mod = mesh_obj.modifiers.get(mod_name)
+    if mod is None:
+        return
+
+    with contextlib.suppress(Exception):
+        if bpy.context.mode != "OBJECT":
+            bpy.ops.object.mode_set(mode="OBJECT")
+
+    bpy.ops.object.select_all(action="DESELECT")
+    mesh_obj.select_set(True)
+    bpy.context.view_layer.objects.active = mesh_obj
+
+    has_shape_keys = bool(mesh_obj.data.shape_keys and len(mesh_obj.data.shape_keys.key_blocks) > 0)
+    if not has_shape_keys:
+        bpy.ops.object.modifier_apply(modifier=mod_name)
+        return
+
+    # При наличии Shape Keys modifier_apply запрещён: переносим результат в Basis через depsgraph
+    saved_vis = [(m, m.show_viewport) for m in mesh_obj.modifiers]
+    try:
+        for m, _ in saved_vis:
+            m.show_viewport = (m.name == mod_name)
+        bpy.context.view_layer.update()
+        depsgraph = bpy.context.evaluated_depsgraph_get()
+        eval_obj = mesh_obj.evaluated_get(depsgraph)
+        eval_mesh = eval_obj.to_mesh()
+        try:
+            basis = mesh_obj.data.shape_keys.key_blocks[0]
+            if len(eval_mesh.vertices) == len(basis.data):
+                for idx, ev in enumerate(eval_mesh.vertices):
+                    basis.data[idx].co = ev.co.copy()
+        finally:
+            eval_obj.to_mesh_clear()
+    finally:
+        for m, vis in saved_vis:
+            with contextlib.suppress(Exception):
+                m.show_viewport = vis
+        with contextlib.suppress(Exception):
+            mesh_obj.modifiers.remove(mod)
+
+
+def _transfer_weights_kdtree_fallback(src_body, dst_cloth, clear_existing: bool = True) -> int:
+    from mathutils.kdtree import KDTree
+
+    if clear_existing:
+        dst_cloth.vertex_groups.clear()
+
+    src_verts = src_body.data.vertices
+    if len(src_verts) == 0 or len(src_body.vertex_groups) == 0:
+        return 0
+
+    src_group_names = {vg.index: vg.name for vg in src_body.vertex_groups}
+    kd = KDTree(len(src_verts))
+    src_world = src_body.matrix_world
+    for idx, v in enumerate(src_verts):
+        kd.insert(src_world @ v.co, idx)
+    kd.balance()
+
+    dst_groups: dict[str, object] = {vg.name: vg for vg in dst_cloth.vertex_groups}
+    dst_world = dst_cloth.matrix_world
+    transferred_verts = 0
+
+    for dv in dst_cloth.data.vertices:
+        w_pos = dst_world @ dv.co
+        nearest = kd.find_n(w_pos, 4)
+        if not nearest:
+            continue
+        accum: dict[str, float] = {}
+        total_w = 0.0
+        for _, src_idx, dist in nearest:
+            inv_d = 1.0 / max(float(dist), 1e-5)
+            total_w += inv_d
+            for g in src_verts[src_idx].groups:
+                if g.weight <= 0.0:
+                    continue
+                g_name = src_group_names.get(g.group)
+                if not g_name:
+                    continue
+                accum[g_name] = accum.get(g_name, 0.0) + float(g.weight) * inv_d
+
+        if not accum or total_w <= 0.0:
+            continue
+        norm_sum = sum(accum.values())
+        if norm_sum <= 0.0:
+            continue
+        for g_name, raw_w in accum.items():
+            vg = dst_groups.get(g_name)
+            if vg is None:
+                vg = dst_cloth.vertex_groups.new(name=g_name)
+                dst_groups[g_name] = vg
+            vg.add([dv.index], raw_w / norm_sum, "REPLACE")
+        transferred_verts += 1
+
+    return transferred_verts
+
+
+def _resolve_cross_gen_body_and_armature(payload: dict):
+    scene = bpy.context.scene
+    body_name = str(payload.get("bodyTarget") or payload.get("bodyMesh") or payload.get("target") or "").strip()
+
+    body_obj = None
+    target_arm = None
+
+    if body_name:
+        cand = bpy.data.objects.get(body_name)
+        if cand is not None:
+            if cand.type == "MESH":
+                body_obj = cand
+            elif cand.type == "ARMATURE":
+                target_arm = cand
+                bound_meshes = [
+                    o
+                    for o in scene.objects
+                    if o.type == "MESH"
+                    and o.data is not None
+                    and (
+                        o.parent == target_arm
+                        or any(m.type == "ARMATURE" and m.object == target_arm for m in o.modifiers)
+                    )
+                ]
+                body_cands = [o for o in bound_meshes if _classify_qa_layer(o.name) == "body"]
+                pool = body_cands or bound_meshes
+                if pool:
+                    body_obj = max(pool, key=lambda o: len(o.data.vertices))
+
+    if body_obj is None:
+        visible_meshes = [o for o in scene.objects if o.type == "MESH" and o.data is not None and o.visible_get()]
+        body_cands = [o for o in visible_meshes if _classify_qa_layer(o.name) == "body"]
+        if body_cands:
+            body_obj = max(body_cands, key=lambda o: len(o.data.vertices))
+
+    if body_obj is not None and target_arm is None:
+        arm_mod = next((m for m in body_obj.modifiers if m.type == "ARMATURE" and m.object), None)
+        if arm_mod is not None:
+            target_arm = arm_mod.object
+        elif body_obj.parent is not None and body_obj.parent.type == "ARMATURE":
+            target_arm = body_obj.parent
+        else:
+            target_arm = next((o for o in scene.objects if o.type == "ARMATURE"), None)
+
+    return body_obj, target_arm
+
+
+def _resolve_cross_gen_clothing_meshes(payload: dict, body_obj) -> list:
+    scene = bpy.context.scene
+    requested_names: list[str] = []
+
+    raw_items = payload.get("items")
+    if isinstance(raw_items, (list, tuple)):
+        for it in raw_items:
+            s = str(it).strip()
+            if s:
+                requested_names.append(s)
+
+    for key in ("itemName", "clothing", "clothMesh", "garment"):
+        raw_val = payload.get(key)
+        if raw_val:
+            for part in str(raw_val).split(","):
+                s = part.strip()
+                if s and s not in requested_names:
+                    requested_names.append(s)
+
+    resolved: list = []
+    if requested_names:
+        for name in requested_names:
+            obj = bpy.data.objects.get(name)
+            if obj is None:
+                continue
+            if obj.type == "MESH" and obj != body_obj:
+                if obj not in resolved:
+                    resolved.append(obj)
+            elif obj.type in ("ARMATURE", "EMPTY"):
+                for child in scene.objects:
+                    if child.type == "MESH" and child != body_obj and child.parent == obj and child not in resolved:
+                        resolved.append(child)
+        return resolved
+
+    for obj in scene.objects:
+        if obj.type != "MESH" or obj.data is None or obj == body_obj or not obj.visible_get():
+            continue
+        if _classify_qa_layer(obj.name) in ("clothing", "underwear"):
+            resolved.append(obj)
+    return resolved
+
+
+def _fit_clothing_cross_gen(payload: dict) -> dict:
+    scene = bpy.context.scene
+    body_obj, target_arm = _resolve_cross_gen_body_and_armature(payload)
+    if body_obj is None:
+        return {
+            "ok": False,
+            "output": "",
+            "error": "Целевой меш тела (bodyTarget/target) не найден в сцене Blender.",
+        }
+
+    clothing_meshes = _resolve_cross_gen_clothing_meshes(payload, body_obj)
+    if not clothing_meshes:
+        return {
+            "ok": False,
+            "output": "",
+            "error": "Меши одежды для кросс-поколенческой посадки не найдены (укажите itemName/clothing).",
+        }
+
+    wrap_mode = str(payload.get("wrapMode", "OUTSIDE_SURFACE")).strip().upper()
+    if wrap_mode not in ("OUTSIDE_SURFACE", "ON_SURFACE", "ABOVE_SURFACE"):
+        return {
+            "ok": False,
+            "output": "",
+            "error": f"Недопустимый wrapMode='{wrap_mode}'. Допустимы: OUTSIDE_SURFACE, ON_SURFACE, ABOVE_SURFACE.",
+        }
+
+    body_zs = [(body_obj.matrix_world @ Vector(c)).z for c in body_obj.bound_box]
+    body_height = max(body_zs) - min(body_zs) if body_zs else 1.7
+    unit_scale_ratio = max(body_height / 1.7, 0.01)
+
+    do_shrinkwrap = _parse_bool_flag(payload.get("shrinkwrap"), True)
+    raw_offset = payload.get("shrinkwrapOffset")
+    shrinkwrap_offset = float(raw_offset) if raw_offset is not None else round(0.004 * unit_scale_ratio, 5)
+    if not math.isfinite(shrinkwrap_offset) or shrinkwrap_offset < 0.0:
+        return {
+            "ok": False,
+            "output": "",
+            "error": f"Некорректный shrinkwrapOffset={shrinkwrap_offset} (должен быть >= 0).",
+        }
+
+    do_transfer = _parse_bool_flag(payload.get("transferWeights"), True)
+    clear_existing_weights = _parse_bool_flag(payload.get("clearExistingWeights"), True)
+    limit_weights = max(1, min(8, int(payload.get("limitWeights", 4))))
+
+    do_corrective = _parse_bool_flag(payload.get("correctiveSmooth"), True)
+    smooth_factor = max(0.0, min(1.0, float(payload.get("smoothFactor", 0.5))))
+    smooth_iterations = max(1, min(30, int(payload.get("smoothIterations", 5))))
+    keep_corrective = _parse_bool_flag(payload.get("keepCorrectiveSmoothModifier"), True)
+
+    source_gen = str(payload.get("sourceGeneration") or "").strip()
+    target_gen = str(payload.get("targetGeneration") or "").strip()
+
+    prev_active = bpy.context.view_layer.objects.active
+    with contextlib.suppress(Exception):
+        if bpy.context.mode != "OBJECT":
+            bpy.ops.object.mode_set(mode="OBJECT")
+
+    fitted_details = []
+    total_overlap_before = 0
+    total_overlap_after = 0
+    bvh_available = BVHTree is not None
+
+    try:
+        for cloth in clothing_meshes:
+            overlap_before = _count_mesh_bvh_overlap(body_obj, cloth)
+            if overlap_before is not None:
+                total_overlap_before += overlap_before
+
+            # 1) Shrinkwrap по целевому телу
+            shrinkwrap_done = False
+            if do_shrinkwrap:
+                saved_arm_vis = []
+                for m in cloth.modifiers:
+                    if m.type == "ARMATURE":
+                        saved_arm_vis.append((m, m.show_viewport))
+                        m.show_viewport = False
+
+                sw_name = "Hub_CrossGen_Shrinkwrap"
+                old_sw = cloth.modifiers.get(sw_name)
+                if old_sw is not None:
+                    cloth.modifiers.remove(old_sw)
+
+                sw = cloth.modifiers.new(name=sw_name, type="SHRINKWRAP")
+                sw.target = body_obj
+                sw.wrap_method = "NEAREST_SURFACEPOINT"
+                sw.wrap_mode = wrap_mode
+                sw.offset = shrinkwrap_offset
+                sw.use_negative_direction = False
+                with contextlib.suppress(Exception):
+                    idx = cloth.modifiers.find(sw.name)
+                    if idx > 0:
+                        cloth.modifiers.move(idx, 0)
+
+                try:
+                    _apply_or_bake_modifier_safe(cloth, sw.name)
+                    shrinkwrap_done = True
+                finally:
+                    for m, vis in saved_arm_vis:
+                        with contextlib.suppress(Exception):
+                            m.show_viewport = vis
+
+            # 2) Перенос весов с тела (DATA_TRANSFER / KDTree fallback) + перепривязка Armature + limit/normalize
+            weights_done = False
+            transfer_method = "none"
+            if do_transfer and len(body_obj.vertex_groups) > 0:
+                if clear_existing_weights:
+                    cloth.vertex_groups.clear()
+
+                has_shape_keys = bool(cloth.data.shape_keys and len(cloth.data.shape_keys.key_blocks) > 0)
+                if not has_shape_keys:
+                    try:
+                        bpy.ops.object.select_all(action="DESELECT")
+                        cloth.select_set(True)
+                        bpy.context.view_layer.objects.active = cloth
+                        dt = cloth.modifiers.new(name="Hub_CrossGen_WeightTransfer", type="DATA_TRANSFER")
+                        dt.object = body_obj
+                        dt.use_vert_data = True
+                        dt.data_types_verts = {"VGROUP_WEIGHTS"}
+                        dt.vert_mapping = "POLYINTERP_NEAREST"
+                        bpy.ops.object.datalayout_transfer(modifier=dt.name)
+                        bpy.ops.object.modifier_apply(modifier=dt.name)
+                        transfer_method = "DATA_TRANSFER"
+                        weights_done = True
+                    except Exception:
+                        with contextlib.suppress(Exception):
+                            m_dt = cloth.modifiers.get("Hub_CrossGen_WeightTransfer")
+                            if m_dt is not None:
+                                cloth.modifiers.remove(m_dt)
+                        _transfer_weights_kdtree_fallback(body_obj, cloth, clear_existing=clear_existing_weights)
+                        transfer_method = "KDTree"
+                        weights_done = True
+                else:
+                    try:
+                        bpy.ops.object.select_all(action="DESELECT")
+                        cloth.select_set(True)
+                        body_obj.select_set(True)
+                        bpy.context.view_layer.objects.active = body_obj
+                        bpy.ops.object.data_transfer(
+                            data_type="VGROUP_WEIGHTS",
+                            vert_mapping="POLYINTERP_NEAREST",
+                            layers_select_src="ALL",
+                            layers_select_dst="NAME",
+                        )
+                        if len(cloth.vertex_groups) > 0:
+                            transfer_method = "op_data_transfer"
+                            weights_done = True
+                        else:
+                            _transfer_weights_kdtree_fallback(body_obj, cloth, clear_existing=clear_existing_weights)
+                            transfer_method = "KDTree"
+                            weights_done = True
+                    except Exception:
+                        _transfer_weights_kdtree_fallback(body_obj, cloth, clear_existing=clear_existing_weights)
+                        transfer_method = "KDTree"
+                        weights_done = True
+
+                if target_arm is not None:
+                    arm_mod = next((m for m in cloth.modifiers if m.type == "ARMATURE"), None)
+                    if arm_mod is None:
+                        arm_mod = cloth.modifiers.new(name="Armature", type="ARMATURE")
+                    arm_mod.object = target_arm
+                    if cloth.parent != target_arm:
+                        saved_mw = cloth.matrix_world.copy()
+                        cloth.parent = target_arm
+                        cloth.matrix_world = saved_mw
+
+                if len(cloth.vertex_groups) > 0:
+                    bpy.ops.object.select_all(action="DESELECT")
+                    cloth.select_set(True)
+                    bpy.context.view_layer.objects.active = cloth
+                    bpy.ops.object.vertex_group_limit_total(group_select_mode="ALL", limit=limit_weights)
+                    bpy.ops.object.vertex_group_normalize_all(group_select_mode="ALL", lock_active=False)
+
+            # 3) Corrective Smooth после Armature
+            corrective_done = False
+            if do_corrective:
+                cs_name = "Hub_CrossGen_CorrectiveSmooth"
+                old_cs = cloth.modifiers.get(cs_name)
+                if old_cs is not None:
+                    cloth.modifiers.remove(old_cs)
+                cs = cloth.modifiers.new(name=cs_name, type="CORRECTIVE_SMOOTH")
+                cs.factor = smooth_factor
+                cs.iterations = smooth_iterations
+                cs.smooth_type = "SIMPLE"
+                cs.use_pin_boundary = True
+                cs.rest_source = "ORCO"
+                if not keep_corrective:
+                    _apply_or_bake_modifier_safe(cloth, cs.name)
+                corrective_done = True
+
+            bpy.context.view_layer.update()
+            overlap_after = _count_mesh_bvh_overlap(body_obj, cloth)
+            if overlap_after is not None:
+                total_overlap_after += overlap_after
+
+            fitted_details.append({
+                "mesh": cloth.name,
+                "vertexGroupsCount": len(cloth.vertex_groups),
+                "shrinkwrapApplied": shrinkwrap_done,
+                "weightsTransferred": weights_done,
+                "weightTransferMethod": transfer_method,
+                "correctiveSmoothApplied": corrective_done,
+                "keepCorrectiveSmoothModifier": keep_corrective,
+                "overlapBefore": overlap_before,
+                "overlapAfter": overlap_after,
+            })
+    finally:
+        with contextlib.suppress(Exception):
+            bpy.context.view_layer.objects.active = prev_active
+
+    gen_label = f" ({source_gen} -> {target_gen})" if (source_gen or target_gen) else ""
+    bvh_note = f", пересечения граней BVHTree: {total_overlap_before} -> {total_overlap_after}" if bvh_available else ""
+    _mark_command("fit_clothing_cross_gen")
+    return {
+        "ok": True,
+        "output": (
+            f"Кросс-поколенческая посадка одежды{gen_label} выполнена на {len(fitted_details)} мешах "
+            f"относительно '{body_obj.name}' (shrinkwrap={do_shrinkwrap}, transferWeights={do_transfer}, "
+            f"correctiveSmooth={do_corrective}, limitWeights={limit_weights}{bvh_note})."
+        ),
+        "error": "",
+        "data": {
+            "bodyMesh": body_obj.name,
+            "targetArmature": target_arm.name if target_arm is not None else None,
+            "sourceGeneration": source_gen or None,
+            "targetGeneration": target_gen or None,
+            "wrapMode": wrap_mode,
+            "shrinkwrapOffset": shrinkwrap_offset,
+            "shrinkwrapApplied": do_shrinkwrap,
+            "weightsTransferred": do_transfer,
+            "correctiveSmoothApplied": do_corrective,
+            "limitWeights": limit_weights,
+            "overlapBefore": total_overlap_before if bvh_available else None,
+            "overlapAfter": total_overlap_after if bvh_available else None,
+            "fittedMeshes": fitted_details,
+        },
+    }
 
 
 def _classify_qa_layer(obj_name: str) -> str:
@@ -1212,7 +2231,8 @@ CLASSES = (
 def register():
     for cls in CLASSES:
         bpy.utils.register_class(cls)
-    start_bridge(DEFAULT_PORT)
+    if not bpy.app.background:
+        start_bridge(DEFAULT_PORT)
 
 
 def unregister():
@@ -1221,5 +2241,114 @@ def unregister():
         bpy.utils.unregister_class(cls)
 
 
+def _parse_headless_args() -> dict:
+    argv = sys.argv
+    extra = argv[argv.index("--") + 1 :] if "--" in argv else []
+    parsed = {
+        "command": "",
+        "result": "",
+        "scene": "",
+        "seed_fbx": "",
+        "reset_scene": False,
+    }
+    i = 0
+    while i < len(extra):
+        tok = extra[i]
+        if tok == "--hub-command" and i + 1 < len(extra):
+            parsed["command"] = extra[i + 1]
+            i += 2
+        elif tok == "--hub-result" and i + 1 < len(extra):
+            parsed["result"] = extra[i + 1]
+            i += 2
+        elif tok == "--hub-scene" and i + 1 < len(extra):
+            parsed["scene"] = extra[i + 1]
+            i += 2
+        elif tok == "--hub-seed-fbx" and i + 1 < len(extra):
+            parsed["seed_fbx"] = extra[i + 1]
+            i += 2
+        elif tok == "--hub-reset-scene":
+            parsed["reset_scene"] = True
+            i += 1
+        else:
+            i += 1
+    return parsed
+
+
+def _run_headless_cli() -> int:
+    args = _parse_headless_args()
+    cmd_path = str(args.get("command") or "").strip()
+    res_path = str(args.get("result") or "").strip()
+    scene_path = str(args.get("scene") or "").strip()
+    seed_fbx = str(args.get("seed_fbx") or "").strip()
+    reset_scene = bool(args.get("reset_scene"))
+
+    def _write_result(payload_out: dict) -> None:
+        if not res_path:
+            return
+        parent = os.path.dirname(os.path.abspath(res_path))
+        if parent:
+            os.makedirs(parent, exist_ok=True)
+        with open(res_path, "w", encoding="utf-8") as fh:
+            json.dump(payload_out, fh, ensure_ascii=False, indent=2)
+
+    try:
+        if not cmd_path or not os.path.exists(cmd_path):
+            _write_result({"ok": False, "output": "", "error": f"Файл команды не найден: {cmd_path}"})
+            return 1
+
+        with open(cmd_path, "r", encoding="utf-8-sig") as fh:
+            payload = json.load(fh)
+
+        scene_loaded_from_blend = False
+        seeded_from_fbx = False
+        if scene_path and os.path.exists(scene_path) and not reset_scene:
+            bpy.ops.wm.open_mainfile(filepath=scene_path)
+            scene_loaded_from_blend = True
+        elif seed_fbx and os.path.exists(seed_fbx):
+            cmd_name = str(payload.get("cmd", "")).strip().lower()
+            action_name = str(payload.get("action", "")).strip().lower()
+            if not (cmd_name == "action" and action_name == "import_fbx"):
+                for obj in list(bpy.data.objects):
+                    bpy.data.objects.remove(obj, do_unlink=True)
+                bpy.ops.import_scene.fbx(
+                    filepath=seed_fbx,
+                    use_anim=True,
+                    automatic_bone_orientation=False,
+                )
+                seeded_from_fbx = True
+
+        result = _execute_in_main_thread(payload)
+
+        if result.get("ok") and scene_path:
+            cmd_name = str(payload.get("cmd", "ping")).strip().lower()
+            action_name = str(payload.get("action", "")).strip().lower()
+            read_only_actions = {"inspect_scene", "render_qa_views", "validate_scene_qa", "list_addons"}
+            should_save = (
+                cmd_name == "exec"
+                or (cmd_name == "action" and action_name not in read_only_actions)
+                or (seeded_from_fbx and not scene_loaded_from_blend)
+            )
+            if should_save:
+                scene_parent = os.path.dirname(os.path.abspath(scene_path))
+                if scene_parent:
+                    os.makedirs(scene_parent, exist_ok=True)
+                bpy.ops.wm.save_as_mainfile(filepath=os.path.abspath(scene_path))
+
+        _write_result(result)
+        return 0
+    except Exception as exc:
+        _write_result(
+            {
+                "ok": False,
+                "output": "",
+                "error": f"Headless Blender ошибка: {exc}",
+            }
+        )
+        return 1
+
+
 if __name__ == "__main__":
-    register()
+    if "--hub-command" in sys.argv:
+        sys.exit(_run_headless_cli())
+    if not bpy.app.background:
+        register()

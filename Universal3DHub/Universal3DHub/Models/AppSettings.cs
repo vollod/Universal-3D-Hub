@@ -59,6 +59,7 @@ public sealed class AppSettings
     public bool UnloadModelBeforeHeavy3DStep { get; set; } = true;
     public string CustomUnloadEndpointUrl { get; set; } = string.Empty;
     public bool UseAgentOrchestratorFastForCopilot { get; set; } = true;
+    public bool PreferBlenderHeadless { get; set; } = true;
     public const int DefaultMaxCopilotAgentSteps = 14;
     public const int MinCopilotAgentSteps = 5;
     public const int MaxCopilotAgentStepsLimit = 30;

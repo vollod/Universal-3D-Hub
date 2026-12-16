@@ -61,6 +61,7 @@ public sealed class ContextLoaderService
             "skills/creative_audio_lipsync.md",
             "skills/creative_posing_mirror.md",
             "skills/creative_proportions_fantasy.md",
+            "skills/creative_modeling_blender.md",
             "skills/ue5_rigging_and_materials.md",
             "skills/unity_humanoid_and_urp.md"
         };
@@ -106,11 +107,12 @@ public sealed class ContextLoaderService
         sb.AppendLine("- Unity Editor: ```csharp (UnityEditor C# скрипт или Unity action)");
         sb.AppendLine();
         sb.AppendLine($"Станция: {FormatContextDescription(context)}.");
+        sb.AppendLine($"Режим Blender: {(settings.PreferBlenderHeadless ? "Headless (--background) основной исполнитель с авто-сохранением сцены; DAZ — поиск ассетов, морфы и экспорт FBX" : "Live TCP (:17346) с headless fallback")}.");
         sb.AppendLine($"Риггинг и текстуры: TargetProfile={settings.TextureProfile}, TwistMerge={settings.ForceMergeTwistToParent}, Pec1to1={settings.PreservePectoralBones}, KeepAnatomical={settings.ExportAnatomicalMeshes}, ExportMorphs={settings.ExportMorphs}, MaxInf={settings.MaxBoneInfluencesPerVertex}.");
 
         if (isAgentLoopEnabled)
         {
-            AppendAgentToolsPrompt(sb, context);
+            AppendAgentToolsPrompt(sb, context, settings.PreferBlenderHeadless);
         }
 
         if (handoffs is { Count: > 0 })
@@ -171,13 +173,13 @@ public sealed class ContextLoaderService
         && cc.StationWorkLog.Count == 0
         && cc.DiscoveredPluginsByStation.Count == 0;
 
-    private static void AppendAgentToolsPrompt(StringBuilder sb, CopilotContext context)
+    private static void AppendAgentToolsPrompt(StringBuilder sb, CopilotContext context, bool preferBlenderHeadless = true)
     {
         sb.AppendLine();
         switch (context)
         {
             case CopilotContext.DAZ:
-                sb.AppendLine("=== АВТО-ЦИКЛ АГЕНТА DAZ STUDIO (ВЫЗОВ ИНСТРУМЕНТОВ С UNDO) ===");
+                sb.AppendLine("=== АВТО-ЦИКЛ АГЕНТА DAZ STUDIO (АССЕТЫ, МОРФЫ И ЭКСПОРТ) ===");
                 sb.AppendLine("Выводи РОВНО ОДИН блок ```agent_tool за шаг, пока задача не решена:");
                 sb.AppendLine("1) Снимок сцены (активные морфы, материалы, кости, плагины, ключи): ```agent_tool\n{\"tool\":\"inspect_scene\"}\n```");
                 sb.AppendLine("2) Мгновенный поиск морфов/модификаторов НА ЗАГРУЖЕННОЙ ФИГУРЕ (используй ПЕРВЫМ при поиске морфа!): ```agent_tool\n{\"tool\":\"search_morphs\",\"query\":\"ear\"}\n```");
@@ -188,26 +190,34 @@ public sealed class ContextLoaderService
                 sb.AppendLine("7) Импорт .fbx / .bvh (Mixamo) / .obj: ```agent_tool\n{\"tool\":\"import_3d_file\",\"path\":\"D:/anim.bvh\"}\n```");
                 sb.AppendLine("8) Визуальная QA-проверка 4 ракурсов (OpenGL Viewport + VLM): ```agent_tool\n{\"tool\":\"render_qa_check\",\"focus\":\"проверь посадку и позу\"}\n```");
                 sb.AppendLine("9) Геометрическая QA-валидация (полы, NaN, материалы, кости): ```agent_tool\n{\"tool\":\"validate_scene_qa\"}\n```");
-                sb.AppendLine("10) Произвольный ES5-код (материалы, свет Iray, звук WAV, плагины): ```agent_tool\n{\"tool\":\"exec_daz\",\"code\":\"...\"}\n```");
-                sb.AppendLine("11) Передать эстафету (Blender / Max3ds / ModKit / Unreal / Unity): ```agent_tool\n{\"tool\":\"request_hub_handoff\",\"to\":\"Blender\",\"reason\":\"...\"}\n```");
-                sb.AppendLine("Правила: для поиска морфов/модификаторов на фигуре используй search_morphs (мгновенно), а search_library — только для поиска .duf/.dsa файлов! Для простого поворота фигуры используй pose_and_keyframe или set_morphs за 1 шаг.");
+                sb.AppendLine("10) Детерминированный JSON-рецепт (`pose_to_pose`, `fit_clothing`, `morph_by_condition`, `convert_model` с авто-QA — предпочитай его произвольному коду!): ```agent_tool\n{\"tool\":\"run_recipe\",\"recipe\":\"pose_to_pose\",\"target\":\"Genesis8Female\",\"keyframes\":[{\"frame\":0,\"bone\":\"lForearmBend\",\"YRotate\":-25},{\"frame\":30,\"bone\":\"lForearmBend\",\"YRotate\":-55}]}\n```");
+                sb.AppendLine("11) Произвольный ES5-код (только короткие бездиалоговые операции сцены/света/плагинов — БЕЗ dForce UI-диалогов!): ```agent_tool\n{\"tool\":\"exec_daz\",\"code\":\"...\"}\n```");
+                sb.AppendLine("12) Передать эстафету (Blender headless / Max3ds / ModKit / Unreal / Unity): ```agent_tool\n{\"tool\":\"request_hub_handoff\",\"to\":\"Blender\",\"reason\":\"...\"}\n```");
+                sb.AppendLine("Правила: DAZ Script UI-зависим (dForce и тяжёлые модальные диалоги зависают). Используй DAZ для поиска ассетов (`search_library`/`search_morphs`), загрузки `.duf`, базовых морфов и экспорта FBX; тяжёлую геометрию, посадку/симуляцию одежды, веса, материалы и QA передавай в Blender headless через `request_hub_handoff` -> `Blender`. Для типовых операций предпочитай `run_recipe` или структурированные инструменты.");
                 break;
 
             case CopilotContext.Blender:
-                sb.AppendLine("=== АВТО-ЦИКЛ АГЕНТА BLENDER 4.2–5.2 (ВЫЗОВ ИНСТРУМЕНТОВ С UNDO) ===");
+                var blenderModeNote = preferBlenderHeadless
+                    ? "HEADLESS --background (основной исполнитель с .blend сценой)"
+                    : "LIVE TCP :17346 + HEADLESS FALLBACK";
+                sb.AppendLine($"=== АВТО-ЦИКЛ АГЕНТА BLENDER 4.2–5.2 ({blenderModeNote}) ===");
                 sb.AppendLine("Выводи РОВНО ОДИН блок ```agent_tool за шаг, пока задача не решена:");
                 sb.AppendLine("1) Снимок сцены (меши, Shape Keys, аддоны, материалы, экшены, весовые группы): ```agent_tool\n{\"tool\":\"inspect_scene\"}\n```");
-                sb.AppendLine("2) Творческие и риг-действия Blender (с Undo):");
+                sb.AppendLine("2) Детерминированный JSON-рецепт (`pose_to_pose` с `footContacts`/`pinFeet`, `fit_clothing` с `crossGen`, `morph_by_condition`, `material_swap`, `convert_model` с авто `validate_scene_qa` — предпочитай его длинному `exec_blender`!): ```agent_tool\n{\"tool\":\"run_recipe\",\"recipe\":\"pose_to_pose\",\"target\":\"root\",\"footContacts\":\"both\",\"pinMode\":\"hybrid\",\"keyframes\":[{\"bone\":\"spine_01\",\"frame\":0,\"rotationDeg\":[0,0,0]},{\"bone\":\"spine_01\",\"frame\":30,\"rotationDeg\":[15,0,0]}]}\n```");
+                sb.AppendLine("3) Творческие и риг-действия Blender:");
                 sb.AppendLine("   - Изменить/анимировать Shape Keys: ```agent_tool\n{\"tool\":\"blender_action\",\"action\":\"set_shape_keys\",\"target\":\"Mesh\",\"shapes\":{\"Smile\":1.0},\"frame\":15}\n```");
                 sb.AppendLine("   - Поза и ключ кости: ```agent_tool\n{\"tool\":\"blender_action\",\"action\":\"pose_bone_keyframe\",\"keyframes\":[{\"bone\":\"lowerarm_l\",\"frame\":10,\"rotationDeg\":[35,0,0]}]}\n```");
+                sb.AppendLine("   - IK и фиксация стоп на полу (против скольжения при смене позы/анимации): ```agent_tool\n{\"tool\":\"blender_action\",\"action\":\"apply_foot_ik_contacts\",\"feet\":\"both\",\"pinMode\":\"hybrid\",\"floorZ\":0.0,\"bakeToKeyframes\":true}\n```");
+                sb.AppendLine("   - Кросс-поколенческая посадка одежды (Shrinkwrap + перенос весов + Corrective Smooth, G8↔G9 без Auto-Fit): ```agent_tool\n{\"tool\":\"blender_action\",\"action\":\"fit_clothing_cross_gen\",\"bodyTarget\":\"Genesis9_Body\",\"itemName\":\"G8_Jacket\",\"shrinkwrap\":true,\"transferWeights\":true,\"correctiveSmooth\":true}\n``` (или через `run_recipe` `fit_clothing` с `\"crossGen\": true`)");
+                sb.AppendLine("   - Параметрическое моделирование ИИ (`create_primitive_part`, `edit_mesh_bmesh`, `add_or_apply_modifier` с защитой Shape Keys): ```agent_tool\n{\"tool\":\"blender_action\",\"action\":\"create_primitive_part\",\"primitive\":\"torus\",\"name\":\"Waist_Belt\",\"location\":[0,0,0.95],\"dimensions\":[0.34,0.24,0.06],\"parent\":\"root\",\"bone\":\"spine_01\"}\n``` | правка `edit_mesh_bmesh` (`operation`: `translate`/`scale`/`extrude`/`smooth`/`bisect`/`inset`/`bevel`) | стек `add_or_apply_modifier` (`type`: `SUBSURF`/`SOLIDIFY`/`MIRROR`/`BEVEL`/`SHRINKWRAP`/`BOOLEAN`/`DISPLACE`/`LATTICE`/`DATA_TRANSFER`, `mode`: `add`/`apply`)");
                 sb.AppendLine("   - Настроить материал Principled BSDF: ```agent_tool\n{\"tool\":\"blender_action\",\"action\":\"assign_pbr_material\",\"material\":\"MI_Eye\",\"emissionColor\":[0.9,0.05,0.02],\"emissionStrength\":2.5}\n```");
                 sb.AppendLine("   - Лимит весов + нормализация: ```agent_tool\n{\"tool\":\"blender_action\",\"action\":\"limit_weights_and_normalize\",\"limit\":4}\n```");
                 sb.AppendLine("   - Очистка суффиксов .001+ / UV1: action=`cleanup_bone_suffixes` или `ensure_uv1_lightmap`");
                 sb.AppendLine("   - Экспорт FBX: action=`export_modkit_fbx`, `export_ue5_fbx` или `export_unity_fbx` с `path`");
-                sb.AppendLine("3) Быстрый авто-рендер 4 ракурсов + VLM-проверка (Workbench): ```agent_tool\n{\"tool\":\"render_qa_check\",\"focus\":\"проверь геометрию, одежду и позу\"}\n```");
-                sb.AppendLine("4) Геометрический QA-аудит (`unmappedBones`, NaN матриц, материалы, `BVHTree` клиппинг, стопы на полу): ```agent_tool\n{\"tool\":\"validate_scene_qa\"}\n```");
-                sb.AppendLine("5) Произвольный bpy-скрипт (аддоны, анимация, модификаторы, HDRI, VSE звук): ```agent_tool\n{\"tool\":\"exec_blender\",\"code\":\"import bpy\\n...\"}\n```");
-                sb.AppendLine("6) Запросить передачу эстафеты в Unreal / Unity / ModKit / DAZ / Max3ds: ```agent_tool\n{\"tool\":\"request_hub_handoff\",\"to\":\"Unreal\",\"reason\":\"...\"}\n```");
+                sb.AppendLine("4) Быстрый авто-рендер 4 ракурсов + VLM-проверка (Workbench): ```agent_tool\n{\"tool\":\"render_qa_check\",\"focus\":\"проверь геометрию, одежду и позу\"}\n```");
+                sb.AppendLine("5) Геометрический QA-аудит (`unmappedBones`, NaN матриц, материалы, `BVHTree` клиппинг, стопы на полу): ```agent_tool\n{\"tool\":\"validate_scene_qa\"}\n```");
+                sb.AppendLine("6) Произвольный bpy-скрипт (аддоны, анимация, модификаторы, HDRI, VSE звук): ```agent_tool\n{\"tool\":\"exec_blender\",\"code\":\"import bpy\\n...\"}\n```");
+                sb.AppendLine("7) Запросить передачу эстафеты в Unreal / Unity / ModKit / DAZ / Max3ds: ```agent_tool\n{\"tool\":\"request_hub_handoff\",\"to\":\"Unreal\",\"reason\":\"...\"}\n```");
                 break;
 
             case CopilotContext.Max3ds:
@@ -277,6 +287,7 @@ public sealed class ContextLoaderService
         var wantsLight = ContainsAny(promptLower, "свет", "hdri", "ламп", "освещ", "light", "world", "render");
         var wantsAudio = ContainsAny(promptLower, "звук", "аудио", "wav", "голос", "липсинк", "lipsync", "sound", "audio");
         var wantsClothing = ContainsAny(promptLower, "одежд", "волос", "генит", "фит", "надет", "подгон", "cloth", "hair", "genital", "fit", "duf", "transfer", "переслать", "блендер");
+        var wantsModeling = ContainsAny(promptLower, "модел", "пропс", "примитив", "экструд", "выдав", "ремень", "пояс", "кольц", "рог", "крыл", "мебел", "стул", "диван", "аксессуар", "украшен", "bmesh", "subsurf", "solidify", "bevel", "boolean", "mirror", "lattice", "primitive", "modeling", "sculpt", "prop");
 
         // Творческие скиллы подгружаем точечно по намерению пользователя (экономия токенов под 8 ГБ VRAM)
         if (wantsAnim) AppendDocSection(sb, "skills/creative_animation_timeline.md", 2000);
@@ -290,6 +301,7 @@ public sealed class ContextLoaderService
         if (wantsMat) AppendDocSection(sb, "skills/creative_materials_nodes.md", 1900);
         if (wantsLight) AppendDocSection(sb, "skills/creative_lighting_hdri.md", 1800);
         if (wantsAudio) AppendDocSection(sb, "skills/creative_audio_lipsync.md", 1800);
+        if (wantsModeling) AppendDocSection(sb, "skills/creative_modeling_blender.md", 2100);
 
         if (context == CopilotContext.DAZ)
         {
@@ -309,7 +321,7 @@ public sealed class ContextLoaderService
         if (context == CopilotContext.Blender)
         {
             AppendDocSection(sb, "skills/blender_modkit_rigging.md", 2200);
-            if (!wantsMat && !wantsAnim && !wantsMorph && !wantsPose)
+            if (!wantsMat && !wantsAnim && !wantsMorph && !wantsPose && !wantsModeling)
                 AppendDocSection(sb, "skills/modkit_qa_and_textures.md", 1600);
             if (!isAgentLoopEnabled || ContainsAny(promptLower, "скрипт", "код", "bpy", "exec"))
                 AppendDocSection(sb, "api_examples_ref.txt", 2400);

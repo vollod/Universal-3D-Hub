@@ -1,10 +1,10 @@
 {
   "schema": 1,
-  "task": "T-004",
+  "task": "T-012b",
   "turn": "agent",
   "base": "9064fe7",
   "round": 1,
   "bounces": 0,
-  "updated": "2026-12-16T03:40:00-08:00",
-  "comment": "T-002 verified on Windows (48/48 PASS). T-003 (validate_scene_qa in Blender/DAZ + SceneQaReport + tests) implemented (awaiting Windows verify.ps1). Next task: T-004 (structured JSON recipes for deterministic Copilot operations)."
+  "updated": "2026-12-16T05:54:00-08:00",
+  "comment": "T-012b implemented (Docs/skills/creative_modeling_blender.md + ContextLoaderService skill injection + tests); awaiting Windows verify.ps1."
 }

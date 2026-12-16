@@ -1,0 +1,6 @@
+# Файлы задачи T-007
+
+Scripts/blender_live_addon.py
+Universal3DHub/Universal3DHub/Services/PipelineRecipeService.cs
+Universal3DHub/Universal3DHub/Services/ContextLoaderService.cs
+Universal3DHub/Universal3DHub.Tests/PoseFootIkTests.cs

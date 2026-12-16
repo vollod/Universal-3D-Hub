@@ -1,0 +1,9 @@
+Docs/skills/creative_modeling_blender.md
+Universal3DHub/Universal3DHub/Services/ContextLoaderService.cs
+Universal3DHub/Universal3DHub.Tests/ContextLoaderAndCopilotTests.cs
+Universal3DHub/Universal3DHub.Tests/BlenderModelingOpsTests.cs
+handoff/STATE.json
+handoff/ROADMAP.md
+handoff/KNOWN-ISSUES.md
+handoff/tasks/T-012b/brief.md
+handoff/tasks/T-012b/files.txt

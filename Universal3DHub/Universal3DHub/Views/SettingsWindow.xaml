@@ -318,6 +318,9 @@
                         <CheckBox Content="Использовать agent-orchestrator-fast в интерактивном чате 3D-Копилота (быстрые шаги без 3-ролевого ожидания)"
                                   IsChecked="{Binding EditableSettings.UseAgentOrchestratorFastForCopilot}"
                                   Margin="0,0,0,8" />
+                        <CheckBox Content="Использовать Blender headless (--background) как основной исполнитель (DAZ — только ассеты и экспорт)"
+                                  IsChecked="{Binding EditableSettings.PreferBlenderHeadless}"
+                                  Margin="0,0,0,8" />
                         <CheckBox Content="Выгружать ИИ-модель из VRAM перед запуском тяжелых 3D-шагов (Blender / Max / ModKit / UE5 / Unity)"
                                   IsChecked="{Binding EditableSettings.UnloadModelBeforeHeavy3DStep}"
                                   Margin="0,0,0,14" />

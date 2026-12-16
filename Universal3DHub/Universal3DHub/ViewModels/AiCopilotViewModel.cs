@@ -497,7 +497,10 @@ public sealed partial class AiCopilotViewModel : ObservableObject
             case CopilotContext.DAZ:
                 return await _liveBridge.InspectDazSceneAsync(settings, ct);
             case CopilotContext.Blender:
-                return await _liveBridge.InspectBlenderSceneAsync(settings, ct);
+                return await _liveBridge.InspectBlenderSceneAsync(
+                    settings,
+                    ct,
+                    headlessContext: BuildBlenderHeadlessContext(settings));
             case CopilotContext.Max3ds:
                 return await _liveBridge.InspectMaxSceneAsync(settings, ct);
             case CopilotContext.Unreal:
@@ -604,7 +607,8 @@ public sealed partial class AiCopilotViewModel : ObservableObject
                 var expRes = await _liveBridge.ExecuteBlenderStructuredActionAsync(
                     new Dictionary<string, object?> { ["action"] = exportAction, ["path"] = workingFbx },
                     settings,
-                    ct);
+                    ct,
+                    headlessContext: BuildBlenderHeadlessContext(settings));
                 logLines.Add(expRes.Ok
                     ? $"[Hub/Export Blender ({exportAction})] {expRes.Output}"
                     : $"[Hub/Export Blender WARN] {expRes.Error}");
@@ -665,7 +669,8 @@ public sealed partial class AiCopilotViewModel : ObservableObject
                 var impRes = await _liveBridge.ExecuteBlenderStructuredActionAsync(
                     new Dictionary<string, object?> { ["action"] = "import_fbx", ["path"] = workingFbx },
                     settings,
-                    ct);
+                    ct,
+                    headlessContext: BuildBlenderHeadlessContext(settings));
                 logLines.Add(impRes.Ok
                     ? $"[Hub -> Blender Import] {impRes.Output}"
                     : $"[Hub -> Blender Import WARN] {impRes.Error}");
@@ -1239,7 +1244,13 @@ public sealed partial class AiCopilotViewModel : ObservableObject
             _appendMainLog($"[{stationLabel} Agent {step}/{maxSteps}] Авто-рендер QA ракурсов в {qaDir}...");
 
             var res = station == CopilotContext.Blender
-                ? await _liveBridge.CaptureBlenderQaViewsAsync(settings, qaDir, target, views, ct: CancellationToken.None)
+                ? await _liveBridge.CaptureBlenderQaViewsAsync(
+                    settings,
+                    qaDir,
+                    target,
+                    views,
+                    ct: CancellationToken.None,
+                    headlessContext: BuildBlenderHeadlessContext(settings))
                 : await _liveBridge.CaptureDazQaViewsAsync(settings, qaDir, target, views, ct: CancellationToken.None);
 
             if (!res.Ok)
@@ -1303,7 +1314,12 @@ public sealed partial class AiCopilotViewModel : ObservableObject
 
             _appendMainLog($"[{stationLabel} Agent {step}/{maxSteps}] Запуск геометрических QA-валидаторов...");
             var res = station == CopilotContext.Blender
-                ? await _liveBridge.ValidateBlenderSceneQaAsync(settings, target, floorZ, CancellationToken.None)
+                ? await _liveBridge.ValidateBlenderSceneQaAsync(
+                    settings,
+                    target,
+                    floorZ,
+                    CancellationToken.None,
+                    headlessContext: BuildBlenderHeadlessContext(settings))
                 : await _liveBridge.ValidateDazSceneQaAsync(settings, target, floorZ, CancellationToken.None);
 
             if (!res.Ok)
@@ -1321,6 +1337,132 @@ public sealed partial class AiCopilotViewModel : ObservableObject
 
             AddSystemNote($"[{stationLabel} Agent {step}/{maxSteps}] {res.Output}", station);
             return ($"[РЕЗУЛЬТАТ validate_scene_qa ({stationLabel})]:\n{TruncateForContext(formatted, 5500)}", false);
+        }
+
+        if (PipelineRecipeService.IsRecipeToolName(toolLower))
+        {
+            var plan = PipelineRecipeService.CompileFromJson(req.RawJson, station);
+            if (!plan.IsValid)
+            {
+                var errMsg = string.Join("; ", plan.Errors);
+                AddSystemNote($"[{stationLabel} Agent {step}/{maxSteps}] Ошибка валидации рецепта: {errMsg}", station);
+                return ($"[ОШИБКА run_recipe]: {errMsg}", false);
+            }
+
+            var recipeId = plan.RecipeType.HasValue ? PipelineRecipeService.ToRecipeId(plan.RecipeType.Value) : "recipe";
+            var recipeStationContext = plan.TargetStation == NodeType.DAZ ? CopilotContext.DAZ : CopilotContext.Blender;
+            var recipeStationLabel = GetShortStationName(recipeStationContext);
+            var stepLogs = new List<string>();
+            if (plan.Warnings.Count > 0)
+            {
+                stepLogs.Add("Предупреждения: " + string.Join(" ", plan.Warnings));
+            }
+
+            _appendMainLog($"[{recipeStationLabel} Agent {step}/{maxSteps}] Запуск JSON-рецепта '{recipeId}' ({plan.Steps.Count} шаг.)...");
+            for (var i = 0; i < plan.Steps.Count; i++)
+            {
+                var recipeStep = plan.Steps[i];
+                var stepRes = recipeStep.TargetStation == NodeType.Blender
+                    ? await _liveBridge.ExecuteBlenderStructuredActionAsync(
+                        recipeStep.Payload,
+                        settings,
+                        CancellationToken.None,
+                        headlessContext: BuildBlenderHeadlessContext(settings))
+                    : await _liveBridge.ExecuteDazStructuredActionAsync(recipeStep.Payload, settings, CancellationToken.None);
+
+                if (!stepRes.Ok)
+                {
+                    LastCopilotError = $"[{recipeStationLabel} Agent/run_recipe:{recipeId}/{recipeStep.Action}] {stepRes.Error}";
+                    _reportCliError(LastCopilotError);
+                    AddSystemNote($"[{recipeStationLabel} Agent {step}/{maxSteps}] Ошибка рецепта {recipeId} на шаге {i + 1}/{plan.Steps.Count} ({recipeStep.Action}): {stepRes.Error}", recipeStationContext);
+                    var partialLog = stepLogs.Count > 0 ? $"\nВыполненные шаги:\n{string.Join('\n', stepLogs)}" : string.Empty;
+                    return ($"[ОШИБКА run_recipe ({recipeId}) на шаге {i + 1}/{plan.Steps.Count} ({recipeStep.Action})]: {stepRes.Error}{partialLog}", false);
+                }
+
+                RecordCreativeToolSuccess(recipeStationContext, $"{recipeId}:{recipeStep.Action}", stepRes.Output);
+                stepLogs.Add($"Шаг {i + 1}/{plan.Steps.Count} ({recipeStep.Action}): {stepRes.Output}");
+            }
+
+            SceneQaReport? qaReport = null;
+            if (plan.ValidateQa)
+            {
+                var qaRes = plan.TargetStation == NodeType.Blender
+                    ? await _liveBridge.ValidateBlenderSceneQaAsync(
+                        settings,
+                        plan.Target,
+                        plan.FloorZ,
+                        CancellationToken.None,
+                        headlessContext: BuildBlenderHeadlessContext(settings))
+                    : await _liveBridge.ValidateDazSceneQaAsync(settings, plan.Target, plan.FloorZ, CancellationToken.None);
+
+                if (!qaRes.Ok)
+                {
+                    stepLogs.Add($"QA-валидация: ошибка — {qaRes.Error}");
+                }
+                else
+                {
+                    qaReport = LiveBridgeService.ParseSceneQaReport(qaRes.DataJson);
+                    stepLogs.Add(qaReport is not null
+                        ? LiveBridgeService.FormatSceneQaSummary(qaReport)
+                        : $"QA-валидация: {qaRes.Output}");
+                }
+            }
+
+            var shouldRenderQa = plan.RenderQa || (plan.RenderQaOnFail && qaReport is { Passed: false });
+            if (shouldRenderQa)
+            {
+                var qaDir = ResolveQaViewsOutputDir(settings, _getActiveManifest());
+                Directory.CreateDirectory(qaDir);
+                var renderRes = plan.TargetStation == NodeType.Blender
+                    ? await _liveBridge.CaptureBlenderQaViewsAsync(
+                        settings,
+                        qaDir,
+                        plan.Target,
+                        ct: CancellationToken.None,
+                        headlessContext: BuildBlenderHeadlessContext(settings))
+                    : await _liveBridge.CaptureDazQaViewsAsync(settings, qaDir, plan.Target, ct: CancellationToken.None);
+
+                if (renderRes.Ok)
+                {
+                    var capturedViews = LiveBridgeService.ParseQaCaptureViews(renderRes.DataJson);
+                    if (capturedViews.Count == 0)
+                    {
+                        capturedViews = LiveBridgeService.BuildExpectedQaViewPaths(qaDir)
+                            .Where(v => File.Exists(v.Path))
+                            .ToArray();
+                    }
+
+                    WindowCaptureResult? collage = null;
+                    if (!string.IsNullOrWhiteSpace(settings.VlmModelName) && capturedViews.Count > 0)
+                    {
+                        try
+                        {
+                            var collagePath = Path.Combine(qaDir, "qa_collage.png");
+                            collage = _windowCapture.ComposeQaCollageFromFiles(capturedViews, collagePath);
+                        }
+                        catch (Exception ex)
+                        {
+                            _appendMainLog($"[{recipeStationLabel} QA WARN] Не удалось склеить коллаж: {ex.Message}");
+                        }
+                    }
+
+                    _pendingAgentQaCapture = collage;
+                    stepLogs.Add(BuildQaVlmObservationPrompt(
+                        recipeStationContext,
+                        plan.Target,
+                        plan.QaFocus ?? $"проверка рецепта {recipeId}",
+                        capturedViews,
+                        collage is not null));
+                }
+                else
+                {
+                    stepLogs.Add($"[render_qa_check WARN]: {renderRes.Error}");
+                }
+            }
+
+            YieldFocusIfEnabled();
+            AddSystemNote($"[{recipeStationLabel} Agent {step}/{maxSteps}] Рецепт '{recipeId}' выполнен ({plan.Steps.Count} шаг.).", recipeStationContext);
+            return ($"[РЕЗУЛЬТАТ run_recipe '{recipeId}' ({recipeStationLabel}) OK]:\n{TruncateForContext(string.Join('\n', stepLogs), 6500)}", false);
         }
 
         // --- DAZ Tools ---
@@ -1431,7 +1573,11 @@ public sealed partial class AiCopilotViewModel : ObservableObject
             payload.Remove("tool");
             var actName = payload.GetValueOrDefault("action")?.ToString() ?? "blender_action";
             _appendMainLog($"[Blender Agent {step}/{maxSteps}] Выполнение action={actName}...");
-            var res = await _liveBridge.ExecuteBlenderStructuredActionAsync(payload, settings, CancellationToken.None);
+            var res = await _liveBridge.ExecuteBlenderStructuredActionAsync(
+                payload,
+                settings,
+                CancellationToken.None,
+                headlessContext: BuildBlenderHeadlessContext(settings));
             if (res.Ok)
             {
                 RecordCreativeToolSuccess(station, actName, res.Output);
@@ -1586,7 +1732,12 @@ public sealed partial class AiCopilotViewModel : ObservableObject
 
             _appendMainLog($"[{targetNode} Agent {step}/{maxSteps}] Выполнение кода с Undo...");
             var codeBlock = assistantMsg.Segments.Select(s => s.CodeBlock).FirstOrDefault(b => b is not null);
-            var res = await _liveBridge.ExecuteInLiveEditorAsync(targetNode, req.Code, settings, CancellationToken.None);
+            var res = await _liveBridge.ExecuteInLiveEditorAsync(
+                targetNode,
+                req.Code,
+                settings,
+                CancellationToken.None,
+                targetNode == NodeType.Blender ? BuildBlenderHeadlessContext(settings) : null);
 
             if (codeBlock is not null)
             {
@@ -1762,6 +1913,48 @@ public sealed partial class AiCopilotViewModel : ObservableObject
         return Path.Combine(settings.StagingDir, assetSlug, "qa_views");
     }
 
+    public static string ResolveHeadlessSceneBlendPath(AppSettings settings, PipelineManifest? manifest)
+    {
+        var stagingRoot = string.IsNullOrWhiteSpace(settings.StagingDir)
+            ? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Universal3DHub", "Staging")
+            : settings.StagingDir;
+
+        var assetSlug = string.IsNullOrWhiteSpace(manifest?.AssetName)
+            ? string.Empty
+            : Regex.Replace(manifest.AssetName.Trim(), @"[^A-Za-z0-9_\-]+", "_").Trim('_');
+
+        if (string.IsNullOrWhiteSpace(assetSlug))
+        {
+            return Path.Combine(
+                Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+                "Universal3DHub",
+                "Headless",
+                "default_scene.blend");
+        }
+
+        return Path.Combine(stagingRoot, assetSlug, "headless_scene.blend");
+    }
+
+    private BlenderHeadlessContext BuildBlenderHeadlessContext(AppSettings settings)
+    {
+        var manifest = _getActiveManifest();
+        var scenePath = ResolveHeadlessSceneBlendPath(settings, manifest);
+        var seedFbx = !string.IsNullOrWhiteSpace(manifest?.FbxFilePath) && File.Exists(manifest.FbxFilePath)
+            ? manifest.FbxFilePath
+            : null;
+
+        if (seedFbx is null)
+        {
+            var draft = _getDraftAssetInfo();
+            if (!string.IsNullOrWhiteSpace(draft.SourceFbxPath) && File.Exists(draft.SourceFbxPath))
+            {
+                seedFbx = draft.SourceFbxPath;
+            }
+        }
+
+        return new BlenderHeadlessContext(scenePath, seedFbx);
+    }
+
     public static string BuildQaVlmObservationPrompt(
         CopilotContext station,
         string? target,
@@ -1911,11 +2104,13 @@ public sealed partial class AiCopilotViewModel : ObservableObject
 
         try
         {
+            var settings = _getSettings();
             var res = await _liveBridge.ExecuteInLiveEditorAsync(
                 block.TargetTool,
                 block.Code,
-                _getSettings(),
-                CancellationToken.None);
+                settings,
+                CancellationToken.None,
+                block.TargetTool == NodeType.Blender ? BuildBlenderHeadlessContext(settings) : null);
 
             block.ExecutionSucceeded = res.Ok;
             if (res.Ok)
@@ -1974,8 +2169,14 @@ public sealed partial class AiCopilotViewModel : ObservableObject
         UnrealOnline = status.UnrealOnline;
         UnityOnline = status.UnityOnline;
 
+        var blenderBadge = !status.BlenderOnline
+            ? "OFF"
+            : status.BlenderDetail.Contains("Headless", StringComparison.OrdinalIgnoreCase)
+                ? (status.BlenderDetail.Contains(":17346", StringComparison.OrdinalIgnoreCase) ? "Headless+Live" : "Headless")
+                : "ON";
+
         BridgeStatusSummary =
-            $"Blender: {(status.BlenderOnline ? "ON" : "OFF")} | " +
+            $"Blender: {blenderBadge} | " +
             $"Max: {(status.MaxOnline ? "ON" : "OFF")} | " +
             $"UE5: {(status.UnrealOnline ? "ON" : "OFF")} | " +
             $"Unity: {(status.UnityOnline ? "ON" : "OFF")} | " +

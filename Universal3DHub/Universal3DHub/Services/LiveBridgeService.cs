@@ -10,6 +10,8 @@ namespace Universal3DHub.Services;
 
 public sealed record LiveExecutionResult(bool Ok, string Output, string Error, string? DataJson = null);
 
+public sealed record BlenderHeadlessContext(string? SceneBlendPath = null, string? SeedFbxPath = null);
+
 public sealed record SceneQaIssue(
     string Code,
     string Severity,
@@ -96,18 +98,47 @@ public sealed partial class LiveBridgeService
         var (unOk, unMsg) = unityTask.Result;
         var (dOk, dMsg) = CheckDazWatchStatus();
 
+        if (IsBlenderHeadlessAvailable(settings))
+        {
+            if (bOk)
+            {
+                bMsg = settings.PreferBlenderHeadless
+                    ? "Headless (--background) + Live (:17346)"
+                    : "Live (:17346) + Headless";
+            }
+            else if (settings.PreferBlenderHeadless)
+            {
+                bOk = true;
+                bMsg = "Headless (--background) готов";
+            }
+            else
+            {
+                bMsg = "Live OFF (Headless fallback готов)";
+            }
+        }
+
         return new LiveBridgeStatus(bOk, bMsg, mOk, mMsg, dOk, dMsg, uOk, uMsg, unOk, unMsg);
+    }
+
+    public Task<LiveExecutionResult> ExecuteInLiveEditorAsync(
+        NodeType targetTool,
+        string scriptCode,
+        AppSettings settings,
+        CancellationToken ct)
+    {
+        return ExecuteInLiveEditorAsync(targetTool, scriptCode, settings, ct, blenderHeadlessContext: null);
     }
 
     public async Task<LiveExecutionResult> ExecuteInLiveEditorAsync(
         NodeType targetTool,
         string scriptCode,
         AppSettings settings,
-        CancellationToken ct)
+        CancellationToken ct,
+        BlenderHeadlessContext? blenderHeadlessContext)
     {
         return targetTool switch
         {
-            NodeType.Blender => await SendTcpCommandAsync(settings.BlenderLivePort, new { cmd = "exec", code = scriptCode }, ct).ConfigureAwait(false),
+            NodeType.Blender => await ExecuteBlenderCommandAsync(new { cmd = "exec", code = scriptCode }, settings, blenderHeadlessContext, ct, timeoutMs: 120000).ConfigureAwait(false),
             NodeType.Max3ds => await SendTcpCommandAsync(settings.MaxLivePort, new { cmd = "exec", code = scriptCode }, ct).ConfigureAwait(false),
             NodeType.Unreal => await SendTcpCommandAsync(settings.UnrealLivePort, new { cmd = "exec", code = scriptCode }, ct).ConfigureAwait(false),
             NodeType.DAZ => await SendDazBridgePayloadAsync(
@@ -205,22 +236,204 @@ public sealed partial class LiveBridgeService
         return SendDazBridgePayloadAsync(actionPayload, settings, timeoutSeconds, ct);
     }
 
-    public Task<LiveExecutionResult> InspectBlenderSceneAsync(AppSettings settings, CancellationToken ct, int maxObjects = 60)
+    public Task<LiveExecutionResult> InspectBlenderSceneAsync(
+        AppSettings settings,
+        CancellationToken ct,
+        int maxObjects = 60,
+        BlenderHeadlessContext? headlessContext = null)
     {
-        return SendTcpCommandAsync(settings.BlenderLivePort, new { cmd = "inspect_scene", maxObjects }, ct, timeoutMs: 20000);
+        return ExecuteBlenderCommandAsync(
+            new { cmd = "inspect_scene", maxObjects },
+            settings,
+            headlessContext,
+            ct,
+            timeoutMs: 30000);
     }
 
     public Task<LiveExecutionResult> ExecuteBlenderStructuredActionAsync(
         Dictionary<string, object?> actionPayload,
         AppSettings settings,
         CancellationToken ct,
-        int timeoutMs = 120000)
+        int timeoutMs = 120000,
+        BlenderHeadlessContext? headlessContext = null)
     {
         var payload = new Dictionary<string, object?>(actionPayload, StringComparer.OrdinalIgnoreCase)
         {
             ["cmd"] = "action"
         };
-        return SendTcpCommandAsync(settings.BlenderLivePort, payload, ct, timeoutMs);
+        return ExecuteBlenderCommandAsync(payload, settings, headlessContext, ct, timeoutMs);
+    }
+
+    public static bool IsBlenderHeadlessAvailable(AppSettings settings)
+    {
+        if (string.IsNullOrWhiteSpace(settings.BlenderExePath) || string.IsNullOrWhiteSpace(settings.ScriptsDirectory))
+        {
+            return false;
+        }
+
+        var addonScript = Path.Combine(settings.ScriptsDirectory, "blender_live_addon.py");
+        return File.Exists(settings.BlenderExePath) && File.Exists(addonScript);
+    }
+
+    public static IReadOnlyList<string> BuildBlenderHeadlessArguments(
+        string addonScriptPath,
+        string commandJsonPath,
+        string resultJsonPath,
+        string? sceneBlendPath = null,
+        string? seedFbxPath = null)
+    {
+        var args = new List<string>
+        {
+            "--background",
+            "--python",
+            addonScriptPath,
+            "--",
+            "--hub-command",
+            commandJsonPath,
+            "--hub-result",
+            resultJsonPath
+        };
+
+        if (!string.IsNullOrWhiteSpace(sceneBlendPath))
+        {
+            args.Add("--hub-scene");
+            args.Add(sceneBlendPath);
+        }
+
+        if (!string.IsNullOrWhiteSpace(seedFbxPath))
+        {
+            args.Add("--hub-seed-fbx");
+            args.Add(seedFbxPath);
+        }
+
+        return args;
+    }
+
+    private async Task<LiveExecutionResult> ExecuteBlenderCommandAsync(
+        object payload,
+        AppSettings settings,
+        BlenderHeadlessContext? headlessContext,
+        CancellationToken ct,
+        int timeoutMs)
+    {
+        var headlessReady = IsBlenderHeadlessAvailable(settings);
+        if (settings.PreferBlenderHeadless && headlessReady)
+        {
+            return await ExecuteBlenderHeadlessAsync(payload, settings, headlessContext, ct, timeoutMs).ConfigureAwait(false);
+        }
+
+        var tcpResult = await SendTcpCommandAsync(settings.BlenderLivePort, payload, ct, timeoutMs).ConfigureAwait(false);
+        if (tcpResult.Ok || !headlessReady)
+        {
+            return tcpResult;
+        }
+
+        if (tcpResult.Error.Contains("Нет подключения к порту", StringComparison.Ordinal))
+        {
+            return await ExecuteBlenderHeadlessAsync(payload, settings, headlessContext, ct, timeoutMs).ConfigureAwait(false);
+        }
+
+        return tcpResult;
+    }
+
+    public async Task<LiveExecutionResult> ExecuteBlenderHeadlessAsync(
+        object payload,
+        AppSettings settings,
+        BlenderHeadlessContext? headlessContext = null,
+        CancellationToken ct = default,
+        int timeoutMs = 120000)
+    {
+        var addonScript = Path.Combine(settings.ScriptsDirectory, "blender_live_addon.py");
+        if (!File.Exists(settings.BlenderExePath))
+        {
+            return new LiveExecutionResult(false, string.Empty, $"Blender не найден по пути: {settings.BlenderExePath}");
+        }
+
+        if (!File.Exists(addonScript))
+        {
+            return new LiveExecutionResult(false, string.Empty, $"Скрипт Blender не найден: {addonScript}");
+        }
+
+        var tempDir = Path.Combine(
+            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+            "Universal3DHub",
+            "Headless",
+            $"Cmd_{Guid.NewGuid():N}");
+        Directory.CreateDirectory(tempDir);
+
+        var cmdPath = Path.Combine(tempDir, "command.json");
+        var resPath = Path.Combine(tempDir, "result.json");
+        try
+        {
+            var payloadJson = JsonSerializer.Serialize(payload, JsonOptions);
+            await File.WriteAllTextAsync(cmdPath, payloadJson, Encoding.UTF8, ct).ConfigureAwait(false);
+
+            var seedFbx = !string.IsNullOrWhiteSpace(headlessContext?.SeedFbxPath) && File.Exists(headlessContext.SeedFbxPath)
+                ? headlessContext.SeedFbxPath
+                : null;
+            var args = BuildBlenderHeadlessArguments(
+                addonScript,
+                cmdPath,
+                resPath,
+                headlessContext?.SceneBlendPath,
+                seedFbx);
+
+            var workingDir = !string.IsNullOrWhiteSpace(settings.WorkspaceRoot) && Directory.Exists(settings.WorkspaceRoot)
+                ? settings.WorkspaceRoot
+                : Path.GetDirectoryName(addonScript);
+
+            using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            timeoutCts.CancelAfter(Math.Max(15000, timeoutMs));
+
+            var procResult = await _processRunner.RunAsync(
+                settings.BlenderExePath,
+                args,
+                workingDir,
+                environmentVariables: null,
+                onOutputLine: null,
+                onErrorLine: null,
+                timeoutCts.Token).ConfigureAwait(false);
+
+            if (File.Exists(resPath))
+            {
+                var raw = await File.ReadAllTextAsync(resPath, Encoding.UTF8, ct).ConfigureAwait(false);
+                var parsed = JsonSerializer.Deserialize<BridgeWireResponse>(raw, JsonOptions);
+                if (parsed is not null)
+                {
+                    var dataJson = parsed.Data.HasValue && parsed.Data.Value.ValueKind != JsonValueKind.Null
+                        ? JsonSerializer.Serialize(parsed.Data.Value, JsonOptions)
+                        : null;
+                    return new LiveExecutionResult(parsed.Ok, parsed.Output, parsed.Error, dataJson);
+                }
+            }
+
+            if (!procResult.IsSuccess)
+            {
+                var detail = string.IsNullOrWhiteSpace(procResult.StandardError)
+                    ? procResult.StandardOutput
+                    : procResult.StandardError;
+                return new LiveExecutionResult(
+                    false,
+                    procResult.StandardOutput,
+                    $"Blender headless завершился с кодом {procResult.ExitCode}: {detail}");
+            }
+
+            return new LiveExecutionResult(false, procResult.StandardOutput, "Blender headless не записал файл результата.");
+        }
+        finally
+        {
+            try
+            {
+                if (Directory.Exists(tempDir))
+                {
+                    Directory.Delete(tempDir, recursive: true);
+                }
+            }
+            catch
+            {
+                // Игнорируем ошибку очистки временной папки
+            }
+        }
     }
 
     public static readonly string[] DefaultQaViews = ["front", "side_r", "back", "top_3q"];
@@ -300,7 +513,8 @@ public sealed partial class LiveBridgeService
         string? target = null,
         IReadOnlyList<string>? views = null,
         string prefix = "qa",
-        CancellationToken ct = default)
+        CancellationToken ct = default,
+        BlenderHeadlessContext? headlessContext = null)
     {
         var payload = new Dictionary<string, object?>
         {
@@ -314,7 +528,7 @@ public sealed partial class LiveBridgeService
         {
             payload["target"] = target;
         }
-        return ExecuteBlenderStructuredActionAsync(payload, settings, ct, timeoutMs: 45000);
+        return ExecuteBlenderStructuredActionAsync(payload, settings, ct, timeoutMs: 60000, headlessContext);
     }
 
     public Task<LiveExecutionResult> CaptureDazQaViewsAsync(
@@ -343,7 +557,8 @@ public sealed partial class LiveBridgeService
         AppSettings settings,
         string? target = null,
         double floorZ = 0.0,
-        CancellationToken ct = default)
+        CancellationToken ct = default,
+        BlenderHeadlessContext? headlessContext = null)
     {
         var payload = new Dictionary<string, object?>
         {
@@ -354,7 +569,7 @@ public sealed partial class LiveBridgeService
         {
             payload["target"] = target;
         }
-        return ExecuteBlenderStructuredActionAsync(payload, settings, ct, timeoutMs: 45000);
+        return ExecuteBlenderStructuredActionAsync(payload, settings, ct, timeoutMs: 45000, headlessContext);
     }
 
     public Task<LiveExecutionResult> ValidateDazSceneQaAsync(

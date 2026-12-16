@@ -24,7 +24,7 @@ public sealed class ContextLoaderAndCopilotTests
     }
 
     [Fact]
-    public void ContextLoader_LoadsAll19KnowledgeDocumentsIncluding15Skills()
+    public void ContextLoader_LoadsAll20KnowledgeDocumentsIncluding16Skills()
     {
         var settings = new AppSettings
         {
@@ -34,8 +34,8 @@ public sealed class ContextLoaderAndCopilotTests
         var loader = new ContextLoaderService();
         loader.Reload(settings);
 
-        Assert.Equal(19, loader.LoadedDocuments.Count);
-        Assert.Equal(15, loader.LoadedDocuments.Count(d => d.FileName.StartsWith("skills/", StringComparison.OrdinalIgnoreCase)));
+        Assert.Equal(20, loader.LoadedDocuments.Count);
+        Assert.Equal(16, loader.LoadedDocuments.Count(d => d.FileName.StartsWith("skills/", StringComparison.OrdinalIgnoreCase)));
     }
 
     [Fact]

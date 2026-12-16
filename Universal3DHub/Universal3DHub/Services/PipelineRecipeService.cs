@@ -1,0 +1,1851 @@
+using System;
+using System.Collections.Generic;
+using System.Globalization;
+using System.Linq;
+using System.Text.Json;
+using Universal3DHub.Models;
+
+namespace Universal3DHub.Services;
+
+public static class PipelineRecipeService
+{
+    public static bool IsRecipeToolName(string? toolName)
+    {
+        if (string.IsNullOrWhiteSpace(toolName))
+        {
+            return false;
+        }
+
+        var norm = NormalizeToken(toolName);
+        return norm == "runrecipe" || TryParseRecipeType(toolName, out _);
+    }
+
+    public static bool TryParseRecipeType(string? raw, out PipelineRecipeType recipeType)
+    {
+        recipeType = default;
+        if (string.IsNullOrWhiteSpace(raw))
+        {
+            return false;
+        }
+
+        switch (NormalizeToken(raw))
+        {
+            case "posetopose":
+                recipeType = PipelineRecipeType.PoseToPose;
+                return true;
+            case "fitclothing":
+                recipeType = PipelineRecipeType.FitClothing;
+                return true;
+            case "morphbycondition":
+                recipeType = PipelineRecipeType.MorphByCondition;
+                return true;
+            case "materialswap":
+                recipeType = PipelineRecipeType.MaterialSwap;
+                return true;
+            case "convertmodel":
+                recipeType = PipelineRecipeType.ConvertModel;
+                return true;
+            default:
+                return false;
+        }
+    }
+
+    public static string ToRecipeId(PipelineRecipeType recipeType) => recipeType switch
+    {
+        PipelineRecipeType.PoseToPose => "pose_to_pose",
+        PipelineRecipeType.FitClothing => "fit_clothing",
+        PipelineRecipeType.MorphByCondition => "morph_by_condition",
+        PipelineRecipeType.MaterialSwap => "material_swap",
+        PipelineRecipeType.ConvertModel => "convert_model",
+        _ => recipeType.ToString()
+    };
+
+    public static CompiledRecipePlan CompileFromJson(string rawJson, CopilotContext activeContext)
+    {
+        var errors = new List<string>();
+        var warnings = new List<string>();
+        var fallbackStation = activeContext == CopilotContext.DAZ ? NodeType.DAZ : NodeType.Blender;
+
+        if (string.IsNullOrWhiteSpace(rawJson))
+        {
+            errors.Add("Пустой JSON-рецепт.");
+            return InvalidPlan(null, fallbackStation, errors, warnings);
+        }
+
+        JsonDocument doc;
+        try
+        {
+            doc = JsonDocument.Parse(rawJson);
+        }
+        catch (JsonException ex)
+        {
+            errors.Add($"Некорректный JSON рецепта: {ex.Message}");
+            return InvalidPlan(null, fallbackStation, errors, warnings);
+        }
+
+        using (doc)
+        {
+            if (doc.RootElement.ValueKind != JsonValueKind.Object)
+            {
+                errors.Add("Корень JSON-рецепта должен быть объектом.");
+                return InvalidPlan(null, fallbackStation, errors, warnings);
+            }
+
+            var root = doc.RootElement;
+            var hasParamsObj = root.TryGetProperty("params", out var paramsElement) && paramsElement.ValueKind == JsonValueKind.Object;
+
+            var toolName = GetString(root, hasParamsObj ? paramsElement : default, "tool");
+            var recipeName = GetString(root, hasParamsObj ? paramsElement : default, "recipe");
+            if (string.IsNullOrWhiteSpace(recipeName) && !string.IsNullOrWhiteSpace(toolName) && !string.Equals(NormalizeToken(toolName), "runrecipe", StringComparison.Ordinal))
+            {
+                recipeName = toolName;
+            }
+
+            if (!TryParseRecipeType(recipeName, out var recipeType))
+            {
+                errors.Add($"Неизвестный или отсутствующий тип рецепта '{recipeName}'. Допустимые: pose_to_pose, fit_clothing, morph_by_condition, material_swap, convert_model.");
+                return InvalidPlan(null, fallbackStation, errors, warnings);
+            }
+
+            var stationRaw = GetString(root, hasParamsObj ? paramsElement : default, "station");
+            if (!TryResolveTargetStation(stationRaw, activeContext, out var targetStation, out var stationError))
+            {
+                errors.Add(stationError);
+                return InvalidPlan(recipeType, fallbackStation, errors, warnings);
+            }
+
+            var target = GetString(root, hasParamsObj ? paramsElement : default, "target");
+            var validateQa = GetBool(root, hasParamsObj ? paramsElement : default, "validateQa", defaultValue: true);
+            var renderQa = GetBool(root, hasParamsObj ? paramsElement : default, "renderQa", defaultValue: false);
+            var renderQaOnFail = GetBool(root, hasParamsObj ? paramsElement : default, "renderQaOnFail", defaultValue: true);
+            var qaFocus = GetString(root, hasParamsObj ? paramsElement : default, "focus")
+                ?? GetString(root, hasParamsObj ? paramsElement : default, "qaFocus");
+            var floorZ = GetDouble(root, hasParamsObj ? paramsElement : default, "floorZ") ?? 0.0;
+            if (!double.IsFinite(floorZ))
+            {
+                errors.Add("Параметр floorZ должен быть конечным числом.");
+                return InvalidPlan(recipeType, targetStation, errors, warnings);
+            }
+
+            var steps = new List<CompiledRecipeStep>();
+            switch (recipeType)
+            {
+                case PipelineRecipeType.PoseToPose:
+                    CompilePoseToPose(root, hasParamsObj ? paramsElement : default, targetStation, target, floorZ, steps, errors, warnings);
+                    break;
+                case PipelineRecipeType.FitClothing:
+                    CompileFitClothing(root, hasParamsObj ? paramsElement : default, targetStation, target, steps, errors, warnings);
+                    break;
+                case PipelineRecipeType.MorphByCondition:
+                    CompileMorphByCondition(root, hasParamsObj ? paramsElement : default, targetStation, target, steps, errors, warnings);
+                    break;
+                case PipelineRecipeType.MaterialSwap:
+                    CompileMaterialSwap(root, hasParamsObj ? paramsElement : default, targetStation, target, steps, errors);
+                    break;
+                case PipelineRecipeType.ConvertModel:
+                    CompileConvertModel(root, hasParamsObj ? paramsElement : default, targetStation, target, steps, errors);
+                    break;
+            }
+
+            if (errors.Count == 0 && steps.Count == 0)
+            {
+                errors.Add($"Рецепт '{ToRecipeId(recipeType)}' не сгенерировал ни одного шага.");
+            }
+
+            return new CompiledRecipePlan(
+                IsValid: errors.Count == 0,
+                RecipeType: recipeType,
+                TargetStation: targetStation,
+                Target: string.IsNullOrWhiteSpace(target) ? null : target.Trim(),
+                ValidateQa: validateQa,
+                RenderQa: renderQa,
+                RenderQaOnFail: renderQaOnFail,
+                QaFocus: string.IsNullOrWhiteSpace(qaFocus) ? null : qaFocus.Trim(),
+                FloorZ: floorZ,
+                Steps: steps,
+                Errors: errors,
+                Warnings: warnings);
+        }
+    }
+
+    private static void CompilePoseToPose(
+        JsonElement root,
+        JsonElement paramsObj,
+        NodeType station,
+        string? target,
+        double floorZ,
+        List<CompiledRecipeStep> steps,
+        List<string> errors,
+        List<string> warnings)
+    {
+        var rawKeyframes = new List<JsonElement>();
+        if (TryGetProperty(root, paramsObj, "keyframes", out var kfArr) && kfArr.ValueKind == JsonValueKind.Array)
+        {
+            foreach (var item in kfArr.EnumerateArray())
+            {
+                rawKeyframes.Add(item);
+            }
+        }
+
+        var compiledKeyframes = new List<Dictionary<string, object?>>();
+        if (rawKeyframes.Count > 0)
+        {
+            for (var i = 0; i < rawKeyframes.Count; i++)
+            {
+                var item = rawKeyframes[i];
+                if (item.ValueKind != JsonValueKind.Object)
+                {
+                    errors.Add($"keyframes[{i}] должен быть JSON-объектом.");
+                    continue;
+                }
+
+                AddCompiledKeyframe(item, $"keyframes[{i}]", defaultFrame: 0, station, compiledKeyframes, errors);
+            }
+        }
+        else
+        {
+            ExpandPoseBlock(root, paramsObj, "startPose", defaultFrame: 0, station, compiledKeyframes, errors);
+            ExpandPoseBlock(root, paramsObj, "endPose", defaultFrame: 30, station, compiledKeyframes, errors);
+        }
+
+        if (compiledKeyframes.Count == 0 && errors.Count == 0)
+        {
+            errors.Add("Рецепт pose_to_pose требует непустой массив keyframes или объекты startPose / endPose.");
+        }
+
+        var ikPayload = TryBuildPoseFootIkPayload(root, paramsObj, target, floorZ, compiledKeyframes, errors);
+
+        if (errors.Count > 0)
+        {
+            return;
+        }
+
+        var payload = new Dictionary<string, object?>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["action"] = station == NodeType.Blender ? "pose_bone_keyframe" : "pose_and_keyframe",
+            ["keyframes"] = compiledKeyframes
+        };
+        if (!string.IsNullOrWhiteSpace(target))
+        {
+            payload["target"] = target.Trim();
+        }
+
+        steps.Add(new CompiledRecipeStep(
+            station,
+            station == NodeType.Blender ? "pose_bone_keyframe" : "pose_and_keyframe",
+            payload));
+
+        if (ikPayload is not null)
+        {
+            if (station == NodeType.Blender)
+            {
+                steps.Add(new CompiledRecipeStep(
+                    NodeType.Blender,
+                    "apply_foot_ik_contacts",
+                    ikPayload));
+            }
+            else
+            {
+                warnings.Add("IK/контакты стоп в pose_to_pose поддерживаются на станции Blender (apply_foot_ik_contacts); для DAZ сгенерированы только ключевые кадры.");
+            }
+        }
+    }
+
+    private static Dictionary<string, object?>? TryBuildPoseFootIkPayload(
+        JsonElement root,
+        JsonElement paramsObj,
+        string? target,
+        double floorZ,
+        IReadOnlyList<Dictionary<string, object?>> compiledKeyframes,
+        List<string> errors)
+    {
+        var hasIkObj = TryGetProperty(root, paramsObj, "ik", out var ikEl);
+        var hasFootContacts = TryGetProperty(root, paramsObj, "footContacts", out var fcEl);
+        var hasPinFeet = TryGetProperty(root, paramsObj, "pinFeet", out var pfEl);
+        var hasGroundFeet = TryGetProperty(root, paramsObj, "groundFeet", out var gfEl);
+        var hasPinMode = TryGetProperty(root, paramsObj, "pinMode", out var pmEl);
+        var hasSoleOffset = TryGetProperty(root, paramsObj, "soleOffsetZ", out var soEl);
+
+        if (!hasIkObj && !hasFootContacts && !hasPinFeet && !hasGroundFeet && !hasPinMode && !hasSoleOffset)
+        {
+            return null;
+        }
+
+        JsonElement ikObj = default;
+        if (hasIkObj)
+        {
+            if (ikEl.ValueKind == JsonValueKind.False)
+            {
+                return null;
+            }
+            if (ikEl.ValueKind == JsonValueKind.Object)
+            {
+                ikObj = ikEl;
+            }
+            else if (ikEl.ValueKind != JsonValueKind.True)
+            {
+                errors.Add("Поле ik в pose_to_pose должно быть boolean или объектом параметров IK.");
+                return null;
+            }
+        }
+
+        string? feetMode = null;
+        string? inferredPinMode = null;
+        var parsedContacts = new List<Dictionary<string, object?>>();
+
+        if (hasFootContacts)
+        {
+            if (fcEl.ValueKind == JsonValueKind.False)
+            {
+                feetMode = "none";
+            }
+            else if (fcEl.ValueKind == JsonValueKind.True)
+            {
+                feetMode = "both";
+            }
+            else if (fcEl.ValueKind == JsonValueKind.String)
+            {
+                feetMode = NormalizeFootSelection(fcEl.GetString(), "footContacts", errors);
+            }
+            else if (fcEl.ValueKind == JsonValueKind.Array)
+            {
+                feetMode = "both";
+                ParseContactList(fcEl, "footContacts", parsedContacts, errors);
+            }
+            else
+            {
+                errors.Add("Поле footContacts должно быть boolean, строкой (both/left/right/none) или массивом контактов.");
+            }
+        }
+
+        if (hasPinFeet)
+        {
+            if (pfEl.ValueKind == JsonValueKind.False)
+            {
+                feetMode ??= "none";
+            }
+            else if (pfEl.ValueKind == JsonValueKind.True)
+            {
+                feetMode ??= "both";
+                inferredPinMode ??= "lock_world";
+            }
+            else if (pfEl.ValueKind == JsonValueKind.String)
+            {
+                feetMode ??= NormalizeFootSelection(pfEl.GetString(), "pinFeet", errors);
+                inferredPinMode ??= "lock_world";
+            }
+            else
+            {
+                errors.Add("Поле pinFeet должно быть boolean или строкой (both/left/right/none).");
+            }
+        }
+
+        if (hasGroundFeet)
+        {
+            if (gfEl.ValueKind == JsonValueKind.True)
+            {
+                feetMode ??= "both";
+                inferredPinMode ??= "snap_floor";
+            }
+            else if (gfEl.ValueKind == JsonValueKind.False)
+            {
+                feetMode ??= "none";
+            }
+            else
+            {
+                errors.Add("Поле groundFeet должно быть boolean.");
+            }
+        }
+
+        if (ikObj.ValueKind == JsonValueKind.Object)
+        {
+            if (ikObj.TryGetProperty("feet", out var ikFeetProp))
+            {
+                feetMode = ikFeetProp.ValueKind switch
+                {
+                    JsonValueKind.True => "both",
+                    JsonValueKind.False => "none",
+                    JsonValueKind.String => NormalizeFootSelection(ikFeetProp.GetString(), "ik.feet", errors),
+                    _ => feetMode
+                };
+            }
+
+            if (ikObj.TryGetProperty("contacts", out var ikContactsProp))
+            {
+                if (ikContactsProp.ValueKind != JsonValueKind.Array)
+                {
+                    errors.Add("Поле ik.contacts должно быть массивом.");
+                }
+                else
+                {
+                    ParseContactList(ikContactsProp, "ik.contacts", parsedContacts, errors);
+                }
+            }
+        }
+
+        feetMode ??= "both";
+        if (string.Equals(feetMode, "none", StringComparison.Ordinal))
+        {
+            return null;
+        }
+
+        string? explicitPinMode = null;
+        if (hasPinMode)
+        {
+            explicitPinMode = pmEl.ValueKind == JsonValueKind.String ? pmEl.GetString() : null;
+        }
+        else if (ikObj.ValueKind == JsonValueKind.Object && TryGetPropertyIgnoreCase(ikObj, "pinMode", out var ikPmEl))
+        {
+            explicitPinMode = ikPmEl.ValueKind == JsonValueKind.String ? ikPmEl.GetString() : null;
+        }
+
+        var pinMode = NormalizePinMode(explicitPinMode ?? inferredPinMode ?? "hybrid", errors);
+
+        double? soleOffsetZ = null;
+        if (hasSoleOffset)
+        {
+            if (!TryParseBoundedNumber(soEl, "soleOffsetZ", 0.0, 100.0, out var val, out var err))
+            {
+                errors.Add(err);
+            }
+            else
+            {
+                soleOffsetZ = val;
+            }
+        }
+        else if (ikObj.ValueKind == JsonValueKind.Object && TryGetPropertyIgnoreCase(ikObj, "soleOffsetZ", out var ikSoEl))
+        {
+            if (!TryParseBoundedNumber(ikSoEl, "ik.soleOffsetZ", 0.0, 100.0, out var val, out var err))
+            {
+                errors.Add(err);
+            }
+            else
+            {
+                soleOffsetZ = val;
+            }
+        }
+
+        var adjustPelvisZ = GetBool(root, paramsObj, "adjustPelvisZ", defaultValue: true);
+        var lockRotation = GetBool(root, paramsObj, "lockRotation", defaultValue: true);
+        var bakeToKeyframes = GetBool(root, paramsObj, "bakeToKeyframes",
+            defaultValue: GetBool(root, paramsObj, "bakeIk", defaultValue: true));
+        int? denseSampleStep = GetInt(root, paramsObj, "denseSampleStep")
+            ?? GetInt(root, paramsObj, "ikSampleStep");
+
+        if (ikObj.ValueKind == JsonValueKind.Object)
+        {
+            if (TryGetPropertyIgnoreCase(ikObj, "adjustPelvisZ", out var apEl) && apEl.ValueKind is JsonValueKind.True or JsonValueKind.False)
+            {
+                adjustPelvisZ = apEl.GetBoolean();
+            }
+            if (TryGetPropertyIgnoreCase(ikObj, "lockRotation", out var lrEl) && lrEl.ValueKind is JsonValueKind.True or JsonValueKind.False)
+            {
+                lockRotation = lrEl.GetBoolean();
+            }
+            if (TryGetPropertyIgnoreCase(ikObj, "bakeToKeyframes", out var bkEl) && bkEl.ValueKind is JsonValueKind.True or JsonValueKind.False)
+            {
+                bakeToKeyframes = bkEl.GetBoolean();
+            }
+            if (!denseSampleStep.HasValue && TryGetPropertyIgnoreCase(ikObj, "denseSampleStep", out var dsEl) && dsEl.ValueKind == JsonValueKind.Number && dsEl.TryGetInt32(out var dsVal))
+            {
+                denseSampleStep = dsVal;
+            }
+        }
+
+        if (denseSampleStep.HasValue && denseSampleStep.Value < 1)
+        {
+            errors.Add("Параметр denseSampleStep / ikSampleStep должен быть >= 1.");
+        }
+
+        var frameList = compiledKeyframes
+            .Select(kf => kf.TryGetValue("frame", out var fv) && fv is int fi ? fi : 0)
+            .Distinct()
+            .OrderBy(f => f)
+            .ToArray();
+
+        if (errors.Count > 0)
+        {
+            return null;
+        }
+
+        var payload = new Dictionary<string, object?>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["action"] = "apply_foot_ik_contacts",
+            ["feet"] = feetMode,
+            ["pinMode"] = pinMode,
+            ["floorZ"] = floorZ,
+            ["adjustPelvisZ"] = adjustPelvisZ,
+            ["lockRotation"] = lockRotation,
+            ["bakeToKeyframes"] = bakeToKeyframes,
+            ["frames"] = frameList
+        };
+
+        if (!string.IsNullOrWhiteSpace(target))
+        {
+            payload["target"] = target.Trim();
+        }
+        if (soleOffsetZ.HasValue)
+        {
+            payload["soleOffsetZ"] = soleOffsetZ.Value;
+        }
+        if (denseSampleStep.HasValue)
+        {
+            payload["denseSampleStep"] = denseSampleStep.Value;
+        }
+        if (parsedContacts.Count > 0)
+        {
+            payload["contacts"] = parsedContacts;
+        }
+
+        return payload;
+    }
+
+    private static void ParseContactList(
+        JsonElement arrEl,
+        string label,
+        List<Dictionary<string, object?>> output,
+        List<string> errors)
+    {
+        var idx = 0;
+        foreach (var item in arrEl.EnumerateArray())
+        {
+            if (item.ValueKind != JsonValueKind.Object)
+            {
+                errors.Add($"{label}[{idx}] должен быть JSON-объектом.");
+                idx++;
+                continue;
+            }
+
+            var footRaw = item.TryGetProperty("foot", out var fProp) && fProp.ValueKind == JsonValueKind.String
+                ? fProp.GetString()
+                : "both";
+            var footNorm = NormalizeFootSelection(footRaw, $"{label}[{idx}].foot", errors);
+            if (footNorm is null || string.Equals(footNorm, "none", StringComparison.Ordinal))
+            {
+                idx++;
+                continue;
+            }
+
+            var entry = new Dictionary<string, object?>(StringComparer.OrdinalIgnoreCase)
+            {
+                ["foot"] = footNorm
+            };
+
+            if (item.TryGetProperty("frame", out var frProp))
+            {
+                if (frProp.ValueKind != JsonValueKind.Number || !frProp.TryGetInt32(out var frVal) || frVal < 0)
+                {
+                    errors.Add($"{label}[{idx}].frame должен быть целым числом >= 0.");
+                    idx++;
+                    continue;
+                }
+                entry["frame"] = frVal;
+            }
+
+            if (item.TryGetProperty("startFrame", out var sfProp))
+            {
+                if (sfProp.ValueKind != JsonValueKind.Number || !sfProp.TryGetInt32(out var sfVal) || sfVal < 0)
+                {
+                    errors.Add($"{label}[{idx}].startFrame должен быть целым числом >= 0.");
+                    idx++;
+                    continue;
+                }
+                entry["startFrame"] = sfVal;
+            }
+
+            if (item.TryGetProperty("endFrame", out var efProp))
+            {
+                if (efProp.ValueKind != JsonValueKind.Number || !efProp.TryGetInt32(out var efVal) || efVal < 0)
+                {
+                    errors.Add($"{label}[{idx}].endFrame должен быть целым числом >= 0.");
+                    idx++;
+                    continue;
+                }
+                entry["endFrame"] = efVal;
+            }
+
+            if (item.TryGetProperty("floorZ", out var fzProp))
+            {
+                if (fzProp.ValueKind != JsonValueKind.Number || !fzProp.TryGetDouble(out var fzVal) || !double.IsFinite(fzVal))
+                {
+                    errors.Add($"{label}[{idx}].floorZ должен быть конечным числом.");
+                    idx++;
+                    continue;
+                }
+                entry["floorZ"] = fzVal;
+            }
+
+            if (item.TryGetProperty("anchorWorld", out var awProp))
+            {
+                if (!TryParseVector3(awProp, $"{label}[{idx}].anchorWorld", out var awVec, out var vecErr))
+                {
+                    errors.Add(vecErr);
+                    idx++;
+                    continue;
+                }
+                entry["anchorWorld"] = awVec;
+            }
+
+            if (item.TryGetProperty("pinXY", out var pxyProp) && pxyProp.ValueKind is JsonValueKind.True or JsonValueKind.False)
+            {
+                entry["pinXY"] = pxyProp.GetBoolean();
+            }
+
+            if (item.TryGetProperty("lockRotation", out var lrProp) && lrProp.ValueKind is JsonValueKind.True or JsonValueKind.False)
+            {
+                entry["lockRotation"] = lrProp.GetBoolean();
+            }
+
+            output.Add(entry);
+            idx++;
+        }
+    }
+
+    private static string? NormalizeFootSelection(string? raw, string label, List<string> errors)
+    {
+        if (string.IsNullOrWhiteSpace(raw))
+        {
+            return "both";
+        }
+
+        switch (NormalizeToken(raw))
+        {
+            case "both":
+            case "all":
+                return "both";
+            case "left":
+            case "l":
+                return "left";
+            case "right":
+            case "r":
+                return "right";
+            case "none":
+            case "off":
+                return "none";
+            default:
+                errors.Add($"Недопустимое значение {label}='{raw}'. Доступны: both, left, right, none.");
+                return null;
+        }
+    }
+
+    private static string NormalizePinMode(string raw, List<string> errors)
+    {
+        switch (NormalizeToken(raw))
+        {
+            case "lockworld":
+                return "lock_world";
+            case "snapfloor":
+                return "snap_floor";
+            case "hybrid":
+                return "hybrid";
+            default:
+                errors.Add($"Недопустимый pinMode='{raw}'. Доступны: lock_world, snap_floor, hybrid.");
+                return "hybrid";
+        }
+    }
+
+    private static void ExpandPoseBlock(
+        JsonElement root,
+        JsonElement paramsObj,
+        string blockName,
+        int defaultFrame,
+        NodeType station,
+        List<Dictionary<string, object?>> compiledKeyframes,
+        List<string> errors)
+    {
+        if (!TryGetProperty(root, paramsObj, blockName, out var block))
+        {
+            return;
+        }
+
+        if (block.ValueKind != JsonValueKind.Object)
+        {
+            errors.Add($"Поле {blockName} должно быть объектом.");
+            return;
+        }
+
+        var frame = defaultFrame;
+        if (block.TryGetProperty("frame", out var fProp))
+        {
+            if (fProp.ValueKind != JsonValueKind.Number || !fProp.TryGetInt32(out frame) || frame < 0)
+            {
+                errors.Add($"{blockName}.frame должен быть целым числом >= 0.");
+                return;
+            }
+        }
+
+        if (!block.TryGetProperty("bones", out var bonesProp) || bonesProp.ValueKind != JsonValueKind.Array)
+        {
+            errors.Add($"{blockName}.bones должен быть массивом.");
+            return;
+        }
+
+        var idx = 0;
+        foreach (var boneEntry in bonesProp.EnumerateArray())
+        {
+            if (boneEntry.ValueKind != JsonValueKind.Object)
+            {
+                errors.Add($"{blockName}.bones[{idx}] должен быть объектом.");
+                idx++;
+                continue;
+            }
+
+            AddCompiledKeyframe(boneEntry, $"{blockName}.bones[{idx}]", frame, station, compiledKeyframes, errors);
+            idx++;
+        }
+    }
+
+    private static void AddCompiledKeyframe(
+        JsonElement item,
+        string pathLabel,
+        int defaultFrame,
+        NodeType station,
+        List<Dictionary<string, object?>> compiledKeyframes,
+        List<string> errors)
+    {
+        var bone = item.TryGetProperty("bone", out var boneProp) && boneProp.ValueKind == JsonValueKind.String
+            ? boneProp.GetString()?.Trim()
+            : null;
+        if (string.IsNullOrWhiteSpace(bone))
+        {
+            errors.Add($"{pathLabel}.bone обязателен и не может быть пустым.");
+            return;
+        }
+
+        var frame = defaultFrame;
+        if (item.TryGetProperty("frame", out var frameProp))
+        {
+            if (frameProp.ValueKind != JsonValueKind.Number || !frameProp.TryGetInt32(out frame) || frame < 0)
+            {
+                errors.Add($"{pathLabel}.frame должен быть целым числом >= 0.");
+                return;
+            }
+        }
+
+        var kf = new Dictionary<string, object?>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["bone"] = bone,
+            ["frame"] = frame
+        };
+
+        var hasTransform = false;
+
+        if (item.TryGetProperty("rotationDeg", out var rotProp))
+        {
+            if (!TryParseVector3(rotProp, $"{pathLabel}.rotationDeg", out var rotVec, out var vecErr))
+            {
+                errors.Add(vecErr);
+                return;
+            }
+
+            hasTransform = true;
+            if (station == NodeType.Blender)
+            {
+                kf["rotationDeg"] = rotVec;
+            }
+            else
+            {
+                kf["XRotate"] = rotVec[0];
+                kf["YRotate"] = rotVec[1];
+                kf["ZRotate"] = rotVec[2];
+            }
+        }
+
+        if (item.TryGetProperty("location", out var locProp))
+        {
+            if (!TryParseVector3(locProp, $"{pathLabel}.location", out var locVec, out var vecErr))
+            {
+                errors.Add(vecErr);
+                return;
+            }
+
+            hasTransform = true;
+            if (station == NodeType.Blender)
+            {
+                kf["location"] = locVec;
+            }
+            else
+            {
+                kf["XTranslate"] = locVec[0];
+                kf["YTranslate"] = locVec[1];
+                kf["ZTranslate"] = locVec[2];
+            }
+        }
+
+        if (item.TryGetProperty("scale", out var scaleProp))
+        {
+            if (!TryParseVector3(scaleProp, $"{pathLabel}.scale", out var scaleVec, out var vecErr))
+            {
+                errors.Add(vecErr);
+                return;
+            }
+
+            hasTransform = true;
+            if (station == NodeType.Blender)
+            {
+                kf["scale"] = scaleVec;
+            }
+            else
+            {
+                kf["XScale"] = scaleVec[0];
+                kf["YScale"] = scaleVec[1];
+                kf["ZScale"] = scaleVec[2];
+            }
+        }
+
+        if (station == NodeType.DAZ)
+        {
+            foreach (var dazAxis in new[] { "XRotate", "YRotate", "ZRotate", "XTranslate", "YTranslate", "ZTranslate", "XScale", "YScale", "ZScale", "Scale" })
+            {
+                if (item.TryGetProperty(dazAxis, out var axisProp))
+                {
+                    if (axisProp.ValueKind != JsonValueKind.Number || !axisProp.TryGetDouble(out var dVal) || !double.IsFinite(dVal))
+                    {
+                        errors.Add($"{pathLabel}.{dazAxis} должен быть конечным числом.");
+                        return;
+                    }
+
+                    kf[dazAxis] = dVal;
+                    hasTransform = true;
+                }
+            }
+
+            if (item.TryGetProperty("properties", out var propsObj) && propsObj.ValueKind == JsonValueKind.Object)
+            {
+                var dazProps = new Dictionary<string, double>(StringComparer.Ordinal);
+                foreach (var prop in propsObj.EnumerateObject())
+                {
+                    if (prop.Value.ValueKind != JsonValueKind.Number || !prop.Value.TryGetDouble(out var pVal) || !double.IsFinite(pVal))
+                    {
+                        errors.Add($"{pathLabel}.properties.{prop.Name} должен быть конечным числом.");
+                        return;
+                    }
+
+                    dazProps[prop.Name] = pVal;
+                    hasTransform = true;
+                }
+
+                if (dazProps.Count > 0)
+                {
+                    kf["properties"] = dazProps;
+                }
+            }
+        }
+
+        if (!hasTransform)
+        {
+            errors.Add($"{pathLabel} для кости '{bone}' не содержит параметров трансформации (rotationDeg / location / scale / XRotate...).");
+            return;
+        }
+
+        compiledKeyframes.Add(kf);
+    }
+
+    private static void CompileFitClothing(
+        JsonElement root,
+        JsonElement paramsObj,
+        NodeType station,
+        string? target,
+        List<CompiledRecipeStep> steps,
+        List<string> errors,
+        List<string> warnings)
+    {
+        var bodyTarget = GetString(root, paramsObj, "bodyTarget")
+            ?? GetString(root, paramsObj, "bodyMesh");
+        var resolvedTarget = !string.IsNullOrWhiteSpace(target) ? target.Trim() : bodyTarget?.Trim();
+
+        if (string.IsNullOrWhiteSpace(resolvedTarget))
+        {
+            errors.Add("Рецепт fit_clothing требует непустой параметр target (или bodyTarget — имя персонажа/тела).");
+            return;
+        }
+
+        var path = GetString(root, paramsObj, "path") ?? GetString(root, paramsObj, "itemPath");
+        var itemName = GetString(root, paramsObj, "itemName")
+            ?? GetString(root, paramsObj, "clothing")
+            ?? GetString(root, paramsObj, "clothMesh");
+        var fitTo = GetBool(root, paramsObj, "fitTo", defaultValue: true);
+        var cleanupBoneSuffixes = GetBool(root, paramsObj, "cleanupBoneSuffixes", defaultValue: true);
+        var limitWeights = GetInt(root, paramsObj, "limitWeights") ?? 4;
+
+        if (limitWeights is < 1 or > 8)
+        {
+            errors.Add("Параметр limitWeights в fit_clothing должен быть в диапазоне 1..8.");
+            return;
+        }
+
+        var crossGenRequested = IsCrossGenFitRequested(root, paramsObj);
+        var itemsList = new List<string>();
+        if (TryGetProperty(root, paramsObj, "items", out var itemsEl))
+        {
+            if (itemsEl.ValueKind != JsonValueKind.Array)
+            {
+                errors.Add("Параметр items в fit_clothing должен быть массивом строк (имена мешей одежды).");
+                return;
+            }
+
+            foreach (var it in itemsEl.EnumerateArray())
+            {
+                var name = it.ValueKind == JsonValueKind.String ? it.GetString()?.Trim() : null;
+                if (string.IsNullOrWhiteSpace(name))
+                {
+                    errors.Add("Каждый элемент items в fit_clothing должен быть непустой строкой.");
+                    return;
+                }
+
+                itemsList.Add(name);
+            }
+        }
+
+        var wrapMode = "OUTSIDE_SURFACE";
+        var wrapModeRaw = GetString(root, paramsObj, "wrapMode");
+        if (!string.IsNullOrWhiteSpace(wrapModeRaw))
+        {
+            var normalizedWrap = NormalizeWrapMode(wrapModeRaw);
+            if (normalizedWrap is null)
+            {
+                errors.Add($"Недопустимый wrapMode='{wrapModeRaw}' в fit_clothing. Допустимые: OUTSIDE_SURFACE, ON_SURFACE, ABOVE_SURFACE.");
+                return;
+            }
+
+            wrapMode = normalizedWrap;
+        }
+
+        double? shrinkwrapOffset = null;
+        if (TryGetProperty(root, paramsObj, "shrinkwrapOffset", out var offsetEl))
+        {
+            if (!TryParseBoundedNumber(offsetEl, "fit_clothing.shrinkwrapOffset", 0.0, 5.0, out var parsedOffset, out var offsetErr))
+            {
+                errors.Add(offsetErr);
+                return;
+            }
+
+            shrinkwrapOffset = parsedOffset;
+        }
+
+        var smoothFactor = 0.5;
+        if (TryGetProperty(root, paramsObj, "smoothFactor", out var factorEl))
+        {
+            if (!TryParseBoundedNumber(factorEl, "fit_clothing.smoothFactor", 0.0, 1.0, out var parsedFactor, out var factorErr))
+            {
+                errors.Add(factorErr);
+                return;
+            }
+
+            smoothFactor = parsedFactor;
+        }
+
+        var smoothIterations = 5;
+        if (TryGetProperty(root, paramsObj, "smoothIterations", out var iterEl))
+        {
+            if (!TryParseBoundedNumber(iterEl, "fit_clothing.smoothIterations", 1, 30, out var parsedIter, out var iterErr) ||
+                Math.Abs(parsedIter - Math.Round(parsedIter)) > 1e-6)
+            {
+                errors.Add(string.IsNullOrEmpty(iterErr) ? "fit_clothing.smoothIterations должен быть целым числом 1..30." : iterErr);
+                return;
+            }
+
+            smoothIterations = (int)Math.Round(parsedIter);
+        }
+
+        var shrinkwrap = GetBool(root, paramsObj, "shrinkwrap", defaultValue: true);
+        var transferWeights = GetBool(root, paramsObj, "transferWeights", defaultValue: true);
+        var clearExistingWeights = GetBool(root, paramsObj, "clearExistingWeights", defaultValue: true);
+        var correctiveSmooth = GetBool(root, paramsObj, "correctiveSmooth", defaultValue: true);
+        var keepCorrectiveSmoothModifier = GetBool(root, paramsObj, "keepCorrectiveSmoothModifier", defaultValue: true);
+        var sourceGeneration = GetString(root, paramsObj, "sourceGeneration");
+        var targetGeneration = GetString(root, paramsObj, "targetGeneration");
+
+        if (station == NodeType.DAZ)
+        {
+            if (crossGenRequested)
+            {
+                warnings.Add(
+                    "Кросс-поколенческая посадка одежды (Shrinkwrap + перенос весов + Corrective Smooth) выполняется в Blender headless (`fit_clothing_cross_gen`). " +
+                    "Для DAZ используется только базовый `load_and_fit`; для полной подгонки укажите `station: \"blender\"` или передайте эстафету в Blender.");
+            }
+
+            if (string.IsNullOrWhiteSpace(path))
+            {
+                errors.Add("Для DAZ в рецепте fit_clothing обязателен параметр path (путь к .duf файлу одежды/обуви).");
+                return;
+            }
+
+            steps.Add(new CompiledRecipeStep(
+                NodeType.DAZ,
+                "load_and_fit",
+                new Dictionary<string, object?>(StringComparer.OrdinalIgnoreCase)
+                {
+                    ["action"] = "load_and_fit",
+                    ["path"] = path.Trim(),
+                    ["target"] = resolvedTarget,
+                    ["fitTo"] = fitTo
+                }));
+            return;
+        }
+
+        if (!crossGenRequested && string.IsNullOrWhiteSpace(path) && string.IsNullOrWhiteSpace(itemName) && itemsList.Count == 0)
+        {
+            errors.Add("Для Blender в рецепте fit_clothing укажите path (FBX) или itemName (имя меша одежды в сцене).");
+            return;
+        }
+
+        if (!string.IsNullOrWhiteSpace(path))
+        {
+            steps.Add(new CompiledRecipeStep(
+                NodeType.Blender,
+                "import_fbx",
+                new Dictionary<string, object?>(StringComparer.OrdinalIgnoreCase)
+                {
+                    ["action"] = "import_fbx",
+                    ["path"] = path.Trim(),
+                    ["useAnim"] = false
+                }));
+        }
+
+        if (crossGenRequested)
+        {
+            var bodyName = !string.IsNullOrWhiteSpace(bodyTarget) ? bodyTarget.Trim() : resolvedTarget;
+            var crossGenPayload = new Dictionary<string, object?>(StringComparer.OrdinalIgnoreCase)
+            {
+                ["action"] = "fit_clothing_cross_gen",
+                ["target"] = bodyName,
+                ["bodyTarget"] = bodyName,
+                ["shrinkwrap"] = shrinkwrap,
+                ["wrapMode"] = wrapMode,
+                ["transferWeights"] = transferWeights,
+                ["clearExistingWeights"] = clearExistingWeights,
+                ["limitWeights"] = limitWeights,
+                ["correctiveSmooth"] = correctiveSmooth,
+                ["smoothFactor"] = smoothFactor,
+                ["smoothIterations"] = smoothIterations,
+                ["keepCorrectiveSmoothModifier"] = keepCorrectiveSmoothModifier
+            };
+
+            if (!string.IsNullOrWhiteSpace(itemName))
+            {
+                crossGenPayload["itemName"] = itemName.Trim();
+            }
+
+            if (itemsList.Count > 0)
+            {
+                crossGenPayload["items"] = itemsList;
+            }
+
+            if (!string.IsNullOrWhiteSpace(sourceGeneration))
+            {
+                crossGenPayload["sourceGeneration"] = sourceGeneration.Trim();
+            }
+
+            if (!string.IsNullOrWhiteSpace(targetGeneration))
+            {
+                crossGenPayload["targetGeneration"] = targetGeneration.Trim();
+            }
+
+            if (shrinkwrapOffset.HasValue)
+            {
+                crossGenPayload["shrinkwrapOffset"] = shrinkwrapOffset.Value;
+            }
+
+            steps.Add(new CompiledRecipeStep(
+                NodeType.Blender,
+                "fit_clothing_cross_gen",
+                crossGenPayload));
+        }
+
+        var meshTarget = !string.IsNullOrWhiteSpace(itemName)
+            ? itemName.Trim()
+            : itemsList.Count == 1
+                ? itemsList[0]
+                : resolvedTarget;
+
+        if (cleanupBoneSuffixes)
+        {
+            steps.Add(new CompiledRecipeStep(
+                NodeType.Blender,
+                "cleanup_bone_suffixes",
+                new Dictionary<string, object?>(StringComparer.OrdinalIgnoreCase)
+                {
+                    ["action"] = "cleanup_bone_suffixes",
+                    ["target"] = meshTarget
+                }));
+        }
+
+        steps.Add(new CompiledRecipeStep(
+            NodeType.Blender,
+            "limit_weights_and_normalize",
+            new Dictionary<string, object?>(StringComparer.OrdinalIgnoreCase)
+            {
+                ["action"] = "limit_weights_and_normalize",
+                ["limit"] = limitWeights,
+                ["target"] = meshTarget
+            }));
+    }
+
+    private static bool IsCrossGenFitRequested(JsonElement root, JsonElement paramsObj)
+    {
+        if (TryGetProperty(root, paramsObj, "crossGen", out var cgEl))
+        {
+            if (cgEl.ValueKind == JsonValueKind.True)
+            {
+                return true;
+            }
+
+            if (cgEl.ValueKind == JsonValueKind.False)
+            {
+                return false;
+            }
+        }
+
+        if (TryGetProperty(root, paramsObj, "fitCrossGen", out var fcgEl))
+        {
+            if (fcgEl.ValueKind == JsonValueKind.True)
+            {
+                return true;
+            }
+
+            if (fcgEl.ValueKind == JsonValueKind.False)
+            {
+                return false;
+            }
+        }
+
+        ReadOnlySpan<string> crossGenKeys =
+        [
+            "bodyTarget",
+            "bodyMesh",
+            "sourceGeneration",
+            "targetGeneration",
+            "shrinkwrap",
+            "shrinkwrapOffset",
+            "wrapMode",
+            "transferWeights",
+            "clearExistingWeights",
+            "correctiveSmooth",
+            "smoothFactor",
+            "smoothIterations",
+            "keepCorrectiveSmoothModifier",
+            "items"
+        ];
+
+        foreach (var key in crossGenKeys)
+        {
+            if (TryGetProperty(root, paramsObj, key, out _))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static string? NormalizeWrapMode(string raw)
+    {
+        return NormalizeToken(raw) switch
+        {
+            "outsidesurface" or "outside" => "OUTSIDE_SURFACE",
+            "onsurface" or "on" => "ON_SURFACE",
+            "abovesurface" or "above" => "ABOVE_SURFACE",
+            _ => null
+        };
+    }
+
+    private static void CompileMorphByCondition(
+        JsonElement root,
+        JsonElement paramsObj,
+        NodeType station,
+        string? target,
+        List<CompiledRecipeStep> steps,
+        List<string> errors,
+        List<string> warnings)
+    {
+        if (string.IsNullOrWhiteSpace(target))
+        {
+            errors.Add("Рецепт morph_by_condition требует непустой параметр target.");
+            return;
+        }
+
+        var clampMin = GetDouble(root, paramsObj, "clampMin");
+        var clampMax = GetDouble(root, paramsObj, "clampMax");
+        if (clampMin.HasValue && !double.IsFinite(clampMin.Value))
+        {
+            errors.Add("clampMin должен быть конечным числом.");
+            return;
+        }
+
+        if (clampMax.HasValue && !double.IsFinite(clampMax.Value))
+        {
+            errors.Add("clampMax должен быть конечным числом.");
+            return;
+        }
+
+        if (clampMin.HasValue && clampMax.HasValue && clampMin.Value > clampMax.Value)
+        {
+            errors.Add($"clampMin ({clampMin.Value}) не может быть больше clampMax ({clampMax.Value}).");
+            return;
+        }
+
+        var frame = GetInt(root, paramsObj, "frame");
+        if (frame.HasValue && frame.Value < 0)
+        {
+            errors.Add("Параметр frame в morph_by_condition должен быть >= 0.");
+            return;
+        }
+
+        var parsedMorphs = new List<(string Name, double Value, string? Bone)>();
+        if (TryGetProperty(root, paramsObj, "morphs", out var morphsProp)
+            || TryGetProperty(root, paramsObj, "shapes", out morphsProp)
+            || TryGetProperty(root, paramsObj, "shapeKeys", out morphsProp))
+        {
+            if (morphsProp.ValueKind == JsonValueKind.Object)
+            {
+                foreach (var prop in morphsProp.EnumerateObject())
+                {
+                    if (string.IsNullOrWhiteSpace(prop.Name))
+                    {
+                        errors.Add("Имя морфа не может быть пустым.");
+                        continue;
+                    }
+
+                    if (prop.Value.ValueKind != JsonValueKind.Number || !prop.Value.TryGetDouble(out var val) || !double.IsFinite(val))
+                    {
+                        errors.Add($"Значение морфа '{prop.Name}' должно быть конечным числом.");
+                        continue;
+                    }
+
+                    parsedMorphs.Add((prop.Name.Trim(), val, null));
+                }
+            }
+            else if (morphsProp.ValueKind == JsonValueKind.Array)
+            {
+                var idx = 0;
+                foreach (var item in morphsProp.EnumerateArray())
+                {
+                    if (item.ValueKind != JsonValueKind.Object)
+                    {
+                        errors.Add($"morphs[{idx}] должен быть объектом {{ name, value }}.");
+                        idx++;
+                        continue;
+                    }
+
+                    var name = item.TryGetProperty("name", out var nProp) && nProp.ValueKind == JsonValueKind.String
+                        ? nProp.GetString()?.Trim()
+                        : null;
+                    if (string.IsNullOrWhiteSpace(name))
+                    {
+                        errors.Add($"morphs[{idx}].name обязателен.");
+                        idx++;
+                        continue;
+                    }
+
+                    if (!item.TryGetProperty("value", out var vProp) || vProp.ValueKind != JsonValueKind.Number || !vProp.TryGetDouble(out var val) || !double.IsFinite(val))
+                    {
+                        errors.Add($"morphs[{idx}].value для '{name}' должен быть конечным числом.");
+                        idx++;
+                        continue;
+                    }
+
+                    var bone = item.TryGetProperty("bone", out var bProp) && bProp.ValueKind == JsonValueKind.String
+                        ? bProp.GetString()?.Trim()
+                        : null;
+                    parsedMorphs.Add((name, val, string.IsNullOrWhiteSpace(bone) ? null : bone));
+                    idx++;
+                }
+            }
+            else
+            {
+                errors.Add("Поле morphs/shapes должно быть объектом или массивом.");
+                return;
+            }
+        }
+
+        if (parsedMorphs.Count == 0 && errors.Count == 0)
+        {
+            errors.Add("Рецепт morph_by_condition должен содержать хотя бы один морф в morphs/shapes.");
+        }
+
+        if (errors.Count > 0)
+        {
+            return;
+        }
+
+        var normalizedMorphs = new List<(string Name, double Value, string? Bone)>(parsedMorphs.Count);
+        foreach (var (name, rawVal, bone) in parsedMorphs)
+        {
+            var val = rawVal;
+            if (clampMin.HasValue && val < clampMin.Value)
+            {
+                warnings.Add($"Морф '{name}' ограничен снизу: {val.ToString(CultureInfo.InvariantCulture)} -> {clampMin.Value.ToString(CultureInfo.InvariantCulture)}.");
+                val = clampMin.Value;
+            }
+            else if (clampMax.HasValue && val > clampMax.Value)
+            {
+                warnings.Add($"Морф '{name}' ограничен сверху: {val.ToString(CultureInfo.InvariantCulture)} -> {clampMax.Value.ToString(CultureInfo.InvariantCulture)}.");
+                val = clampMax.Value;
+            }
+            else if (!clampMin.HasValue && !clampMax.HasValue && Math.Abs(val) > 100.0)
+            {
+                errors.Add($"Значение морфа '{name}' ({val.ToString(CultureInfo.InvariantCulture)}) выходит за безопасный предел [-100..100].");
+                continue;
+            }
+
+            normalizedMorphs.Add((name, val, bone));
+        }
+
+        if (errors.Count > 0)
+        {
+            return;
+        }
+
+        if (station == NodeType.Blender)
+        {
+            var shapesDict = new Dictionary<string, double>(StringComparer.Ordinal);
+            foreach (var (name, val, _) in normalizedMorphs)
+            {
+                shapesDict[name] = val;
+            }
+
+            var payload = new Dictionary<string, object?>(StringComparer.OrdinalIgnoreCase)
+            {
+                ["action"] = "set_shape_keys",
+                ["target"] = target.Trim(),
+                ["shapes"] = shapesDict
+            };
+            if (frame.HasValue)
+            {
+                payload["frame"] = frame.Value;
+            }
+
+            steps.Add(new CompiledRecipeStep(NodeType.Blender, "set_shape_keys", payload));
+            return;
+        }
+
+        var dazItems = normalizedMorphs.Select(m =>
+        {
+            var entry = new Dictionary<string, object?>(StringComparer.OrdinalIgnoreCase)
+            {
+                ["name"] = m.Name,
+                ["value"] = m.Value
+            };
+            if (!string.IsNullOrWhiteSpace(m.Bone))
+            {
+                entry["bone"] = m.Bone;
+            }
+
+            return entry;
+        }).ToList();
+
+        steps.Add(new CompiledRecipeStep(
+            NodeType.DAZ,
+            "set_morphs",
+            new Dictionary<string, object?>(StringComparer.OrdinalIgnoreCase)
+            {
+                ["action"] = "set_morphs",
+                ["target"] = target.Trim(),
+                ["morphs"] = dazItems
+            }));
+    }
+
+    private static void CompileMaterialSwap(
+        JsonElement root,
+        JsonElement paramsObj,
+        NodeType station,
+        string? target,
+        List<CompiledRecipeStep> steps,
+        List<string> errors)
+    {
+        if (station != NodeType.Blender)
+        {
+            errors.Add("Детерминированный рецепт material_swap сейчас поддерживается только для станции Blender (action=assign_pbr_material). Для DAZ требуется этап T-015b или exec_daz.");
+            return;
+        }
+
+        var material = GetString(root, paramsObj, "material");
+        if (string.IsNullOrWhiteSpace(material))
+        {
+            errors.Add("Рецепт material_swap требует непустой параметр material (имя материала).");
+            return;
+        }
+
+        var payload = new Dictionary<string, object?>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["action"] = "assign_pbr_material",
+            ["material"] = material.Trim()
+        };
+
+        if (!string.IsNullOrWhiteSpace(target))
+        {
+            payload["target"] = target.Trim();
+        }
+
+        var hasAnyProperty = false;
+
+        if (TryGetProperty(root, paramsObj, "baseColor", out var colorProp) || TryGetProperty(root, paramsObj, "color", out colorProp))
+        {
+            if (!TryParseRgbaColor(colorProp, "baseColor", out var rgba, out var colorErr))
+            {
+                errors.Add(colorErr);
+                return;
+            }
+
+            payload["baseColor"] = rgba;
+            hasAnyProperty = true;
+        }
+
+        if (TryGetProperty(root, paramsObj, "roughness", out var roughProp))
+        {
+            if (!TryParseBoundedNumber(roughProp, "roughness", 0.0, 1.0, out var rough, out var numErr))
+            {
+                errors.Add(numErr);
+                return;
+            }
+
+            payload["roughness"] = rough;
+            hasAnyProperty = true;
+        }
+
+        if (TryGetProperty(root, paramsObj, "metallic", out var metProp))
+        {
+            if (!TryParseBoundedNumber(metProp, "metallic", 0.0, 1.0, out var met, out var numErr))
+            {
+                errors.Add(numErr);
+                return;
+            }
+
+            payload["metallic"] = met;
+            hasAnyProperty = true;
+        }
+
+        if (TryGetProperty(root, paramsObj, "specular", out var specProp))
+        {
+            if (!TryParseBoundedNumber(specProp, "specular", 0.0, 1.0, out var spec, out var numErr))
+            {
+                errors.Add(numErr);
+                return;
+            }
+
+            payload["specular"] = spec;
+            hasAnyProperty = true;
+        }
+
+        if (TryGetProperty(root, paramsObj, "emissionColor", out var emColorProp))
+        {
+            if (!TryParseRgbaColor(emColorProp, "emissionColor", out var emRgba, out var colorErr))
+            {
+                errors.Add(colorErr);
+                return;
+            }
+
+            payload["emissionColor"] = new[] { emRgba[0], emRgba[1], emRgba[2] };
+            hasAnyProperty = true;
+        }
+
+        if (TryGetProperty(root, paramsObj, "emissionStrength", out var emStrProp))
+        {
+            if (!TryParseBoundedNumber(emStrProp, "emissionStrength", 0.0, 1000.0, out var emStrength, out var numErr))
+            {
+                errors.Add(numErr);
+                return;
+            }
+
+            payload["emissionStrength"] = emStrength;
+            hasAnyProperty = true;
+        }
+
+        if (!hasAnyProperty)
+        {
+            errors.Add("Рецепт material_swap должен задавать хотя бы одно свойство (baseColor, roughness, metallic, specular, emissionColor, emissionStrength).");
+            return;
+        }
+
+        steps.Add(new CompiledRecipeStep(NodeType.Blender, "assign_pbr_material", payload));
+    }
+
+    private static void CompileConvertModel(
+        JsonElement root,
+        JsonElement paramsObj,
+        NodeType station,
+        string? target,
+        List<CompiledRecipeStep> steps,
+        List<string> errors)
+    {
+        var sourcePath = GetString(root, paramsObj, "sourcePath");
+        var exportPath = GetString(root, paramsObj, "exportPath") ?? GetString(root, paramsObj, "path");
+
+        if (station == NodeType.DAZ)
+        {
+            var dazImportPath = !string.IsNullOrWhiteSpace(sourcePath) ? sourcePath : exportPath;
+            if (string.IsNullOrWhiteSpace(dazImportPath))
+            {
+                errors.Add("Для DAZ в рецепте convert_model требуется параметр sourcePath или path (импортируемый .fbx/.bvh/.obj).");
+                return;
+            }
+
+            steps.Add(new CompiledRecipeStep(
+                NodeType.DAZ,
+                "import_3d_file",
+                new Dictionary<string, object?>(StringComparer.OrdinalIgnoreCase)
+                {
+                    ["action"] = "import_3d_file",
+                    ["path"] = dazImportPath.Trim()
+                }));
+            return;
+        }
+
+        var engineRaw = GetString(root, paramsObj, "targetEngine") ?? "modkit";
+        var engineNorm = NormalizeToken(engineRaw);
+        var exportAction = engineNorm switch
+        {
+            "modkit" or "inzoi" => "export_modkit_fbx",
+            "ue5" or "unreal" or "unrealengine5" => "export_ue5_fbx",
+            "unity" => "export_unity_fbx",
+            _ => null
+        };
+
+        if (exportAction is null)
+        {
+            errors.Add($"Неподдерживаемый targetEngine '{engineRaw}' в convert_model. Доступны: modkit, inzoi, ue5, unity.");
+            return;
+        }
+
+        if (string.IsNullOrWhiteSpace(exportPath))
+        {
+            errors.Add("Для Blender в рецепте convert_model обязателен параметр exportPath (или path) для экспорта FBX.");
+            return;
+        }
+
+        var limitWeights = GetInt(root, paramsObj, "limitWeights") ?? 4;
+        if (limitWeights is < 1 or > 8)
+        {
+            errors.Add("Параметр limitWeights в convert_model должен быть в диапазоне 1..8.");
+            return;
+        }
+
+        var cleanupBoneSuffixes = GetBool(root, paramsObj, "cleanupBoneSuffixes", defaultValue: true);
+        var ensureUv1 = GetBool(root, paramsObj, "ensureUv1", defaultValue: exportAction != "export_unity_fbx");
+        var selectedOnly = GetBool(root, paramsObj, "selectedOnly", defaultValue: false);
+        var bakeAnim = GetBool(root, paramsObj, "bakeAnim", defaultValue: true);
+
+        if (!string.IsNullOrWhiteSpace(sourcePath))
+        {
+            steps.Add(new CompiledRecipeStep(
+                NodeType.Blender,
+                "import_fbx",
+                new Dictionary<string, object?>(StringComparer.OrdinalIgnoreCase)
+                {
+                    ["action"] = "import_fbx",
+                    ["path"] = sourcePath.Trim(),
+                    ["useAnim"] = bakeAnim
+                }));
+        }
+
+        if (cleanupBoneSuffixes)
+        {
+            var payload = new Dictionary<string, object?>(StringComparer.OrdinalIgnoreCase)
+            {
+                ["action"] = "cleanup_bone_suffixes"
+            };
+            if (!string.IsNullOrWhiteSpace(target)) payload["target"] = target.Trim();
+            steps.Add(new CompiledRecipeStep(NodeType.Blender, "cleanup_bone_suffixes", payload));
+        }
+
+        var limitPayload = new Dictionary<string, object?>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["action"] = "limit_weights_and_normalize",
+            ["limit"] = limitWeights
+        };
+        if (!string.IsNullOrWhiteSpace(target)) limitPayload["target"] = target.Trim();
+        steps.Add(new CompiledRecipeStep(NodeType.Blender, "limit_weights_and_normalize", limitPayload));
+
+        if (ensureUv1)
+        {
+            var uvPayload = new Dictionary<string, object?>(StringComparer.OrdinalIgnoreCase)
+            {
+                ["action"] = "ensure_uv1_lightmap"
+            };
+            if (!string.IsNullOrWhiteSpace(target)) uvPayload["target"] = target.Trim();
+            steps.Add(new CompiledRecipeStep(NodeType.Blender, "ensure_uv1_lightmap", uvPayload));
+        }
+
+        steps.Add(new CompiledRecipeStep(
+            NodeType.Blender,
+            exportAction,
+            new Dictionary<string, object?>(StringComparer.OrdinalIgnoreCase)
+            {
+                ["action"] = exportAction,
+                ["path"] = exportPath.Trim(),
+                ["selectedOnly"] = selectedOnly,
+                ["bakeAnim"] = bakeAnim
+            }));
+    }
+
+    private static bool TryResolveTargetStation(
+        string? stationRaw,
+        CopilotContext activeContext,
+        out NodeType targetStation,
+        out string error)
+    {
+        error = string.Empty;
+        if (!string.IsNullOrWhiteSpace(stationRaw))
+        {
+            switch (NormalizeToken(stationRaw))
+            {
+                case "blender":
+                    targetStation = NodeType.Blender;
+                    return true;
+                case "daz":
+                case "dazstudio":
+                    targetStation = NodeType.DAZ;
+                    return true;
+                default:
+                    targetStation = NodeType.Blender;
+                    error = $"Рецепты run_recipe поддерживают только станции Blender и DAZ (получено: '{stationRaw}').";
+                    return false;
+            }
+        }
+
+        if (activeContext == CopilotContext.Blender)
+        {
+            targetStation = NodeType.Blender;
+            return true;
+        }
+
+        if (activeContext == CopilotContext.DAZ)
+        {
+            targetStation = NodeType.DAZ;
+            return true;
+        }
+
+        targetStation = NodeType.Blender;
+        error = $"Рецепты run_recipe поддерживают только станции Blender и DAZ (текущая станция: {activeContext}). Укажите station: \"blender\" или \"daz\".";
+        return false;
+    }
+
+    private static bool TryParseVector3(JsonElement element, string label, out double[] vector, out string error)
+    {
+        vector = [];
+        error = string.Empty;
+        if (element.ValueKind != JsonValueKind.Array || element.GetArrayLength() != 3)
+        {
+            error = $"{label} должен быть массивом из 3 чисел [x, y, z].";
+            return false;
+        }
+
+        var list = new double[3];
+        var i = 0;
+        foreach (var item in element.EnumerateArray())
+        {
+            if (item.ValueKind != JsonValueKind.Number || !item.TryGetDouble(out var v) || !double.IsFinite(v))
+            {
+                error = $"{label}[{i}] должен быть конечным числом.";
+                return false;
+            }
+
+            list[i++] = v;
+        }
+
+        vector = list;
+        return true;
+    }
+
+    private static bool TryParseRgbaColor(JsonElement element, string label, out double[] rgba, out string error)
+    {
+        rgba = [];
+        error = string.Empty;
+
+        if (element.ValueKind == JsonValueKind.String)
+        {
+            var raw = (element.GetString() ?? string.Empty).Trim();
+            if (!raw.StartsWith('#'))
+            {
+                error = $"{label} строка должна быть hex-цветом (#RGB, #RRGGBB или #RRGGBBAA).";
+                return false;
+            }
+
+            var hex = raw[1..];
+            if (hex.Length == 3)
+            {
+                hex = string.Concat(hex[0], hex[0], hex[1], hex[1], hex[2], hex[2], "FF");
+            }
+            else if (hex.Length == 6)
+            {
+                hex += "FF";
+            }
+            else if (hex.Length != 8)
+            {
+                error = $"{label} hex-цвет '{raw}' должен иметь длину 3, 6 или 8 символов.";
+                return false;
+            }
+
+            if (!uint.TryParse(hex, NumberStyles.HexNumber, CultureInfo.InvariantCulture, out var packed))
+            {
+                error = $"{label} содержит недопустимые hex-символы: '{raw}'.";
+                return false;
+            }
+
+            var r = ((packed >> 24) & 0xFF) / 255.0;
+            var g = ((packed >> 16) & 0xFF) / 255.0;
+            var b = ((packed >> 8) & 0xFF) / 255.0;
+            var a = (packed & 0xFF) / 255.0;
+            rgba = [Math.Round(r, 4), Math.Round(g, 4), Math.Round(b, 4), Math.Round(a, 4)];
+            return true;
+        }
+
+        if (element.ValueKind == JsonValueKind.Array)
+        {
+            var len = element.GetArrayLength();
+            if (len is not (3 or 4))
+            {
+                error = $"{label} должен содержать 3 (RGB) или 4 (RGBA) числа в диапазоне 0..1.";
+                return false;
+            }
+
+            var result = new double[4];
+            result[3] = 1.0;
+            var i = 0;
+            foreach (var item in element.EnumerateArray())
+            {
+                if (item.ValueKind != JsonValueKind.Number || !item.TryGetDouble(out var ch) || !double.IsFinite(ch) || ch < 0.0 || ch > 1.0)
+                {
+                    error = $"{label}[{i}] должен быть числом в диапазоне 0..1.";
+                    return false;
+                }
+
+                result[i++] = ch;
+            }
+
+            rgba = result;
+            return true;
+        }
+
+        error = $"{label} должен быть массивом [r,g,b(,a)] или hex-строкой #RRGGBB.";
+        return false;
+    }
+
+    private static bool TryParseBoundedNumber(
+        JsonElement element,
+        string label,
+        double min,
+        double max,
+        out double value,
+        out string error)
+    {
+        value = 0;
+        error = string.Empty;
+        if (element.ValueKind != JsonValueKind.Number || !element.TryGetDouble(out var parsed) || !double.IsFinite(parsed))
+        {
+            error = $"{label} должен быть конечным числом.";
+            return false;
+        }
+
+        if (parsed < min || parsed > max)
+        {
+            error = $"{label} ({parsed.ToString(CultureInfo.InvariantCulture)}) должен быть в диапазоне {min.ToString(CultureInfo.InvariantCulture)}..{max.ToString(CultureInfo.InvariantCulture)}.";
+            return false;
+        }
+
+        value = parsed;
+        return true;
+    }
+
+    private static bool TryGetProperty(JsonElement root, JsonElement paramsObj, string name, out JsonElement value)
+    {
+        if (paramsObj.ValueKind == JsonValueKind.Object && TryGetPropertyIgnoreCase(paramsObj, name, out value))
+        {
+            return true;
+        }
+
+        if (root.ValueKind == JsonValueKind.Object && TryGetPropertyIgnoreCase(root, name, out value))
+        {
+            return true;
+        }
+
+        value = default;
+        return false;
+    }
+
+    private static bool TryGetPropertyIgnoreCase(JsonElement obj, string name, out JsonElement value)
+    {
+        if (obj.TryGetProperty(name, out value))
+        {
+            return true;
+        }
+
+        foreach (var prop in obj.EnumerateObject())
+        {
+            if (string.Equals(prop.Name, name, StringComparison.OrdinalIgnoreCase))
+            {
+                value = prop.Value;
+                return true;
+            }
+        }
+
+        value = default;
+        return false;
+    }
+
+    private static string? GetString(JsonElement root, JsonElement paramsObj, string name)
+    {
+        return TryGetProperty(root, paramsObj, name, out var el) && el.ValueKind == JsonValueKind.String
+            ? el.GetString()
+            : null;
+    }
+
+    private static bool GetBool(JsonElement root, JsonElement paramsObj, string name, bool defaultValue)
+    {
+        if (!TryGetProperty(root, paramsObj, name, out var el))
+        {
+            return defaultValue;
+        }
+
+        return el.ValueKind switch
+        {
+            JsonValueKind.True => true,
+            JsonValueKind.False => false,
+            _ => defaultValue
+        };
+    }
+
+    private static int? GetInt(JsonElement root, JsonElement paramsObj, string name)
+    {
+        return TryGetProperty(root, paramsObj, name, out var el) && el.ValueKind == JsonValueKind.Number && el.TryGetInt32(out var val)
+            ? val
+            : null;
+    }
+
+    private static double? GetDouble(JsonElement root, JsonElement paramsObj, string name)
+    {
+        return TryGetProperty(root, paramsObj, name, out var el) && el.ValueKind == JsonValueKind.Number && el.TryGetDouble(out var val)
+            ? val
+            : null;
+    }
+
+    private static string NormalizeToken(string raw)
+    {
+        return new string(raw
+            .Where(ch => ch != '_' && ch != '-' && !char.IsWhiteSpace(ch))
+            .Select(char.ToLowerInvariant)
+            .ToArray());
+    }
+
+    private static CompiledRecipePlan InvalidPlan(
+        PipelineRecipeType? recipeType,
+        NodeType station,
+        IReadOnlyList<string> errors,
+        IReadOnlyList<string> warnings)
+    {
+        return new CompiledRecipePlan(
+            IsValid: false,
+            RecipeType: recipeType,
+            TargetStation: station,
+            Target: null,
+            ValidateQa: true,
+            RenderQa: false,
+            RenderQaOnFail: true,
+            QaFocus: null,
+            FloorZ: 0.0,
+            Steps: [],
+            Errors: errors,
+            Warnings: warnings);
+    }
+}
