@@ -24,10 +24,12 @@ bl_info = {
 import contextlib
 import io
 import json
+import math
 import os
 import queue
 import re
 import socket
+import tempfile
 import threading
 import time
 import traceback
@@ -35,6 +37,10 @@ import traceback
 import bmesh
 import bpy
 from mathutils import Euler, Matrix, Vector
+try:
+    from mathutils.bvhtree import BVHTree
+except Exception:
+    BVHTree = None
 
 HOST = "127.0.0.1"
 DEFAULT_PORT = 17346
@@ -563,7 +569,424 @@ def _run_structured_action(payload: dict) -> dict:
             "data": {"material": mat.name},
         }
 
+    if action == "render_qa_views":
+        return _render_qa_views(payload)
+
+    if action == "validate_scene_qa":
+        return _validate_scene_qa(payload)
+
     return {"ok": False, "output": "", "error": f"Неизвестное действие Blender: {action}"}
+
+
+def _classify_qa_layer(obj_name: str) -> str:
+    lower = obj_name.lower()
+    if any(k in lower for k in ("chair", "sofa", "couch", "bed", "table", "desk", "bench", "stool", "throne", "furniture")):
+        return "furniture"
+    if any(k in lower for k in ("underwear", "lingerie", "panties", "briefs", "bra", "bikini")):
+        return "underwear"
+    if any(k in lower for k in ("body", "skin", "genesis", "zoi_female", "zoi_male", "character_base")):
+        return "body"
+    return "clothing"
+
+
+def _infer_clip_zone(z_val: float, body_min_z: float, body_max_z: float) -> str:
+    span = max(body_max_z - body_min_z, 0.05)
+    frac = (z_val - body_min_z) / span
+    if frac < 0.14:
+        return "feet"
+    if frac < 0.46:
+        return "thigh"
+    if frac < 0.60:
+        return "pelvis"
+    if frac < 0.85:
+        return "chest"
+    return "head_neck"
+
+
+def _validate_scene_qa(payload: dict) -> dict:
+    scene = bpy.context.scene
+    floor_z = float(payload.get("floorZ", 0.0))
+    check_bones = bool(payload.get("checkBones", True))
+    check_materials = bool(payload.get("checkMaterials", True))
+    check_clipping = bool(payload.get("checkClipping", True))
+    check_floor = bool(payload.get("checkFloor", True))
+    target_name = str(payload.get("target") or "").strip()
+
+    issues = []
+    unmapped_bones = []
+    nan_items = []
+    empty_material_items = []
+    clipping_items = []
+
+    visible_meshes = []
+    armatures = []
+    for obj in scene.objects:
+        if target_name and obj.name != target_name and (obj.parent is None or obj.parent.name != target_name):
+            # Если указан target, всё равно проверяем его меши/арматуру и связанные объекты сцены при клиппинге
+            pass
+        mat_bad = False
+        for row in obj.matrix_world:
+            for val in row:
+                if not math.isfinite(float(val)):
+                    mat_bad = True
+                    break
+            if mat_bad:
+                break
+        if mat_bad:
+            nan_items.append(obj.name)
+            issues.append({
+                "code": "nan_matrix",
+                "severity": "error",
+                "object": obj.name,
+                "zone": "transform",
+                "detail": f"Объект '{obj.name}' содержит NaN/Inf в matrix_world.",
+            })
+
+        if obj.type == "ARMATURE" and obj.data is not None:
+            armatures.append(obj)
+        elif obj.type == "MESH" and obj.data is not None and obj.visible_get():
+            visible_meshes.append(obj)
+
+    if check_bones:
+        primary_arm = armatures[0] if armatures else None
+        for arm in armatures:
+            bone_names = set(arm.data.bones.keys())
+            for bone in arm.data.bones:
+                if _SUFFIX_RE.search(bone.name):
+                    unmapped_bones.append(f"{arm.name}:{bone.name}")
+                    issues.append({
+                        "code": "bone_suffix",
+                        "severity": "warning",
+                        "object": arm.name,
+                        "zone": bone.name,
+                        "detail": f"У кости '{bone.name}' не снят суффикс .001+.",
+                    })
+                coords_ok = all(math.isfinite(float(c)) for c in bone.head_local) and all(
+                    math.isfinite(float(c)) for c in bone.tail_local
+                )
+                if not coords_ok:
+                    nan_items.append(f"{arm.name}:{bone.name}")
+                    issues.append({
+                        "code": "nan_bone",
+                        "severity": "error",
+                        "object": arm.name,
+                        "zone": bone.name,
+                        "detail": f"Кость '{bone.name}' содержит NaN/Inf координаты.",
+                    })
+
+        for mesh_obj in visible_meshes:
+            arm_mod = next((m for m in mesh_obj.modifiers if m.type == "ARMATURE" and m.object), None)
+            ref_arm = arm_mod.object if arm_mod else (mesh_obj.parent if mesh_obj.parent and mesh_obj.parent.type == "ARMATURE" else primary_arm)
+            if ref_arm and ref_arm.data and len(mesh_obj.vertex_groups) > 0:
+                valid_bones = set(ref_arm.data.bones.keys())
+                for vg in mesh_obj.vertex_groups:
+                    if vg.name not in valid_bones:
+                        unmapped_bones.append(f"{mesh_obj.name}:{vg.name}")
+                        issues.append({
+                            "code": "unmapped_bone",
+                            "severity": "error",
+                            "object": mesh_obj.name,
+                            "zone": vg.name,
+                            "detail": f"Группа вершин '{vg.name}' не найдена в скелете '{ref_arm.name}'.",
+                        })
+
+    if check_materials:
+        for mesh_obj in visible_meshes:
+            mesh = mesh_obj.data
+            if len(mesh.materials) == 0:
+                empty_material_items.append(mesh_obj.name)
+                issues.append({
+                    "code": "no_materials",
+                    "severity": "error",
+                    "object": mesh_obj.name,
+                    "zone": "materials",
+                    "detail": f"У меша '{mesh_obj.name}' отсутствуют слоты материалов.",
+                })
+                continue
+            for idx, mat in enumerate(mesh.materials):
+                if mat is None:
+                    empty_material_items.append(f"{mesh_obj.name}[{idx}]")
+                    issues.append({
+                        "code": "empty_material_slot",
+                        "severity": "error",
+                        "object": mesh_obj.name,
+                        "zone": f"slot_{idx}",
+                        "detail": f"Пустой слот материала [{idx}] у меша '{mesh_obj.name}'.",
+                    })
+                elif mat.use_nodes and (mat.node_tree is None or len(mat.node_tree.nodes) == 0):
+                    empty_material_items.append(f"{mesh_obj.name}:{mat.name}")
+                    issues.append({
+                        "code": "empty_material_graph",
+                        "severity": "warning",
+                        "object": mesh_obj.name,
+                        "zone": mat.name,
+                        "detail": f"Материал '{mat.name}' не содержит узлов шейдера.",
+                    })
+
+    min_z = None
+    body_min_z = 0.0
+    body_max_z = 1.7
+    body_found = False
+
+    for mesh_obj in visible_meshes:
+        layer = _classify_qa_layer(mesh_obj.name)
+        for corner in mesh_obj.bound_box:
+            wpt = mesh_obj.matrix_world @ Vector(corner)
+            if math.isfinite(wpt.z):
+                if min_z is None or wpt.z < min_z:
+                    min_z = float(wpt.z)
+                if layer == "body":
+                    if not body_found:
+                        body_min_z = float(wpt.z)
+                        body_max_z = float(wpt.z)
+                        body_found = True
+                    else:
+                        body_min_z = min(body_min_z, float(wpt.z))
+                        body_max_z = max(body_max_z, float(wpt.z))
+
+    if not body_found and min_z is not None:
+        body_min_z = min_z
+        body_max_z = min_z + 1.6
+
+    floor_delta = (min_z - floor_z) if min_z is not None else None
+    if check_floor and floor_delta is not None:
+        if floor_delta > 0.03:
+            issues.append({
+                "code": "floating_above_floor",
+                "severity": "warning",
+                "object": visible_meshes[0].name if visible_meshes else "scene",
+                "zone": "feet",
+                "detail": f"Модель парит над полом Z={floor_z:.3f} (зазор {floor_delta:.3f} м).",
+            })
+        elif floor_delta < -0.02:
+            issues.append({
+                "code": "sunk_below_floor",
+                "severity": "warning",
+                "object": visible_meshes[0].name if visible_meshes else "scene",
+                "zone": "feet",
+                "detail": f"Модель проваливается ниже пола Z={floor_z:.3f} (глубина {abs(floor_delta):.3f} м).",
+            })
+
+    if check_clipping and BVHTree is not None and len(visible_meshes) >= 2:
+        depsgraph = bpy.context.evaluated_depsgraph_get()
+        bvhs = {}
+        layers = {o.name: _classify_qa_layer(o.name) for o in visible_meshes}
+        for obj in visible_meshes:
+            with contextlib.suppress(Exception):
+                bvhs[obj.name] = BVHTree.FromObject(obj, depsgraph)
+
+        checked_pairs = set()
+        for a_obj in visible_meshes:
+            for b_obj in visible_meshes:
+                if a_obj == b_obj:
+                    continue
+                pair_key = tuple(sorted((a_obj.name, b_obj.name)))
+                if pair_key in checked_pairs:
+                    continue
+                checked_pairs.add(pair_key)
+
+                la = layers[a_obj.name]
+                lb = layers[b_obj.name]
+                should_check = (
+                    (la == "body" and lb in ("clothing", "underwear", "furniture"))
+                    or (lb == "body" and la in ("clothing", "underwear", "furniture"))
+                    or (la in ("clothing", "underwear") and lb == "furniture")
+                    or (lb in ("clothing", "underwear") and la == "furniture")
+                )
+                if not should_check or a_obj.name not in bvhs or b_obj.name not in bvhs:
+                    continue
+
+                overlaps = bvhs[a_obj.name].overlap(bvhs[b_obj.name])
+                if len(overlaps) > 0:
+                    # Определяем зону по средней высоте пересечённых полигонов первого меша
+                    sample_z = []
+                    poly_count = len(a_obj.data.polygons)
+                    for p_idx, _ in overlaps[:48]:
+                        if 0 <= p_idx < poly_count:
+                            center_w = a_obj.matrix_world @ a_obj.data.polygons[p_idx].center
+                            sample_z.append(float(center_w.z))
+                    zone = _infer_clip_zone(sum(sample_z) / len(sample_z), body_min_z, body_max_z) if sample_z else "pelvis"
+                    clipping_items.append({
+                        "meshA": a_obj.name,
+                        "meshB": b_obj.name,
+                        "overlapFaces": len(overlaps),
+                        "zone": zone,
+                    })
+                    issues.append({
+                        "code": "mesh_clipping",
+                        "severity": "warning",
+                        "object": f"{a_obj.name} <-> {b_obj.name}",
+                        "zone": zone,
+                        "detail": f"Пересечение BVHTree между '{a_obj.name}' и '{b_obj.name}' ({len(overlaps)} граней, зона: {zone}).",
+                    })
+
+    passed = len(issues) == 0
+    summary = (
+        f"QA-проверка пройдена без замечаний (мешей={len(visible_meshes)}, unmappedBones=0)."
+        if passed
+        else f"QA-проверка нашла {len(issues)} замечаний (unmappedBones={len(unmapped_bones)}, emptyMats={len(empty_material_items)}, clipping={len(clipping_items)})."
+    )
+    _mark_command("validate_scene_qa")
+    return {
+        "ok": True,
+        "output": summary,
+        "error": "",
+        "data": {
+            "passed": passed,
+            "issueCount": len(issues),
+            "unmappedBones": len(unmapped_bones),
+            "nanMatricesCount": len(nan_items),
+            "emptyMaterialSlotsCount": len(empty_material_items),
+            "clippingPairCount": len(clipping_items),
+            "minZ": round(min_z, 4) if min_z is not None else None,
+            "floorDelta": round(floor_delta, 4) if floor_delta is not None else None,
+            "issues": issues[:60],
+        },
+    }
+
+
+def _compute_qa_bounds(target_name: str | None) -> tuple[Vector, float]:
+    objs = []
+    if target_name:
+        obj = bpy.data.objects.get(str(target_name))
+        if obj:
+            objs.append(obj)
+            for child in bpy.data.objects:
+                if child.parent == obj:
+                    objs.append(child)
+
+    if not objs:
+        objs = [
+            o
+            for o in bpy.context.scene.objects
+            if o.type in ("MESH", "ARMATURE") and o.visible_get()
+        ]
+
+    min_v = Vector((1e9, 1e9, 1e9))
+    max_v = Vector((-1e9, -1e9, -1e9))
+    found = False
+
+    for obj in objs:
+        with contextlib.suppress(Exception):
+            for corner in obj.bound_box:
+                world_pt = obj.matrix_world @ Vector(corner)
+                min_v.x = min(min_v.x, world_pt.x)
+                min_v.y = min(min_v.y, world_pt.y)
+                min_v.z = min(min_v.z, world_pt.z)
+                max_v.x = max(max_v.x, world_pt.x)
+                max_v.y = max(max_v.y, world_pt.y)
+                max_v.z = max(max_v.z, world_pt.z)
+                found = True
+
+    if not found:
+        return Vector((0.0, 0.0, 0.9)), 1.0
+
+    center = (min_v + max_v) * 0.5
+    radius = max((max_v - min_v).length * 0.5, 0.25)
+    return center, radius
+
+
+def _render_qa_views(payload: dict) -> dict:
+    scene = bpy.context.scene
+    output_dir = str(payload.get("outputDir") or os.path.join(tempfile.gettempdir(), "Universal3DHub_QA")).strip()
+    os.makedirs(output_dir, exist_ok=True)
+    prefix = re.sub(r"[^A-Za-z0-9_\-]+", "_", str(payload.get("prefix") or "qa")).strip("_") or "qa"
+    target_name = payload.get("target")
+
+    req_views = payload.get("views")
+    if not isinstance(req_views, list) or not req_views:
+        req_views = ["front", "side_r", "back", "top_3q"]
+
+    res_raw = payload.get("resolution")
+    width, height = 512, 512
+    if isinstance(res_raw, (list, tuple)) and len(res_raw) >= 2:
+        width = max(256, min(1024, int(res_raw[0])))
+        height = max(256, min(1024, int(res_raw[1])))
+
+    center, radius = _compute_qa_bounds(target_name)
+    dist = max(radius * 2.45, 0.85)
+
+    view_offsets = {
+        "front": Vector((0.0, -dist, 0.0)),
+        "side_r": Vector((dist, 0.0, 0.0)),
+        "back": Vector((0.0, dist, 0.0)),
+        "top_3q": Vector((dist * 0.65, -dist * 0.65, dist * 0.55)),
+    }
+
+    render = scene.render
+    prev_engine = render.engine
+    prev_res_x = render.resolution_x
+    prev_res_y = render.resolution_y
+    prev_res_pct = render.resolution_percentage
+    prev_filepath = render.filepath
+    prev_format = render.image_settings.file_format
+    prev_camera = scene.camera
+
+    cam_data = bpy.data.cameras.new(name="_Hub_QA_CamData")
+    cam_data.lens = 42.0
+    cam_data.clip_start = 0.01
+    cam_data.clip_end = max(100.0, dist * 20.0)
+    cam_obj = bpy.data.objects.new(name="_Hub_QA_Cam", object_data=cam_data)
+    scene.collection.objects.link(cam_obj)
+
+    rendered_views = []
+    image_paths = []
+    try:
+        # Предпочитаем Workbench (0.2-0.4 сек на кадр, минимальный расход 8 ГБ VRAM)
+        with contextlib.suppress(Exception):
+            render.engine = "BLENDER_WORKBENCH"
+        if render.engine != "BLENDER_WORKBENCH":
+            with contextlib.suppress(Exception):
+                render.engine = "BLENDER_EEVEE_NEXT"
+        if render.engine not in ("BLENDER_WORKBENCH", "BLENDER_EEVEE_NEXT"):
+            with contextlib.suppress(Exception):
+                render.engine = "BLENDER_EEVEE"
+
+        render.resolution_x = width
+        render.resolution_y = height
+        render.resolution_percentage = 100
+        render.image_settings.file_format = "PNG"
+        scene.camera = cam_obj
+
+        for raw_view in req_views:
+            view_key = str(raw_view).strip().lower()
+            if view_key not in view_offsets:
+                continue
+            cam_pos = center + view_offsets[view_key]
+            cam_obj.location = cam_pos
+            direction = (center - cam_pos).normalized()
+            cam_obj.rotation_euler = direction.to_track_quat("-Z", "Y").to_euler()
+
+            out_path = os.path.join(output_dir, f"{prefix}_{view_key}.png").replace("\\", "/")
+            render.filepath = out_path
+            bpy.ops.render.render(write_still=True)
+
+            rendered_views.append({"view": view_key, "path": out_path})
+            image_paths.append(out_path)
+    finally:
+        render.engine = prev_engine
+        render.resolution_x = prev_res_x
+        render.resolution_y = prev_res_y
+        render.resolution_percentage = prev_res_pct
+        render.filepath = prev_filepath
+        render.image_settings.file_format = prev_format
+        scene.camera = prev_camera
+        with contextlib.suppress(Exception):
+            bpy.data.objects.remove(cam_obj, do_unlink=True)
+        with contextlib.suppress(Exception):
+            bpy.data.cameras.remove(cam_data)
+
+    _mark_command("render_qa_views")
+    return {
+        "ok": True,
+        "output": f"Снято {len(rendered_views)} QA-ракурсов ({render.engine}) в {output_dir}.",
+        "error": "",
+        "data": {
+            "outputDir": output_dir.replace("\\", "/"),
+            "views": rendered_views,
+            "imagePaths": image_paths,
+        },
+    }
 
 
 def _execute_in_main_thread(payload: dict) -> dict:

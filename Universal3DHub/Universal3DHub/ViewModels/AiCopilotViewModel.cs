@@ -37,6 +37,7 @@ public sealed partial class AiCopilotViewModel : ObservableObject
     private string? _pendingScreenshotBase64;
     private BitmapSource? _pendingScreenshotThumbnail;
     private string _pendingScreenshotTitle = string.Empty;
+    private WindowCaptureResult? _pendingAgentQaCapture;
     private string _docsStatusText = string.Empty;
     private string _bridgeStatusSummary = "Мосты не проверены";
     private bool _blenderOnline;
@@ -923,10 +924,12 @@ public sealed partial class AiCopilotViewModel : ObservableObject
 
     private async Task RunAgentLoopAsync(CopilotContext station, AppSettings settings, CancellationToken ct)
     {
-        const int maxIterations = 5;
+        var maxIterations = AppSettings.NormalizeCopilotAgentSteps(settings.MaxCopilotAgentSteps);
         var conversation = Messages.ToList();
         var originalUserPrompt = conversation.LastOrDefault(m => m.IsUser)?.RawText ?? string.Empty;
         var modelOverride = ResolveCopilotModelOverride(settings);
+        string? lastToolSignature = null;
+        var consecutiveToolCount = 0;
 
         for (var step = 1; step <= maxIterations; step++)
         {
@@ -1003,21 +1006,56 @@ public sealed partial class AiCopilotViewModel : ObservableObject
 
             if (toolReq is not null)
             {
+                var loopCheck = EvaluateConsecutiveToolCall(toolReq.Tool, toolReq.RawJson, lastToolSignature, consecutiveToolCount);
+                lastToolSignature = loopCheck.Signature;
+                consecutiveToolCount = loopCheck.RepeatCount;
+
+                if (loopCheck.IsDuplicateLoop)
+                {
+                    var stationLabel = GetShortStationName(station);
+                    if (loopCheck.ShouldBreakLoop)
+                    {
+                        AddSystemNote($"[Агент {stationLabel} {step}/{maxIterations}] Цикл остановлен: повторный вызов '{toolReq.Tool}' с теми же параметрами.", station);
+                        break;
+                    }
+
+                    AddSystemNote($"[Агент {stationLabel} {step}/{maxIterations}] Предотвращён повтор вызова '{toolReq.Tool}'.", station);
+                    var loopHint = $"[СТОП-ПЕТЛЯ Шаг {step}/{maxIterations}] Инструмент '{toolReq.Tool}' с теми же параметрами вызван повторно подряд и пропущен. Используй уже полученный результат: вызови другой инструмент/параметры или сформируй финальный ответ пользователю.";
+                    conversation.Add(new CopilotChatMessage
+                    {
+                        Role = "user",
+                        Context = station,
+                        RawText = loopHint,
+                        Segments = [new CopilotSegment { Text = loopHint }]
+                    });
+                    continue;
+                }
+
+                _pendingAgentQaCapture = null;
                 var (observation, shouldStopLoop) = await ExecuteAgentToolAsync(station, toolReq, step, maxIterations, settings, assistantMsg);
                 if (shouldStopLoop)
                 {
+                    _pendingAgentQaCapture = null;
                     break;
                 }
 
+                var qaCapture = _pendingAgentQaCapture;
+                _pendingAgentQaCapture = null;
                 conversation.Add(new CopilotChatMessage
                 {
                     Role = "user",
                     Context = station,
                     RawText = observation,
+                    ScreenshotBase64 = qaCapture?.Base64Png,
+                    ScreenshotThumbnail = qaCapture?.Thumbnail,
+                    CapturedWindowTitle = qaCapture?.WindowTitle,
                     Segments = [new CopilotSegment { Text = observation }]
                 });
                 continue;
             }
+
+            lastToolSignature = null;
+            consecutiveToolCount = 0;
 
             // Если модель в авто-цикле сразу выдала блок кода (DAZ / Blender / 3ds Max / UE5), выполняем его с Undo
             var expectedToolNode = station switch
@@ -1166,6 +1204,125 @@ public sealed partial class AiCopilotViewModel : ObservableObject
             return (report, true);
         }
 
+        if (toolLower == "render_qa_check")
+        {
+            if (station is not CopilotContext.Blender and not CopilotContext.DAZ)
+            {
+                return ($"[ОШИБКА render_qa_check]: Инструмент 4-ракурсного авто-рендера поддерживается для Blender и DAZ Studio (текущая станция: {station}).", false);
+            }
+
+            string? target = null;
+            string? focus = null;
+            IReadOnlyList<string>? views = null;
+            try
+            {
+                using var doc = JsonDocument.Parse(req.RawJson);
+                var root = doc.RootElement;
+                if (root.TryGetProperty("target", out var tProp)) target = tProp.GetString();
+                if (root.TryGetProperty("focus", out var fProp)) focus = fProp.GetString();
+                if (root.TryGetProperty("views", out var vProp) && vProp.ValueKind == JsonValueKind.Array)
+                {
+                    views = vProp.EnumerateArray()
+                        .Select(e => e.GetString())
+                        .Where(s => !string.IsNullOrWhiteSpace(s))
+                        .Cast<string>()
+                        .ToArray();
+                }
+            }
+            catch
+            {
+                // Необязательные параметры QA-проверки
+            }
+
+            var qaDir = ResolveQaViewsOutputDir(settings, _getActiveManifest());
+            Directory.CreateDirectory(qaDir);
+            _appendMainLog($"[{stationLabel} Agent {step}/{maxSteps}] Авто-рендер QA ракурсов в {qaDir}...");
+
+            var res = station == CopilotContext.Blender
+                ? await _liveBridge.CaptureBlenderQaViewsAsync(settings, qaDir, target, views, ct: CancellationToken.None)
+                : await _liveBridge.CaptureDazQaViewsAsync(settings, qaDir, target, views, ct: CancellationToken.None);
+
+            if (!res.Ok)
+            {
+                LastCopilotError = $"[{stationLabel} Agent/render_qa_check] {res.Error}";
+                _reportCliError(LastCopilotError);
+                AddSystemNote($"[{stationLabel} Agent {step}/{maxSteps}] Ошибка QA-рендера: {res.Error}", station);
+                return ($"[ОШИБКА render_qa_check]: {res.Error}", false);
+            }
+
+            var capturedViews = LiveBridgeService.ParseQaCaptureViews(res.DataJson);
+            if (capturedViews.Count == 0)
+            {
+                capturedViews = LiveBridgeService.BuildExpectedQaViewPaths(qaDir, views: views)
+                    .Where(v => File.Exists(v.Path))
+                    .ToArray();
+            }
+
+            var hasVlm = !string.IsNullOrWhiteSpace(settings.VlmModelName);
+            WindowCaptureResult? collage = null;
+            if (hasVlm && capturedViews.Count > 0)
+            {
+                try
+                {
+                    var collagePath = Path.Combine(qaDir, "qa_collage.png");
+                    collage = _windowCapture.ComposeQaCollageFromFiles(capturedViews, collagePath);
+                }
+                catch (Exception ex)
+                {
+                    _appendMainLog($"[{stationLabel} QA WARN] Не удалось склеить коллаж: {ex.Message}");
+                }
+            }
+
+            _pendingAgentQaCapture = collage;
+            var attachedText = collage is not null ? " + коллаж прикреплён для VLM" : string.Empty;
+            AddSystemNote($"[{stationLabel} Agent {step}/{maxSteps}] {res.Output}{attachedText}", station);
+            var prompt = BuildQaVlmObservationPrompt(station, target, focus, capturedViews, collage is not null);
+            return (prompt, false);
+        }
+
+        if (toolLower == "validate_scene_qa")
+        {
+            if (station is not CopilotContext.Blender and not CopilotContext.DAZ)
+            {
+                return ($"[ОШИБКА validate_scene_qa]: Геометрическая QA-валидация поддерживается для Blender и DAZ Studio (текущая станция: {station}).", false);
+            }
+
+            string? target = null;
+            var floorZ = 0.0;
+            try
+            {
+                using var doc = JsonDocument.Parse(req.RawJson);
+                var root = doc.RootElement;
+                if (root.TryGetProperty("target", out var tProp)) target = tProp.GetString();
+                if (root.TryGetProperty("floorZ", out var fProp) && fProp.TryGetDouble(out var parsedFloor)) floorZ = parsedFloor;
+            }
+            catch
+            {
+                // Необязательные параметры validate_scene_qa
+            }
+
+            _appendMainLog($"[{stationLabel} Agent {step}/{maxSteps}] Запуск геометрических QA-валидаторов...");
+            var res = station == CopilotContext.Blender
+                ? await _liveBridge.ValidateBlenderSceneQaAsync(settings, target, floorZ, CancellationToken.None)
+                : await _liveBridge.ValidateDazSceneQaAsync(settings, target, floorZ, CancellationToken.None);
+
+            if (!res.Ok)
+            {
+                LastCopilotError = $"[{stationLabel} Agent/validate_scene_qa] {res.Error}";
+                _reportCliError(LastCopilotError);
+                AddSystemNote($"[{stationLabel} Agent {step}/{maxSteps}] Ошибка QA-валидации: {res.Error}", station);
+                return ($"[ОШИБКА validate_scene_qa]: {res.Error}", false);
+            }
+
+            var report = LiveBridgeService.ParseSceneQaReport(res.DataJson);
+            var formatted = report is not null
+                ? LiveBridgeService.FormatSceneQaSummary(report)
+                : res.Output;
+
+            AddSystemNote($"[{stationLabel} Agent {step}/{maxSteps}] {res.Output}", station);
+            return ($"[РЕЗУЛЬТАТ validate_scene_qa ({stationLabel})]:\n{TruncateForContext(formatted, 5500)}", false);
+        }
+
         // --- DAZ Tools ---
         if (toolLower == "search_morphs")
         {
@@ -1197,8 +1354,43 @@ public sealed partial class AiCopilotViewModel : ObservableObject
 
         if (toolLower == "search_library")
         {
+            string? category = null;
+            string? generation = null;
+            string? gender = null;
+            var limit = 25;
+            var forceRefresh = false;
+
+            try
+            {
+                using var doc = JsonDocument.Parse(req.RawJson);
+                var root = doc.RootElement;
+                if (root.TryGetProperty("category", out var cProp)) category = cProp.GetString();
+                if (root.TryGetProperty("generation", out var gProp)) generation = gProp.GetString();
+                if (root.TryGetProperty("gender", out var genProp)) gender = genProp.GetString();
+                if (root.TryGetProperty("limit", out var lProp) && lProp.TryGetInt32(out var parsedLimit) && parsedLimit > 0)
+                {
+                    limit = parsedLimit;
+                }
+                if (root.TryGetProperty("refresh", out var rProp) && rProp.ValueKind is JsonValueKind.True or JsonValueKind.False)
+                {
+                    forceRefresh = rProp.GetBoolean();
+                }
+            }
+            catch
+            {
+                // Необязательные параметры фильтрации
+            }
+
             _appendMainLog($"[DAZ Agent {step}/{maxSteps}] Поиск в библиотеке DAZ: '{req.Query}'...");
-            var res = await _liveBridge.SearchDazLibraryAsync(req.Query, settings, CancellationToken.None);
+            var res = await _liveBridge.SearchDazLibraryAsync(
+                req.Query,
+                settings,
+                CancellationToken.None,
+                limit,
+                category,
+                generation,
+                gender,
+                forceRefresh);
             if (res.Ok)
             {
                 AddSystemNote($"[DAZ Agent {step}/{maxSteps}] Поиск '{req.Query}': {res.Output}", CopilotContext.DAZ);
@@ -1556,6 +1748,131 @@ public sealed partial class AiCopilotViewModel : ObservableObject
     {
         var single = Regex.Replace(value.ReplaceLineEndings(" "), @"\s+", " ").Trim();
         return single.Length <= maxChars ? single : single[..maxChars] + "...";
+    }
+
+    public static string ResolveQaViewsOutputDir(AppSettings settings, PipelineManifest? manifest)
+    {
+        var assetSlug = string.IsNullOrWhiteSpace(manifest?.AssetName)
+            ? "Live_QA"
+            : Regex.Replace(manifest.AssetName.Trim(), @"[^A-Za-z0-9_\-]+", "_").Trim('_');
+        if (string.IsNullOrWhiteSpace(assetSlug))
+        {
+            assetSlug = "Live_QA";
+        }
+        return Path.Combine(settings.StagingDir, assetSlug, "qa_views");
+    }
+
+    public static string BuildQaVlmObservationPrompt(
+        CopilotContext station,
+        string? target,
+        string? focus,
+        IReadOnlyList<QaCapturedView> capturedViews,
+        bool hasCollageAttached)
+    {
+        var lines = new List<string>
+        {
+            $"[РЕЗУЛЬТАТ render_qa_check ({GetShortStationName(station)})]: снято ракурсов = {capturedViews.Count}."
+        };
+
+        if (!string.IsNullOrWhiteSpace(target))
+        {
+            lines.Add($"Цель: {target}");
+        }
+        if (!string.IsNullOrWhiteSpace(focus))
+        {
+            lines.Add($"Критерий проверки: {focus}");
+        }
+
+        foreach (var v in capturedViews)
+        {
+            lines.Add($"- {v.View}: {v.Path}");
+        }
+
+        lines.Add(hasCollageAttached
+            ? "Коллаж 2x2 (FRONT / SIDE_R / BACK / TOP_3Q) прикреплён к этому сообщению для VLM-анализа. Проверь геометрию, отсутствие просвечивания/клиппинга, позу и контакт с полом: если есть дефекты — вызови исправляющий agent_tool, если всё чисто — дай финальный вердикт пользователю."
+            : "VLM-коллаж не прикреплён (проверь VlmModelName в настройках или открой PNG по путям выше). Сформулируй вывод или следующий шаг.");
+
+        return string.Join('\n', lines);
+    }
+
+    public static string BuildAgentToolSignature(string tool, string rawJson)
+    {
+        var normalizedTool = (tool ?? string.Empty).Trim().ToLowerInvariant();
+        if (string.IsNullOrWhiteSpace(rawJson))
+        {
+            return normalizedTool;
+        }
+
+        try
+        {
+            using var doc = JsonDocument.Parse(rawJson);
+            using var stream = new MemoryStream();
+            using (var writer = new Utf8JsonWriter(stream))
+            {
+                WriteCanonicalJsonElement(writer, doc.RootElement, isRootObject: true);
+            }
+
+            return $"{normalizedTool}|{System.Text.Encoding.UTF8.GetString(stream.ToArray())}";
+        }
+        catch
+        {
+            var normalizedRaw = Regex.Replace(rawJson.Trim(), @"\s+", " ");
+            return $"{normalizedTool}|{normalizedRaw}";
+        }
+    }
+
+    public static (string Signature, int RepeatCount, bool IsDuplicateLoop, bool ShouldBreakLoop) EvaluateConsecutiveToolCall(
+        string tool,
+        string rawJson,
+        string? previousSignature,
+        int previousRepeatCount)
+    {
+        var signature = BuildAgentToolSignature(tool, rawJson);
+        if (!string.IsNullOrEmpty(signature) && string.Equals(signature, previousSignature, StringComparison.Ordinal))
+        {
+            var nextCount = previousRepeatCount + 1;
+            return (signature, nextCount, IsDuplicateLoop: true, ShouldBreakLoop: nextCount >= 3);
+        }
+
+        return (signature, RepeatCount: 1, IsDuplicateLoop: false, ShouldBreakLoop: false);
+    }
+
+    private static void WriteCanonicalJsonElement(Utf8JsonWriter writer, JsonElement element, bool isRootObject = false)
+    {
+        switch (element.ValueKind)
+        {
+            case JsonValueKind.Object:
+                writer.WriteStartObject();
+                foreach (var prop in element.EnumerateObject().OrderBy(p => p.Name, StringComparer.Ordinal))
+                {
+                    if (isRootObject && string.Equals(prop.Name, "tool", StringComparison.OrdinalIgnoreCase))
+                    {
+                        continue;
+                    }
+
+                    writer.WritePropertyName(prop.Name);
+                    WriteCanonicalJsonElement(writer, prop.Value);
+                }
+                writer.WriteEndObject();
+                break;
+
+            case JsonValueKind.Array:
+                writer.WriteStartArray();
+                foreach (var item in element.EnumerateArray())
+                {
+                    WriteCanonicalJsonElement(writer, item);
+                }
+                writer.WriteEndArray();
+                break;
+
+            case JsonValueKind.String:
+                writer.WriteStringValue((element.GetString() ?? string.Empty).Trim());
+                break;
+
+            default:
+                element.WriteTo(writer);
+                break;
+        }
     }
 
     private static AgentToolRequest? TryParseAgentToolRequest(string markdown)

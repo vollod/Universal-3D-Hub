@@ -1,0 +1,6 @@
+# Контекст для следующей задачи T-005
+
+Universal3DHub/Universal3DHub/Models/AppSettings.cs
+Universal3DHub/Universal3DHub/ViewModels/AiCopilotViewModel.cs:918-1057
+Universal3DHub/Universal3DHub/Views/SettingsWindow.xaml:243-325
+Universal3DHub/Universal3DHub.Tests/ContextLoaderAndCopilotTests.cs

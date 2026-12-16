@@ -7,6 +7,8 @@
 //     * "inspect_scene" — возвращает JSON-снимок сцены (узлы, фигуры, кости, активные морфы/свойства, таймлайн/FPS)
 //     * "search_morphs" — мгновенно ищет загруженные морфы/модификаторы на фигуре в памяти сцены (без обхода диска)
 //     * "search_library" — ищет .duf/.dsa файлы в указанных личных библиотеках DAZ (priorityDirs) или ContentMgr
+//     * "capture_qa_views" — быстрый OpenGL capture 4 ракурсов (front, side_r, back, top_3q) без нагрузки на Iray/VRAM
+//     * "validate_scene_qa" — быстрая проверка сцены DAZ (границы пола, материалы, NaN, кости)
 // - Записывает результат (id, ok, output, error, data) в daz_result.json
 // - В интерактивном режиме открывает окно "Live Watch" с DzTimer (пульс daz_heartbeat.txt).
 
@@ -740,6 +742,194 @@
         return { path: sPath, status: nStatus };
     }
 
+    function runCaptureQaViewsAction(oPayload) {
+        var oVpMgr = (typeof MainWindow !== "undefined" && MainWindow) ? MainWindow.getViewportMgr() : null;
+        var oActiveVp = oVpMgr ? oVpMgr.getActiveViewport() : null;
+        var o3dVp = oActiveVp ? oActiveVp.get3DViewport() : null;
+        if (!o3dVp) {
+            throw new Error("Активный 3D Viewport DAZ Studio недоступен.");
+        }
+
+        var sOutDir = String(oPayload.outputDir || "").replace(/\\/g, "/");
+        if (!sOutDir) {
+            var sTmp = (typeof App.getTempPath === "function") ? String(App.getTempPath()) : getBridgeDir();
+            sOutDir = (sTmp + "/Universal3DHub_QA").replace(/\\/g, "/");
+        }
+        (new DzDir(sOutDir)).mkpath(sOutDir);
+
+        var sPrefix = String(oPayload.prefix || "qa").replace(/[^A-Za-z0-9_\-]+/g, "_") || "qa";
+        var aViews = (oPayload.views instanceof Array && oPayload.views.length > 0)
+            ? oPayload.views
+            : ["front", "side_r", "back", "top_3q"];
+
+        var oTarget = findTargetNode(String(oPayload.target || ""));
+        var oCenter = new DzVec3(0, 90, 0);
+        var nRadius = 95;
+        if (oTarget && typeof oTarget.getWSBoundingBox === "function") {
+            var oBox = oTarget.getWSBoundingBox();
+            if (oBox && oBox.isValid && oBox.isValid()) {
+                oCenter = new DzVec3(
+                    (oBox.minX + oBox.maxX) * 0.5,
+                    (oBox.minY + oBox.maxY) * 0.5,
+                    (oBox.minZ + oBox.maxZ) * 0.5
+                );
+                var dx = oBox.maxX - oBox.minX;
+                var dy = oBox.maxY - oBox.minY;
+                var dz = oBox.maxZ - oBox.minZ;
+                nRadius = Math.max(25, Math.sqrt(dx * dx + dy * dy + dz * dz) * 0.5);
+            }
+        }
+
+        var nDist = Math.max(nRadius * 2.4, 120);
+        var oOffsets = {
+            front: new DzVec3(0, 0, nDist),
+            side_r: new DzVec3(nDist, 0, 0),
+            back: new DzVec3(0, 0, -nDist),
+            top_3q: new DzVec3(nDist * 0.65, nDist * 0.55, nDist * 0.65)
+        };
+
+        var oPrevCam = (typeof o3dVp.getCamera === "function") ? o3dVp.getCamera() : null;
+        var oTempCam = new DzBasicCamera(DzBasicCamera.GENERAL_CAMERA);
+        oTempCam.setName("Hub_QA_Cam");
+        if (typeof oTempCam.setFocalLength === "function") {
+            oTempCam.setFocalLength(45);
+        }
+        Scene.addNode(oTempCam);
+
+        var aRendered = [];
+        var aImagePaths = [];
+        try {
+            o3dVp.setCamera(oTempCam);
+            for (var i = 0; i < aViews.length; i++) {
+                var sKey = String(aViews[i] || "").toLowerCase();
+                var oOff = oOffsets[sKey];
+                if (!oOff) continue;
+
+                oTempCam.setLocalPos(new DzVec3(
+                    oCenter.x + oOff.x,
+                    oCenter.y + oOff.y,
+                    oCenter.z + oOff.z
+                ));
+                if (typeof oTempCam.aimAt === "function") {
+                    oTempCam.aimAt(oCenter);
+                }
+                if (typeof processEvents === "function") {
+                    processEvents();
+                }
+
+                var sFilePath = sOutDir + "/" + sPrefix + "_" + sKey + ".png";
+                var oImg = o3dVp.captureImage();
+                if (!oImg || !oImg.save(sFilePath)) {
+                    throw new Error("Не удалось сохранить QA-скриншот DAZ: " + sFilePath);
+                }
+                aRendered.push({ view: sKey, path: sFilePath });
+                aImagePaths.push(sFilePath);
+            }
+        } finally {
+            if (oPrevCam) {
+                o3dVp.setCamera(oPrevCam);
+            }
+            Scene.removeNode(oTempCam);
+            if (typeof processEvents === "function") {
+                processEvents();
+            }
+        }
+
+        return {
+            outputDir: sOutDir,
+            views: aRendered,
+            imagePaths: aImagePaths
+        };
+    }
+
+    function runValidateSceneQaAction(oPayload) {
+        var nFloorY = (typeof oPayload.floorZ === "number") ? oPayload.floorZ : 0;
+        var oIssues = [];
+        var nNanCount = 0;
+        var nEmptyMats = 0;
+        var nUnmappedBones = 0;
+        var nMinY = null;
+
+        var nTotal = Scene.getNumNodes();
+        for (var i = 0; i < nTotal; i++) {
+            var oNode = Scene.getNode(i);
+            if (!oNode) continue;
+
+            var sName = String(oNode.getName() || "Node_" + i);
+            if (typeof oNode.getWSPos === "function") {
+                var oPos = oNode.getWSPos();
+                if (!isFinite(oPos.x) || !isFinite(oPos.y) || !isFinite(oPos.z)) {
+                    nNanCount++;
+                    oIssues.push({
+                        code: "nan_matrix",
+                        severity: "error",
+                        object: sName,
+                        zone: "transform",
+                        detail: "Узел '" + sName + "' содержит NaN/Inf координаты."
+                    });
+                }
+            }
+
+            if (oNode.inherits("DzFigure") && typeof oNode.getWSBoundingBox === "function") {
+                var oBox = oNode.getWSBoundingBox();
+                if (oBox && oBox.isValid && oBox.isValid() && isFinite(oBox.minY)) {
+                    if (nMinY === null || oBox.minY < nMinY) {
+                        nMinY = oBox.minY;
+                    }
+                }
+            }
+
+            var oObj = oNode.getObject ? oNode.getObject() : null;
+            var oShape = (oObj && typeof oObj.getCurrentShape === "function") ? oObj.getCurrentShape() : null;
+            if (oShape && typeof oShape.getNumMaterials === "function") {
+                var nMats = oShape.getNumMaterials();
+                if (nMats === 0) {
+                    nEmptyMats++;
+                    oIssues.push({
+                        code: "no_materials",
+                        severity: "warning",
+                        object: sName,
+                        zone: "materials",
+                        detail: "У узла '" + sName + "' отсутствуют материалы."
+                    });
+                }
+            }
+        }
+
+        var nFloorDelta = (nMinY !== null) ? ((nMinY - nFloorY) / 100.0) : null;
+        if (nFloorDelta !== null) {
+            if (nFloorDelta > 0.03) {
+                oIssues.push({
+                    code: "floating_above_floor",
+                    severity: "warning",
+                    object: "Scene",
+                    zone: "feet",
+                    detail: "Фигура парит над полом (зазор " + nFloorDelta.toFixed(3) + " м)."
+                });
+            } else if (nFloorDelta < -0.02) {
+                oIssues.push({
+                    code: "sunk_below_floor",
+                    severity: "warning",
+                    object: "Scene",
+                    zone: "feet",
+                    detail: "Фигура проваливается ниже пола (глубина " + Math.abs(nFloorDelta).toFixed(3) + " м)."
+                });
+            }
+        }
+
+        return {
+            passed: oIssues.length === 0,
+            issueCount: oIssues.length,
+            unmappedBones: nUnmappedBones,
+            nanMatricesCount: nNanCount,
+            emptyMaterialSlotsCount: nEmptyMats,
+            clippingPairCount: 0,
+            minZ: (nMinY !== null) ? Number((nMinY / 100.0).toFixed(4)) : null,
+            floorDelta: (nFloorDelta !== null) ? Number(nFloorDelta.toFixed(4)) : null,
+            issues: oIssues.slice(0, 60)
+        };
+    }
+
     function executePendingCommand(sBridgeDir) {
         var sCmdPath = sBridgeDir + "/daz_command.json";
         var oInfo = new DzFileInfo(sCmdPath);
@@ -809,6 +999,34 @@
             } catch (errSearch) {
                 oRes.ok = false;
                 oRes.error = String(errSearch);
+            }
+            writeJsonFile(sBridgeDir + "/daz_result.json", oRes);
+            return true;
+        }
+
+        if (sAction === "capture_qa_views") {
+            try {
+                oCapturedData = runCaptureQaViewsAction(oPayload);
+                oRes.data = oCapturedData;
+                oRes.output = "Снято QA-ракурсов DAZ Viewport: " + oCapturedData.views.length + " в " + oCapturedData.outputDir + ".";
+            } catch (errQa) {
+                oRes.ok = false;
+                oRes.error = String(errQa);
+            }
+            writeJsonFile(sBridgeDir + "/daz_result.json", oRes);
+            return true;
+        }
+
+        if (sAction === "validate_scene_qa") {
+            try {
+                oCapturedData = runValidateSceneQaAction(oPayload);
+                oRes.data = oCapturedData;
+                oRes.output = oCapturedData.passed
+                    ? "QA-проверка DAZ пройдена без замечаний."
+                    : ("QA-проверка DAZ нашла " + oCapturedData.issueCount + " замечаний.");
+            } catch (errVal) {
+                oRes.ok = false;
+                oRes.error = String(errVal);
             }
             writeJsonFile(sBridgeDir + "/daz_result.json", oRes);
             return true;

@@ -1,18 +1,18 @@
 # Известные проблемы
 
-Список того, что **сейчас не проходит проверку**. Каждая строка — либо задача, либо осознанное исключение с причиной.
+Список того, что **сейчас не проходит проверку** или ожидает прогона на Windows. Каждая строка — либо открытая задача, либо осознанное исключение с причиной.
 CI (`verify`) гоняет полный набор тестов, поэтому при открытой проблеме он красный — это ожидаемо.
 
 | ID | Что | Статус | Задача |
 |---|---|---|---|
-| KI-1 | `BoneMappingServiceTests.ResolveEffectiveBoneMap_ToDaz_MapsCanonicalBackToGenesis` — ожидает `hip`, получает `pelvis` | открыта | T-001 |
+| — | Открытых блокирующих дефектов нет (`verify.ps1` для `T-001`..`T-002`: 48/48 тестов зелёные) | — | — |
 
-История: тесты в проекте существовали, но CI не было — поэтому обе ошибки ниже никто не видел
-до первого прогона `dotnet test` 2026-12-16.
+История и закрытые шаги:
 
-Уже исправлено Агентом в этом же коммите:
-
-- `ContextLoaderService` сериализовал `CreativeContext` с экранированием не-ASCII
-  (`"\u0412\u0435\u043c…"` вместо «Вампир»), из-за чего тест
-  `BuildCopilotSystemPrompt_InjectsCreativeContextAndStationSkills` падал, а модель получала
-  нечитаемый JSON и втрое больше токенов на кириллице.
+- `T-003` (2026-12-16, ожидает `pwsh tools/verify.ps1` на Windows): реализован геометрический QA-валидатор `validate_scene_qa` в `Scripts/blender_live_addon.py` (`unmappedBones`, `.001+` кости, `NaN`/`Inf` матрицы и кости, пустые слоты/графы материалов, `BVHTree` клиппинг слоёв с определением зоны, контакт стоп с `floorZ`) и ES5-чек в `Scripts/daz_live_exec.dsa`; в `LiveBridgeService.cs` добавлены `SceneQaReport`/`ParseSceneQaReport`/`FormatSceneQaSummary`, инструмент подключён в `AiCopilotViewModel.cs` и `ContextLoaderService.cs`, добавлены 2 юнит-теста в `QaRenderAndCaptureTests.cs`.
+- `T-002` (проверена в Windows `verify.ps1` 48/48, 2026-12-16): в `Scripts/blender_live_addon.py` добавлен action `render_qa_views` (быстрый 4-ракурсный рендер `front`, `side_r`, `back`, `top_3q` через Workbench без перегрузки VRAM), в `Scripts/daz_live_exec.dsa` добавлен ES5 action `capture_qa_views` (`Dz3DViewport.captureImage`), в `WindowCaptureService.cs` добавлена склейка 2×2 PNG-коллажа `ComposeQaCollageFromFiles`, а в `LiveBridgeService.cs` / `AiCopilotViewModel.cs` / `ContextLoaderService.cs` подключён инструмент `render_qa_check` с автоприкреплением коллажа к сообщению для `VlmModelName`. Добавлены 4 теста в `QaRenderAndCaptureTests.cs`.
+- `T-010` (проверена в Windows `verify.ps1` 44/44, 2026-12-16): создан `Services/DazLibraryIndexService.cs` с асинхронным кэшированием `%LOCALAPPDATA%\Universal3DHub\daz_library_index.json`, разбором токенов пути (CamelCase/цифры), определением категории/поколения/пола и поиском по целым словам (`ear` больше не матчит `footwear.duf`/`headwear.duf`); интегрирован в `LiveBridgeService.SearchDazLibraryAsync` (с фоллбэком в DAZ только при пустом индексе) и `AiCopilotViewModel.cs`, добавлены 4 юнит-теста в `DazLibraryIndexServiceTests.cs`.
+- `T-005` (проверена в Windows `verify.ps1` 40/40, 2026-12-16): в `AppSettings.cs` добавлен параметр `MaxCopilotAgentSteps` (default `14`, `NormalizeCopilotAgentSteps` в диапазоне `5..30`), в `SettingsWindow.xaml` добавлено поле настройки на вкладке локального ИИ, в `AiCopilotViewModel.RunAgentLoopAsync` убран жёсткий лимит `5` и добавлена защита от подряд повторяющегося `agent_tool` (`BuildAgentToolSignature`, `EvaluateConsecutiveToolCall`), добавлены юнит-тесты в `ContextLoaderAndCopilotTests.cs`.
+- `T-001` (Вариант A, проверена в Windows `verify.ps1` 29/29, 2026-12-16): в `bone_mapping.json` (корень + 9 профилей `Genesis1..9`) пара `hip <-> pelvis` переведена в `primaryPairs[0]` / `directBoneMap`, дочерняя кость DAZ `pelvis` перенесена в `toModKit.weightMergeRules["pelvis"]`, `toDaz.directBoneMap["pelvis"] = "hip"`. В `Scripts/blender_worker.py` усилена очистка суффиксов `.001+` (`strip_blender_suffix`, `resolve_mapped_target` с `valid_targets`, `merge_vertex_groups_on_mesh`, `remap_armature_bones`), добавлен тест `ResolveEffectiveBoneMap_RootHipPelvisPair_IsReversibleAcrossAllProfiles` в `BoneMappingServiceTests.cs`, и синхронизирована строка `bone_mapping_spec.md:10-12`.
+- `T-011` (проверена в Windows `verify.ps1` 29/29, 2026-12-16): в `AppSettings.cs` метод `SyncBundledScriptsIfMissing` заменён на `SyncBundledScripts()` / `SyncBundledDirectoryWithBackup(...)` со сравнением SHA256 и созданием резервной копии `.bak` в `Backups/Scripts/`, добавлены юнит-тесты в `AppSettingsScriptSyncTests.cs`.
+- Ранее исправлено: `ContextLoaderService` сериализовал `CreativeContext` с экранированием не-ASCII (`UnsafeRelaxedJsonEscaping`).

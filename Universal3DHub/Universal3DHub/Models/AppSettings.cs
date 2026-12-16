@@ -1,4 +1,5 @@
 using System.IO;
+using System.Security.Cryptography;
 using System.Text.Json;
 
 namespace Universal3DHub.Models;
@@ -58,8 +59,13 @@ public sealed class AppSettings
     public bool UnloadModelBeforeHeavy3DStep { get; set; } = true;
     public string CustomUnloadEndpointUrl { get; set; } = string.Empty;
     public bool UseAgentOrchestratorFastForCopilot { get; set; } = true;
+    public const int DefaultMaxCopilotAgentSteps = 14;
+    public const int MinCopilotAgentSteps = 5;
+    public const int MaxCopilotAgentStepsLimit = 30;
+
     public int AiTimeoutSeconds { get; set; } = 120;
     public int MaxAiRetries { get; set; } = 2;
+    public int MaxCopilotAgentSteps { get; set; } = DefaultMaxCopilotAgentSteps;
     public int BlenderLivePort { get; set; } = 17346;
     public int MaxLivePort { get; set; } = 17347;
     public int UnrealLivePort { get; set; } = 17348;
@@ -79,23 +85,89 @@ public sealed class AppSettings
         Directory.CreateDirectory(BackupsDir);
         Directory.CreateDirectory(ScriptsDirectory);
 
-        SyncBundledScriptsIfMissing();
+        SyncBundledScripts();
         SyncBundledDocsIfMissing();
     }
 
-    private void SyncBundledScriptsIfMissing()
+    private void SyncBundledScripts()
     {
         var bundledScriptsDir = Path.Combine(AppContext.BaseDirectory, "Scripts");
-        if (!Directory.Exists(bundledScriptsDir)) return;
+        SyncBundledDirectoryWithBackup(
+            bundledScriptsDir,
+            ScriptsDirectory,
+            Path.Combine(BackupsDir, "Scripts"),
+            SearchOption.TopDirectoryOnly);
+    }
 
-        foreach (var srcFile in Directory.GetFiles(bundledScriptsDir, "*.*", SearchOption.TopDirectoryOnly))
+    public static int SyncBundledDirectoryWithBackup(
+        string sourceDir,
+        string destDir,
+        string backupsDir,
+        SearchOption searchOption = SearchOption.TopDirectoryOnly)
+    {
+        if (string.IsNullOrWhiteSpace(sourceDir) || !Directory.Exists(sourceDir))
         {
-            var destFile = Path.Combine(ScriptsDirectory, Path.GetFileName(srcFile));
+            return 0;
+        }
+
+        Directory.CreateDirectory(destDir);
+        var updatedCount = 0;
+
+        foreach (var srcFile in Directory.GetFiles(sourceDir, "*.*", searchOption))
+        {
+            var relPath = Path.GetRelativePath(sourceDir, srcFile);
+            var destFile = Path.Combine(destDir, relPath);
+            var destParent = Path.GetDirectoryName(destFile);
+            if (!string.IsNullOrWhiteSpace(destParent))
+            {
+                Directory.CreateDirectory(destParent);
+            }
+
             if (!File.Exists(destFile))
             {
                 File.Copy(srcFile, destFile, overwrite: false);
+                updatedCount++;
+                continue;
             }
+
+            if (FilesHaveIdenticalContent(srcFile, destFile))
+            {
+                continue;
+            }
+
+            Directory.CreateDirectory(backupsDir);
+            var baseName = Path.GetFileNameWithoutExtension(destFile);
+            var ext = Path.GetExtension(destFile);
+            var stamp = DateTime.UtcNow.ToString("yyyyMMdd_HHmmssfff");
+            var backupPath = Path.Combine(backupsDir, $"{baseName}_{stamp}{ext}.bak");
+            var suffix = 1;
+            while (File.Exists(backupPath))
+            {
+                backupPath = Path.Combine(backupsDir, $"{baseName}_{stamp}_{suffix++}{ext}.bak");
+            }
+
+            File.Copy(destFile, backupPath, overwrite: false);
+            File.Copy(srcFile, destFile, overwrite: true);
+            updatedCount++;
         }
+
+        return updatedCount;
+    }
+
+    private static bool FilesHaveIdenticalContent(string firstPath, string secondPath)
+    {
+        var firstInfo = new FileInfo(firstPath);
+        var secondInfo = new FileInfo(secondPath);
+        if (firstInfo.Length != secondInfo.Length)
+        {
+            return false;
+        }
+
+        using var firstStream = File.OpenRead(firstPath);
+        using var secondStream = File.OpenRead(secondPath);
+        var firstHash = SHA256.HashData(firstStream);
+        var secondHash = SHA256.HashData(secondStream);
+        return firstHash.AsSpan().SequenceEqual(secondHash);
     }
 
     private void SyncBundledDocsIfMissing()
@@ -121,6 +193,18 @@ public sealed class AppSettings
         }
     }
 
+    public static int NormalizeCopilotAgentSteps(int value)
+    {
+        return value <= 0
+            ? DefaultMaxCopilotAgentSteps
+            : Math.Clamp(value, MinCopilotAgentSteps, MaxCopilotAgentStepsLimit);
+    }
+
+    public void NormalizeCopilotSettings()
+    {
+        MaxCopilotAgentSteps = NormalizeCopilotAgentSteps(MaxCopilotAgentSteps);
+    }
+
     public AppSettings Clone()
     {
         var json = JsonSerializer.Serialize(this, JsonOptions);
@@ -140,6 +224,7 @@ public sealed class AppSettings
         {
             var defaults = new AppSettings();
             defaults.ResolveBoneMappingDefault();
+            defaults.NormalizeCopilotSettings();
             return defaults;
         }
 
@@ -148,18 +233,22 @@ public sealed class AppSettings
             var json = File.ReadAllText(target);
             var loaded = JsonSerializer.Deserialize<AppSettings>(json, JsonOptions) ?? new AppSettings();
             loaded.ResolveBoneMappingDefault();
+            loaded.NormalizeCopilotSettings();
             return loaded;
         }
         catch
         {
             var fallback = new AppSettings();
             fallback.ResolveBoneMappingDefault();
+            fallback.NormalizeCopilotSettings();
             return fallback;
         }
     }
 
     public void Save(string? filePath = null)
     {
+        NormalizeCopilotSettings();
+
         var target = filePath ?? GetDefaultSettingsFilePath();
         var dir = Path.GetDirectoryName(target);
         if (!string.IsNullOrWhiteSpace(dir))

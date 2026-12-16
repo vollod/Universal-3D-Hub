@@ -16,6 +16,8 @@ public sealed record WindowCaptureResult(
     int Width,
     int Height);
 
+public sealed record QaCapturedView(string View, string Path);
+
 /// <summary>
 /// Захват скриншота активного окна (через Win32 PrintWindow/BitBlt) в Base64 PNG
 /// без внешних NuGet-зависимостей — для VLM-инспекции интерфейса ModKit или 3D-вьюпорта.
@@ -64,6 +66,96 @@ public sealed class WindowCaptureService
             prepared,
             prepared.PixelWidth,
             prepared.PixelHeight);
+    }
+
+    public WindowCaptureResult? ComposeQaCollageFromFiles(
+        IReadOnlyList<QaCapturedView> views,
+        string? outputCollagePath = null,
+        int canvasSize = 1024)
+    {
+        var existing = views
+            .Where(v => !string.IsNullOrWhiteSpace(v.Path) && File.Exists(v.Path))
+            .Take(4)
+            .ToList();
+
+        if (existing.Count == 0)
+        {
+            return null;
+        }
+
+        var size = Math.Clamp(canvasSize, 512, 1600);
+        var cell = size / 2;
+        var visual = new DrawingVisual();
+
+        using (var dc = visual.RenderOpen())
+        {
+            dc.DrawRectangle(new SolidColorBrush(Color.FromRgb(22, 25, 34)), null, new Rect(0, 0, size, size));
+
+            for (var i = 0; i < existing.Count; i++)
+            {
+                var col = i % 2;
+                var row = i / 2;
+                var rect = new Rect(col * cell + 2, row * cell + 2, cell - 4, cell - 4);
+
+                var bmp = new BitmapImage();
+                bmp.BeginInit();
+                bmp.CacheOption = BitmapCacheOption.OnLoad;
+                bmp.UriSource = new Uri(Path.GetFullPath(existing[i].Path), UriKind.Absolute);
+                bmp.EndInit();
+                bmp.Freeze();
+
+                dc.DrawImage(bmp, rect);
+
+                try
+                {
+                    var label = existing[i].View.ToUpperInvariant();
+                    var ft = new FormattedText(
+                        label,
+                        System.Globalization.CultureInfo.InvariantCulture,
+                        FlowDirection.LeftToRight,
+                        new Typeface("Segoe UI"),
+                        14,
+                        Brushes.White,
+                        1.0);
+                    var badgeRect = new Rect(rect.X + 8, rect.Y + 8, ft.Width + 14, ft.Height + 6);
+                    dc.DrawRoundedRectangle(
+                        new SolidColorBrush(Color.FromArgb(185, 15, 23, 42)),
+                        null,
+                        badgeRect,
+                        4,
+                        4);
+                    dc.DrawText(ft, new Point(badgeRect.X + 7, badgeRect.Y + 3));
+                }
+                catch
+                {
+                    // Шрифт может быть недоступен в изолированном раннере — продолжаем без подписи
+                }
+            }
+        }
+
+        var rtb = new RenderTargetBitmap(size, size, 96, 96, PixelFormats.Pbgra32);
+        rtb.Render(visual);
+        rtb.Freeze();
+
+        using var ms = new MemoryStream();
+        var encoder = new PngBitmapEncoder();
+        encoder.Frames.Add(BitmapFrame.Create(rtb));
+        encoder.Save(ms);
+        var pngBytes = ms.ToArray();
+
+        if (!string.IsNullOrWhiteSpace(outputCollagePath))
+        {
+            var dir = Path.GetDirectoryName(outputCollagePath);
+            if (!string.IsNullOrWhiteSpace(dir)) Directory.CreateDirectory(dir);
+            File.WriteAllBytes(outputCollagePath, pngBytes);
+        }
+
+        return new WindowCaptureResult(
+            $"QA 4-ракурса ({string.Join(", ", existing.Select(e => e.View))})",
+            Convert.ToBase64String(pngBytes),
+            rtb,
+            size,
+            size);
     }
 
     private static IntPtr ResolveTargetWindowHandle(CopilotContext preferredContext, out string title)

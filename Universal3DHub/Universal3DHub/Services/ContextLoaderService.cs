@@ -181,13 +181,15 @@ public sealed class ContextLoaderService
                 sb.AppendLine("Выводи РОВНО ОДИН блок ```agent_tool за шаг, пока задача не решена:");
                 sb.AppendLine("1) Снимок сцены (активные морфы, материалы, кости, плагины, ключи): ```agent_tool\n{\"tool\":\"inspect_scene\"}\n```");
                 sb.AppendLine("2) Мгновенный поиск морфов/модификаторов НА ЗАГРУЖЕННОЙ ФИГУРЕ (используй ПЕРВЫМ при поиске морфа!): ```agent_tool\n{\"tool\":\"search_morphs\",\"query\":\"ear\"}\n```");
-                sb.AppendLine("3) Поиск .duf/.dsa в личных библиотеках DAZ (быстрый поиск пресетов): ```agent_tool\n{\"tool\":\"search_library\",\"query\":\"elf ear\"}\n```");
+                sb.AppendLine("3) Поиск .duf/.dsa в личных библиотеках DAZ по словам (с опциональными фильтрами `category`, `generation`, `gender`): ```agent_tool\n{\"tool\":\"search_library\",\"query\":\"elf ear\",\"category\":\"morph\",\"generation\":\"G8\"}\n```");
                 sb.AppendLine("4) Изменить морфы/масштаб/кости: ```agent_tool\n{\"tool\":\"set_morphs\",\"target\":\"Genesis8Female\",\"morphs\":[{\"name\":\"Scale\",\"value\":0.75}]}\n```");
                 sb.AppendLine("5) Загрузить .duf и привязать (Fit To): ```agent_tool\n{\"tool\":\"load_and_fit\",\"path\":\"...\",\"target\":\"Genesis8Female\",\"fitTo\":true}\n```");
                 sb.AppendLine("6) Поза и ключевые кадры (30 fps): ```agent_tool\n{\"tool\":\"pose_and_keyframe\",\"target\":\"Genesis8Female\",\"keyframes\":[{\"frame\":0,\"bone\":\"lForearmBend\",\"YRotate\":-45}]}\n```");
                 sb.AppendLine("7) Импорт .fbx / .bvh (Mixamo) / .obj: ```agent_tool\n{\"tool\":\"import_3d_file\",\"path\":\"D:/anim.bvh\"}\n```");
-                sb.AppendLine("8) Произвольный ES5-код (материалы, свет Iray, звук WAV, плагины): ```agent_tool\n{\"tool\":\"exec_daz\",\"code\":\"...\"}\n```");
-                sb.AppendLine("9) Передать эстафету (Blender / Max3ds / ModKit / Unreal / Unity): ```agent_tool\n{\"tool\":\"request_hub_handoff\",\"to\":\"Blender\",\"reason\":\"...\"}\n```");
+                sb.AppendLine("8) Визуальная QA-проверка 4 ракурсов (OpenGL Viewport + VLM): ```agent_tool\n{\"tool\":\"render_qa_check\",\"focus\":\"проверь посадку и позу\"}\n```");
+                sb.AppendLine("9) Геометрическая QA-валидация (полы, NaN, материалы, кости): ```agent_tool\n{\"tool\":\"validate_scene_qa\"}\n```");
+                sb.AppendLine("10) Произвольный ES5-код (материалы, свет Iray, звук WAV, плагины): ```agent_tool\n{\"tool\":\"exec_daz\",\"code\":\"...\"}\n```");
+                sb.AppendLine("11) Передать эстафету (Blender / Max3ds / ModKit / Unreal / Unity): ```agent_tool\n{\"tool\":\"request_hub_handoff\",\"to\":\"Blender\",\"reason\":\"...\"}\n```");
                 sb.AppendLine("Правила: для поиска морфов/модификаторов на фигуре используй search_morphs (мгновенно), а search_library — только для поиска .duf/.dsa файлов! Для простого поворота фигуры используй pose_and_keyframe или set_morphs за 1 шаг.");
                 break;
 
@@ -202,8 +204,10 @@ public sealed class ContextLoaderService
                 sb.AppendLine("   - Лимит весов + нормализация: ```agent_tool\n{\"tool\":\"blender_action\",\"action\":\"limit_weights_and_normalize\",\"limit\":4}\n```");
                 sb.AppendLine("   - Очистка суффиксов .001+ / UV1: action=`cleanup_bone_suffixes` или `ensure_uv1_lightmap`");
                 sb.AppendLine("   - Экспорт FBX: action=`export_modkit_fbx`, `export_ue5_fbx` или `export_unity_fbx` с `path`");
-                sb.AppendLine("3) Произвольный bpy-скрипт (аддоны, анимация, модификаторы, HDRI, VSE звук): ```agent_tool\n{\"tool\":\"exec_blender\",\"code\":\"import bpy\\n...\"}\n```");
-                sb.AppendLine("4) Запросить передачу эстафеты в Unreal / Unity / ModKit / DAZ / Max3ds: ```agent_tool\n{\"tool\":\"request_hub_handoff\",\"to\":\"Unreal\",\"reason\":\"...\"}\n```");
+                sb.AppendLine("3) Быстрый авто-рендер 4 ракурсов + VLM-проверка (Workbench): ```agent_tool\n{\"tool\":\"render_qa_check\",\"focus\":\"проверь геометрию, одежду и позу\"}\n```");
+                sb.AppendLine("4) Геометрический QA-аудит (`unmappedBones`, NaN матриц, материалы, `BVHTree` клиппинг, стопы на полу): ```agent_tool\n{\"tool\":\"validate_scene_qa\"}\n```");
+                sb.AppendLine("5) Произвольный bpy-скрипт (аддоны, анимация, модификаторы, HDRI, VSE звук): ```agent_tool\n{\"tool\":\"exec_blender\",\"code\":\"import bpy\\n...\"}\n```");
+                sb.AppendLine("6) Запросить передачу эстафеты в Unreal / Unity / ModKit / DAZ / Max3ds: ```agent_tool\n{\"tool\":\"request_hub_handoff\",\"to\":\"Unreal\",\"reason\":\"...\"}\n```");
                 break;
 
             case CopilotContext.Max3ds:

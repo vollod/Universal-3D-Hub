@@ -10,6 +10,24 @@ namespace Universal3DHub.Services;
 
 public sealed record LiveExecutionResult(bool Ok, string Output, string Error, string? DataJson = null);
 
+public sealed record SceneQaIssue(
+    string Code,
+    string Severity,
+    string ObjectName,
+    string Zone,
+    string Detail);
+
+public sealed record SceneQaReport(
+    bool Passed,
+    int IssueCount,
+    int UnmappedBones,
+    int NanMatricesCount,
+    int EmptyMaterialSlotsCount,
+    int ClippingPairCount,
+    double? MinZ,
+    double? FloorDelta,
+    IReadOnlyList<SceneQaIssue> Issues);
+
 /// <summary>
 /// Живой мост команд (Live Command Bridge) для всех 6 станций:
 /// - Blender 4.x/5.x (TCP 127.0.0.1:17346 -> Scripts/blender_live_addon.py)
@@ -19,13 +37,32 @@ public sealed record LiveExecutionResult(bool Ok, string Output, string Error, s
 /// - DAZ Studio (двусторонняя очередь %LOCALAPPDATA%\Universal3DHub\LiveBridge -> Scripts/daz_live_exec.dsa)
 /// - inZOI ModKit (аудит FBX / текстур UE5 / слотов / папки ModKitProjectsDir)
 /// </summary>
-public sealed partial class LiveBridgeService(IProcessRunner processRunner)
+public sealed partial class LiveBridgeService
 {
     private static readonly JsonSerializerOptions JsonOptions = new()
     {
         PropertyNameCaseInsensitive = true,
         WriteIndented = true
     };
+
+    private readonly IProcessRunner _processRunner;
+    private readonly DazLibraryIndexService _dazLibraryIndex;
+    private readonly string? _customDazIndexPath;
+
+    public LiveBridgeService(IProcessRunner processRunner)
+        : this(processRunner, new DazLibraryIndexService(), null)
+    {
+    }
+
+    public LiveBridgeService(
+        IProcessRunner processRunner,
+        DazLibraryIndexService dazLibraryIndex,
+        string? customDazIndexPath = null)
+    {
+        _processRunner = processRunner;
+        _dazLibraryIndex = dazLibraryIndex;
+        _customDazIndexPath = customDazIndexPath;
+    }
 
     private sealed class BridgeWireResponse
     {
@@ -91,18 +128,63 @@ public sealed partial class LiveBridgeService(IProcessRunner processRunner)
             ct);
     }
 
-    public Task<LiveExecutionResult> SearchDazLibraryAsync(string query, AppSettings settings, CancellationToken ct, int limit = 25)
+    public async Task<LiveExecutionResult> SearchDazLibraryAsync(
+        string query,
+        AppSettings settings,
+        CancellationToken ct,
+        int limit = 25,
+        string? category = null,
+        string? generation = null,
+        string? gender = null,
+        bool forceRefreshIndex = false)
     {
-        var priorityDirs = new[] { settings.DazCustomLibrary1Dir, settings.DazCustomLibrary2Dir }
-            .Where(d => !string.IsNullOrWhiteSpace(d) && Directory.Exists(d))
-            .Distinct(StringComparer.OrdinalIgnoreCase)
-            .ToArray();
+        var priorityDirs = DazLibraryIndexService.ResolveLibraryRoots(settings);
+        if (priorityDirs.Count > 0)
+        {
+            var indexResult = await _dazLibraryIndex.SearchAsync(
+                priorityDirs,
+                query,
+                new DazLibrarySearchFilter(category, generation, gender, limit),
+                _customDazIndexPath,
+                forceRefreshIndex,
+                ct).ConfigureAwait(false);
 
-        return SendDazBridgePayloadAsync(
+            if (!indexResult.IndexWasEmpty)
+            {
+                var payload = new
+                {
+                    source = "daz_library_index",
+                    query,
+                    category = DazLibraryIndexService.NormalizeCategoryFilter(category) ?? string.Empty,
+                    generation = DazLibraryIndexService.NormalizeGenerationFilter(generation) ?? string.Empty,
+                    gender = DazLibraryIndexService.NormalizeGenderFilter(gender) ?? string.Empty,
+                    indexedCount = indexResult.IndexedEntryCount,
+                    elapsedMs = indexResult.ElapsedMilliseconds,
+                    matchCount = indexResult.Matches.Count,
+                    matches = indexResult.Matches.Select(m => new
+                    {
+                        fileName = m.Entry.FileName,
+                        relativePath = m.Entry.RelativePath,
+                        fullPath = m.Entry.FullPath,
+                        libraryRoot = m.Entry.LibraryRoot,
+                        category = m.Entry.Category,
+                        generation = m.Entry.Generation,
+                        gender = m.Entry.Gender,
+                        score = m.Score
+                    })
+                };
+
+                var dataJson = JsonSerializer.Serialize(payload, JsonOptions);
+                var summary = $"Индекс DAZ ({indexResult.IndexedEntryCount} файлов, {indexResult.ElapsedMilliseconds} мс): найдено {indexResult.Matches.Count}.";
+                return new LiveExecutionResult(true, summary, string.Empty, dataJson);
+            }
+        }
+
+        return await SendDazBridgePayloadAsync(
             new { action = "search_library", query, limit, priorityDirs },
             settings,
             timeoutSeconds: 30,
-            ct);
+            ct).ConfigureAwait(false);
     }
 
     public Task<LiveExecutionResult> SearchDazMorphsAsync(string query, string target, AppSettings settings, CancellationToken ct, int limit = 40)
@@ -139,6 +221,231 @@ public sealed partial class LiveBridgeService(IProcessRunner processRunner)
             ["cmd"] = "action"
         };
         return SendTcpCommandAsync(settings.BlenderLivePort, payload, ct, timeoutMs);
+    }
+
+    public static readonly string[] DefaultQaViews = ["front", "side_r", "back", "top_3q"];
+
+    public static IReadOnlyList<QaCapturedView> BuildExpectedQaViewPaths(
+        string outputDir,
+        string prefix = "qa",
+        IReadOnlyList<string>? views = null)
+    {
+        var cleanDir = outputDir.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+        var cleanPrefix = string.IsNullOrWhiteSpace(prefix) ? "qa" : prefix.Trim();
+        var viewList = (views is { Count: > 0 } ? views : DefaultQaViews);
+
+        return viewList
+            .Where(v => !string.IsNullOrWhiteSpace(v))
+            .Select(v =>
+            {
+                var key = v.Trim().ToLowerInvariant();
+                var path = Path.Combine(cleanDir, $"{cleanPrefix}_{key}.png").Replace('\\', '/');
+                return new QaCapturedView(key, path);
+            })
+            .ToArray();
+    }
+
+    public static IReadOnlyList<QaCapturedView> ParseQaCaptureViews(string? dataJson)
+    {
+        if (string.IsNullOrWhiteSpace(dataJson))
+        {
+            return [];
+        }
+
+        try
+        {
+            using var doc = JsonDocument.Parse(dataJson);
+            var root = doc.RootElement;
+            var results = new List<QaCapturedView>();
+
+            if (root.TryGetProperty("views", out var viewsProp) && viewsProp.ValueKind == JsonValueKind.Array)
+            {
+                foreach (var item in viewsProp.EnumerateArray())
+                {
+                    var view = item.TryGetProperty("view", out var vProp) ? vProp.GetString() ?? string.Empty : string.Empty;
+                    var path = item.TryGetProperty("path", out var pProp) ? pProp.GetString() ?? string.Empty : string.Empty;
+                    if (!string.IsNullOrWhiteSpace(path))
+                    {
+                        results.Add(new QaCapturedView(string.IsNullOrWhiteSpace(view) ? "view" : view, path));
+                    }
+                }
+            }
+
+            if (results.Count == 0 && root.TryGetProperty("imagePaths", out var imgsProp) && imgsProp.ValueKind == JsonValueKind.Array)
+            {
+                var idx = 0;
+                foreach (var item in imgsProp.EnumerateArray())
+                {
+                    var path = item.GetString() ?? string.Empty;
+                    if (!string.IsNullOrWhiteSpace(path))
+                    {
+                        var label = idx < DefaultQaViews.Length ? DefaultQaViews[idx] : $"view_{idx + 1}";
+                        results.Add(new QaCapturedView(label, path));
+                    }
+                    idx++;
+                }
+            }
+
+            return results;
+        }
+        catch
+        {
+            return [];
+        }
+    }
+
+    public Task<LiveExecutionResult> CaptureBlenderQaViewsAsync(
+        AppSettings settings,
+        string outputDir,
+        string? target = null,
+        IReadOnlyList<string>? views = null,
+        string prefix = "qa",
+        CancellationToken ct = default)
+    {
+        var payload = new Dictionary<string, object?>
+        {
+            ["action"] = "render_qa_views",
+            ["outputDir"] = outputDir,
+            ["prefix"] = prefix,
+            ["views"] = views is { Count: > 0 } ? views : DefaultQaViews,
+            ["resolution"] = new[] { 512, 512 }
+        };
+        if (!string.IsNullOrWhiteSpace(target))
+        {
+            payload["target"] = target;
+        }
+        return ExecuteBlenderStructuredActionAsync(payload, settings, ct, timeoutMs: 45000);
+    }
+
+    public Task<LiveExecutionResult> CaptureDazQaViewsAsync(
+        AppSettings settings,
+        string outputDir,
+        string? target = null,
+        IReadOnlyList<string>? views = null,
+        string prefix = "qa",
+        CancellationToken ct = default)
+    {
+        var payload = new Dictionary<string, object?>
+        {
+            ["action"] = "capture_qa_views",
+            ["outputDir"] = outputDir,
+            ["prefix"] = prefix,
+            ["views"] = views is { Count: > 0 } ? views : DefaultQaViews
+        };
+        if (!string.IsNullOrWhiteSpace(target))
+        {
+            payload["target"] = target;
+        }
+        return ExecuteDazStructuredActionAsync(payload, settings, ct, timeoutSeconds: 45);
+    }
+
+    public Task<LiveExecutionResult> ValidateBlenderSceneQaAsync(
+        AppSettings settings,
+        string? target = null,
+        double floorZ = 0.0,
+        CancellationToken ct = default)
+    {
+        var payload = new Dictionary<string, object?>
+        {
+            ["action"] = "validate_scene_qa",
+            ["floorZ"] = floorZ
+        };
+        if (!string.IsNullOrWhiteSpace(target))
+        {
+            payload["target"] = target;
+        }
+        return ExecuteBlenderStructuredActionAsync(payload, settings, ct, timeoutMs: 45000);
+    }
+
+    public Task<LiveExecutionResult> ValidateDazSceneQaAsync(
+        AppSettings settings,
+        string? target = null,
+        double floorZ = 0.0,
+        CancellationToken ct = default)
+    {
+        var payload = new Dictionary<string, object?>
+        {
+            ["action"] = "validate_scene_qa",
+            ["floorZ"] = floorZ
+        };
+        if (!string.IsNullOrWhiteSpace(target))
+        {
+            payload["target"] = target;
+        }
+        return ExecuteDazStructuredActionAsync(payload, settings, ct, timeoutSeconds: 30);
+    }
+
+    public static SceneQaReport? ParseSceneQaReport(string? dataJson)
+    {
+        if (string.IsNullOrWhiteSpace(dataJson))
+        {
+            return null;
+        }
+
+        try
+        {
+            using var doc = JsonDocument.Parse(dataJson);
+            var root = doc.RootElement;
+
+            var passed = root.TryGetProperty("passed", out var pProp) && pProp.ValueKind == JsonValueKind.True;
+            var issueCount = root.TryGetProperty("issueCount", out var icProp) && icProp.TryGetInt32(out var ic) ? ic : 0;
+            var unmappedBones = root.TryGetProperty("unmappedBones", out var ubProp) && ubProp.TryGetInt32(out var ub) ? ub : 0;
+            var nanMatrices = root.TryGetProperty("nanMatricesCount", out var nmProp) && nmProp.TryGetInt32(out var nm) ? nm : 0;
+            var emptyMats = root.TryGetProperty("emptyMaterialSlotsCount", out var emProp) && emProp.TryGetInt32(out var em) ? em : 0;
+            var clippingPairs = root.TryGetProperty("clippingPairCount", out var cpProp) && cpProp.TryGetInt32(out var cp) ? cp : 0;
+            double? minZ = root.TryGetProperty("minZ", out var mzProp) && mzProp.ValueKind == JsonValueKind.Number ? mzProp.GetDouble() : null;
+            double? floorDelta = root.TryGetProperty("floorDelta", out var fdProp) && fdProp.ValueKind == JsonValueKind.Number ? fdProp.GetDouble() : null;
+
+            var issues = new List<SceneQaIssue>();
+            if (root.TryGetProperty("issues", out var issuesProp) && issuesProp.ValueKind == JsonValueKind.Array)
+            {
+                foreach (var item in issuesProp.EnumerateArray())
+                {
+                    var code = item.TryGetProperty("code", out var cProp) ? cProp.GetString() ?? string.Empty : string.Empty;
+                    var severity = item.TryGetProperty("severity", out var sProp) ? sProp.GetString() ?? "warning" : "warning";
+                    var objName = item.TryGetProperty("object", out var oProp) ? oProp.GetString() ?? string.Empty : string.Empty;
+                    var zone = item.TryGetProperty("zone", out var zProp) ? zProp.GetString() ?? string.Empty : string.Empty;
+                    var detail = item.TryGetProperty("detail", out var dProp) ? dProp.GetString() ?? string.Empty : string.Empty;
+                    issues.Add(new SceneQaIssue(code, severity, objName, zone, detail));
+                }
+            }
+
+            if (issueCount == 0 && issues.Count > 0)
+            {
+                issueCount = issues.Count;
+            }
+
+            return new SceneQaReport(
+                passed && issueCount == 0,
+                issueCount,
+                unmappedBones,
+                nanMatrices,
+                emptyMats,
+                clippingPairs,
+                minZ,
+                floorDelta,
+                issues);
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    public static string FormatSceneQaSummary(SceneQaReport report)
+    {
+        var sb = new StringBuilder();
+        sb.AppendLine($"Статус QA: {(report.Passed ? "PASS" : "FAIL")} | Замечаний: {report.IssueCount}");
+        sb.AppendLine($"Метрики: unmappedBones={report.UnmappedBones}, nanMatrices={report.NanMatricesCount}, emptyMaterials={report.EmptyMaterialSlotsCount}, clippingPairs={report.ClippingPairCount}");
+        if (report.FloorDelta.HasValue)
+        {
+            sb.AppendLine($"Контакт с полом (minZ={report.MinZ?.ToString("F3", System.Globalization.CultureInfo.InvariantCulture) ?? "-"}): delta={report.FloorDelta.Value.ToString("F3", System.Globalization.CultureInfo.InvariantCulture)} м");
+        }
+        foreach (var issue in report.Issues.Take(15))
+        {
+            sb.AppendLine($"- [{issue.Severity.ToUpperInvariant()}] ({issue.Code} / {issue.Zone}) {issue.ObjectName}: {issue.Detail}");
+        }
+        return sb.ToString().TrimEnd();
     }
 
     public Task<LiveExecutionResult> InspectMaxSceneAsync(AppSettings settings, CancellationToken ct, int maxObjects = 60)
@@ -444,7 +751,7 @@ public sealed partial class LiveBridgeService(IProcessRunner processRunner)
                 }
                 catch
                 {
-                    _ = processRunner.LaunchGuiProcess(settings.DazExePath, [dazScript], settings.WorkspaceRoot, null, out _);
+                    _ = _processRunner.LaunchGuiProcess(settings.DazExePath, [dazScript], settings.WorkspaceRoot, null, out _);
                 }
             }
             else

@@ -341,8 +341,8 @@ def align_coordinate_axes(
 
 
 def strip_blender_suffix(name: str) -> str:
-    """Убирает суффиксы Blender вроде '.001', '.002' от прикрепленных фигур DAZ (Eyelashes/Mouth/Eyes)."""
-    return re.sub(r"\.\d{3}$", "", name)
+    """Убирает суффиксы Blender вроде '.001', '.002' (и вложенные дубли) от прикрепленных фигур DAZ."""
+    return re.sub(r"(?:\.\d{3,})+$", "", name)
 
 
 def detect_daz_profile_from_armature(
@@ -445,12 +445,19 @@ def get_effective_bone_map(
     return eff
 
 
-def resolve_mapped_target(name: str, effective_map: dict[str, str]) -> str | None:
+def resolve_mapped_target(
+    name: str,
+    effective_map: dict[str, str],
+    valid_targets: set[str] | None = None,
+) -> str | None:
     if name in effective_map:
         return effective_map[name]
     base = strip_blender_suffix(name)
-    if base != name and base in effective_map:
-        return effective_map[base]
+    if base != name:
+        if base in effective_map:
+            return effective_map[base]
+        if valid_targets is not None and base in valid_targets:
+            return base
     return None
 
 
@@ -652,18 +659,19 @@ def merge_vertex_groups_on_mesh(
     if not vgroups:
         return []
 
+    valid_targets = set(effective_map.values())
     existing_names = {vg.name for vg in vgroups}
     sources_to_process = list(existing_names)
 
     for src_name in sources_to_process:
         base_name = strip_blender_suffix(src_name)
-        if (src_name in utility_bones or base_name in utility_bones) and resolve_mapped_target(src_name, effective_map) is None:
+        if (src_name in utility_bones or base_name in utility_bones) and resolve_mapped_target(src_name, effective_map, valid_targets) is None:
             vg = vgroups.get(src_name)
             if vg is not None:
                 vgroups.remove(vg)
             continue
 
-        target_name = resolve_mapped_target(src_name, effective_map)
+        target_name = resolve_mapped_target(src_name, effective_map, valid_targets)
         if not target_name or target_name == src_name:
             continue
 
@@ -699,7 +707,6 @@ def merge_vertex_groups_on_mesh(
         vgroups.remove(src_vg)
 
     # Проверяем оставшиеся немаппированные группы
-    valid_targets = set(effective_map.values())
     unmapped = [vg.name for vg in vgroups if vg.name not in valid_targets]
 
     # Ограничение влияний на вершину до max_influences (UE5 = 4) + Normalize All
@@ -791,7 +798,7 @@ def remap_armature_bones(
             edit_bones.remove(eb)
             continue
 
-        target_name = resolve_mapped_target(b_name, effective_map)
+        target_name = resolve_mapped_target(b_name, effective_map, valid_targets)
         if target_name and target_name != b_name:
             target_eb = edit_bones.get(target_name)
             if target_eb is None:
@@ -804,10 +811,10 @@ def remap_armature_bones(
         else:
             unmapped_bones.append(b_name)
 
-    # Привязываем верхние корневые кости к 'root' (для ToModKit)
+    # Привязываем верхние корневые кости к 'root' (для ToModKit) или освобождаем hip (для ToDaz)
     if direction != "ToDaz":
         root_eb = edit_bones.get("root")
-        pelvis_eb = edit_bones.get("pelvis")
+        pelvis_eb = edit_bones.get("pelvis") or edit_bones.get("hip")
         if root_eb is not None:
             for eb in list(edit_bones):
                 if eb.name != "root" and eb.parent is None:
@@ -820,6 +827,9 @@ def remap_armature_bones(
             for child in list(root_eb.children):
                 child.parent = None
             edit_bones.remove(root_eb)
+        hip_eb = edit_bones.get("hip") or edit_bones.get("pelvis")
+        if hip_eb is not None and hip_eb.parent is not None:
+            hip_eb.parent = None
 
     bpy.ops.object.mode_set(mode="OBJECT")
     return sorted(set(unmapped_bones))

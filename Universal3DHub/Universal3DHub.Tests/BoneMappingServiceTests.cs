@@ -123,4 +123,44 @@ public sealed class BoneMappingServiceTests
         Assert.Equal("hip", map["pelvis"]);
         Assert.Equal("head", map["head"]);
     }
+
+    [Theory]
+    [InlineData(SkeletonType.Genesis1Female)]
+    [InlineData(SkeletonType.Genesis1Male)]
+    [InlineData(SkeletonType.Genesis2Female)]
+    [InlineData(SkeletonType.Genesis2Male)]
+    [InlineData(SkeletonType.Genesis3Female)]
+    [InlineData(SkeletonType.Genesis3Male)]
+    [InlineData(SkeletonType.Genesis8Female)]
+    [InlineData(SkeletonType.Genesis8Male)]
+    [InlineData(SkeletonType.Genesis9)]
+    public void ResolveEffectiveBoneMap_RootHipPelvisPair_IsReversibleAcrossAllProfiles(SkeletonType dazSkeleton)
+    {
+        var service = new BoneMappingService();
+        var doc = service.LoadMapping(ResolveBoneMappingPath());
+        var settings = new AppSettings();
+
+        Assert.Equal("hip", doc.PrimaryPairs[0].Daz);
+        Assert.Equal("pelvis", doc.PrimaryPairs[0].Inzoi);
+        Assert.True(doc.Profiles.TryGetValue(dazSkeleton.ToString(), out var profile));
+        Assert.Equal("hip", profile.PrimaryPairs[0].Daz);
+        Assert.Equal("pelvis", profile.PrimaryPairs[0].Inzoi);
+        Assert.Equal("pelvis", profile.ToModKit.DirectBoneMap["hip"]);
+        Assert.Equal("pelvis", profile.ToModKit.WeightMergeRules["pelvis"].TargetBone);
+        Assert.Equal("hip", profile.ToDaz.DirectBoneMap["pelvis"]);
+        Assert.Equal(profile.ToModKit.DirectBoneMap.Count, profile.ToDaz.DirectBoneMap.Count);
+
+        foreach (var (dazBone, inzoiBone) in profile.ToModKit.DirectBoneMap)
+        {
+            Assert.True(profile.ToDaz.DirectBoneMap.TryGetValue(inzoiBone, out var reverseDaz));
+            Assert.Equal(dazBone, reverseDaz);
+        }
+
+        var toModKitMap = service.ResolveEffectiveBoneMap(doc, TransferDirection.ToModKit, settings, dazSkeleton, SkeletonType.InzoiBase);
+        var toDazMap = service.ResolveEffectiveBoneMap(doc, TransferDirection.ToDaz, settings, SkeletonType.InzoiBase, dazSkeleton);
+
+        Assert.Equal("pelvis", toModKitMap["hip"]);
+        Assert.Equal("pelvis", toModKitMap["pelvis"]);
+        Assert.Equal("hip", toDazMap["pelvis"]);
+    }
 }

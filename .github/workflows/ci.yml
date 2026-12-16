@@ -1,0 +1,59 @@
+name: Universal 3D Hub CI
+
+on:
+  push:
+    branches: [ main, master ]
+  pull_request:
+    branches: [ main, master ]
+  workflow_dispatch:
+
+jobs:
+  wpf-and-tests:
+    name: Build WPF & Run xUnit Tests (Windows)
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup .NET 9 SDK
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '9.0.x'
+
+      - name: Restore solution
+        run: dotnet restore Universal3DHub/Universal3DHub.sln
+
+      - name: Build solution (Release)
+        run: dotnet build Universal3DHub/Universal3DHub.sln -c Release --no-restore
+
+      - name: Run xUnit tests
+        run: dotnet test Universal3DHub/Universal3DHub.sln -c Release --no-build --verbosity normal
+
+  scripts-and-web-visualizer:
+    name: Validate Scripts & Web Visualizer (Ubuntu)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Check Python scripts syntax and bone_mapping.json
+        run: |
+          python -m py_compile Scripts/blender_worker.py Scripts/blender_live_bridge.py Scripts/max_worker.py Scripts/max_live_bridge.py Scripts/ue5_live_bridge.py
+          python -c "import json; d = json.load(open('bone_mapping.json', encoding='utf-8')); assert 'profiles' in d and 'targetProfiles' in d"
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: 'npm'
+
+      - name: Install dependencies, lint & build Web Visualizer
+        run: |
+          npm ci
+          npm run lint
+          npm run build

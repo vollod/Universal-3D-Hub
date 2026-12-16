@@ -1,0 +1,7 @@
+# Контекст для следующей задачи T-002
+
+Scripts/blender_live_addon.py:515-610
+Scripts/daz_live_exec.dsa:770-865
+Universal3DHub/Universal3DHub/Services/LiveBridgeService.cs:115-190
+Universal3DHub/Universal3DHub/ViewModels/AiCopilotViewModel.cs:1220-1370
+Universal3DHub/Universal3DHub.Tests/ContextLoaderAndCopilotTests.cs

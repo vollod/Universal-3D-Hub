@@ -257,6 +257,7 @@
                                 <RowDefinition Height="Auto" />
                                 <RowDefinition Height="Auto" />
                                 <RowDefinition Height="Auto" />
+                                <RowDefinition Height="Auto" />
                             </Grid.RowDefinitions>
 
                             <TextBlock Grid.Row="0" Grid.Column="0" Text="Base URL (OpenAI-compatible)" VerticalAlignment="Center" Margin="0,0,8,8" />
@@ -306,6 +307,12 @@
 
                             <TextBlock Grid.Row="10" Grid.Column="0" Text="Unity Live Bridge Port" VerticalAlignment="Center" Margin="0,0,8,8" />
                             <TextBox Grid.Row="10" Grid.Column="1" Text="{Binding EditableSettings.UnityLivePort}" Margin="0,0,0,8" />
+
+                            <TextBlock Grid.Row="11" Grid.Column="0" Text="Макс. шагов ИИ-агента (5–30)" VerticalAlignment="Center" Margin="0,0,8,8" />
+                            <TextBox Grid.Row="11" Grid.Column="1"
+                                     Text="{Binding EditableSettings.MaxCopilotAgentSteps}"
+                                     Margin="0,0,0,8"
+                                     ToolTip="Количество автономных шагов agent_tool за один запрос в Копилоте (по умолчанию 14, диапазон 5–30)." />
                         </Grid>
 
                         <CheckBox Content="Использовать agent-orchestrator-fast в интерактивном чате 3D-Копилота (быстрые шаги без 3-ролевого ожидания)"

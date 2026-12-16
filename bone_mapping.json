@@ -68,10 +68,10 @@
   },
   "primaryPairs": [
     {
-      "daz": "pelvis",
+      "daz": "hip",
       "inzoi": "pelvis",
       "category": "torso",
-      "notes": "Skin weights on pelvis; see animationRootMapping for DAZ hip <-> inZOI pelvis root motion"
+      "notes": "Root hip maps 1:1 with InzoiBase pelvis; child DAZ pelvis weights merge into pelvis"
     },
     {
       "daz": "abdomenLower",
@@ -598,7 +598,7 @@
   ],
   "toModKit": {
     "directBoneMap": {
-      "pelvis": "pelvis",
+      "hip": "pelvis",
       "abdomenLower": "spine_01",
       "abdomenUpper": "spine_03",
       "chestLower": "spine_04",
@@ -688,10 +688,10 @@
       "rSmallToe4_2": "littletoe_02_r"
     },
     "weightMergeRules": {
-      "hip": {
+      "pelvis": {
         "targetBone": "pelvis",
-        "category": "root_hip",
-        "reason": "DAZ separates hip (root) and pelvis; ModKit uses pelvis under root(0,0,0)"
+        "category": "pelvis_secondary",
+        "reason": "DAZ child pelvis weights merge into InzoiBase pelvis (canonical root hip -> pelvis in directBoneMap)"
       },
       "lMetatarsals": {
         "targetBone": "foot_l",
@@ -1486,7 +1486,7 @@
   },
   "toDaz": {
     "directBoneMap": {
-      "pelvis": "pelvis",
+      "pelvis": "hip",
       "spine_01": "abdomenLower",
       "spine_03": "abdomenUpper",
       "spine_04": "chestLower",
@@ -2979,10 +2979,10 @@
       },
       "primaryPairs": [
         {
-          "daz": "pelvis",
+          "daz": "hip",
           "inzoi": "pelvis",
           "category": "torso",
-          "notes": "Skin weights on pelvis"
+          "notes": "Root hip maps 1:1 with InzoiBase pelvis; child DAZ pelvis weights merge into pelvis"
         },
         {
           "daz": "abdomen",
@@ -3329,7 +3329,7 @@
       ],
       "toModKit": {
         "directBoneMap": {
-          "pelvis": "pelvis",
+          "hip": "pelvis",
           "abdomen": "spine_01",
           "abdomen2": "spine_03",
           "chest": "spine_05",
@@ -3389,10 +3389,10 @@
           "rBigToe": "bigtoe_01_r"
         },
         "weightMergeRules": {
-          "hip": {
+          "pelvis": {
             "targetBone": "pelvis",
-            "category": "root_hip",
-            "reason": "DAZ hip -> InzoiBase pelvis"
+            "category": "pelvis_secondary",
+            "reason": "DAZ child pelvis weights merge into InzoiBase pelvis (canonical root hip -> pelvis in directBoneMap)"
           },
           "lPectoral": {
             "targetBone": "spine_05",
@@ -3835,7 +3835,7 @@
       },
       "toDaz": {
         "directBoneMap": {
-          "pelvis": "pelvis",
+          "pelvis": "hip",
           "spine_01": "abdomen",
           "spine_03": "abdomen2",
           "spine_05": "chest",
@@ -5448,10 +5448,10 @@
       },
       "primaryPairs": [
         {
-          "daz": "pelvis",
+          "daz": "hip",
           "inzoi": "pelvis",
           "category": "torso",
-          "notes": "Skin weights on pelvis"
+          "notes": "Root hip maps 1:1 with InzoiBase pelvis; child DAZ pelvis weights merge into pelvis"
         },
         {
           "daz": "abdomen",
@@ -5798,7 +5798,7 @@
       ],
       "toModKit": {
         "directBoneMap": {
-          "pelvis": "pelvis",
+          "hip": "pelvis",
           "abdomen": "spine_01",
           "abdomen2": "spine_03",
           "chest": "spine_05",
@@ -5858,10 +5858,10 @@
           "rBigToe": "bigtoe_01_r"
         },
         "weightMergeRules": {
-          "hip": {
+          "pelvis": {
             "targetBone": "pelvis",
-            "category": "root_hip",
-            "reason": "DAZ hip -> InzoiBase pelvis"
+            "category": "pelvis_secondary",
+            "reason": "DAZ child pelvis weights merge into InzoiBase pelvis (canonical root hip -> pelvis in directBoneMap)"
           },
           "lPectoral": {
             "targetBone": "spine_05",
@@ -6304,7 +6304,7 @@
       },
       "toDaz": {
         "directBoneMap": {
-          "pelvis": "pelvis",
+          "pelvis": "hip",
           "spine_01": "abdomen",
           "spine_03": "abdomen2",
           "spine_05": "chest",
@@ -7917,10 +7917,10 @@
       },
       "primaryPairs": [
         {
-          "daz": "pelvis",
+          "daz": "hip",
           "inzoi": "pelvis",
           "category": "torso",
-          "notes": "Skin weights on pelvis"
+          "notes": "Root hip maps 1:1 with InzoiBase pelvis; child DAZ pelvis weights merge into pelvis"
         },
         {
           "daz": "abdomen",
@@ -8315,7 +8315,7 @@
       ],
       "toModKit": {
         "directBoneMap": {
-          "pelvis": "pelvis",
+          "hip": "pelvis",
           "abdomen": "spine_01",
           "abdomen2": "spine_03",
           "chest": "spine_05",
@@ -8383,10 +8383,10 @@
           "rSmallToe4": "littletoe_01_r"
         },
         "weightMergeRules": {
-          "hip": {
+          "pelvis": {
             "targetBone": "pelvis",
-            "category": "root_hip",
-            "reason": "DAZ hip -> InzoiBase pelvis"
+            "category": "pelvis_secondary",
+            "reason": "DAZ child pelvis weights merge into InzoiBase pelvis (canonical root hip -> pelvis in directBoneMap)"
           },
           "lPectoral": {
             "targetBone": "spine_05",
@@ -8829,7 +8829,7 @@
       },
       "toDaz": {
         "directBoneMap": {
-          "pelvis": "pelvis",
+          "pelvis": "hip",
           "spine_01": "abdomen",
           "spine_03": "abdomen2",
           "spine_05": "chest",
@@ -10410,10 +10410,10 @@
       },
       "primaryPairs": [
         {
-          "daz": "pelvis",
+          "daz": "hip",
           "inzoi": "pelvis",
           "category": "torso",
-          "notes": "Skin weights on pelvis"
+          "notes": "Root hip maps 1:1 with InzoiBase pelvis; child DAZ pelvis weights merge into pelvis"
         },
         {
           "daz": "abdomen",
@@ -10808,7 +10808,7 @@
       ],
       "toModKit": {
         "directBoneMap": {
-          "pelvis": "pelvis",
+          "hip": "pelvis",
           "abdomen": "spine_01",
           "abdomen2": "spine_03",
           "chest": "spine_05",
@@ -10876,10 +10876,10 @@
           "rSmallToe4": "littletoe_01_r"
         },
         "weightMergeRules": {
-          "hip": {
+          "pelvis": {
             "targetBone": "pelvis",
-            "category": "root_hip",
-            "reason": "DAZ hip -> InzoiBase pelvis"
+            "category": "pelvis_secondary",
+            "reason": "DAZ child pelvis weights merge into InzoiBase pelvis (canonical root hip -> pelvis in directBoneMap)"
           },
           "lPectoral": {
             "targetBone": "spine_05",
@@ -11322,7 +11322,7 @@
       },
       "toDaz": {
         "directBoneMap": {
-          "pelvis": "pelvis",
+          "pelvis": "hip",
           "spine_01": "abdomen",
           "spine_03": "abdomen2",
           "spine_05": "chest",
@@ -12903,10 +12903,10 @@
       },
       "primaryPairs": [
         {
-          "daz": "pelvis",
+          "daz": "hip",
           "inzoi": "pelvis",
           "category": "torso",
-          "notes": "Skin weights on pelvis; see animationRootMapping for DAZ hip <-> inZOI pelvis root motion"
+          "notes": "Root hip maps 1:1 with InzoiBase pelvis; child DAZ pelvis weights merge into pelvis"
         },
         {
           "daz": "abdomenLower",
@@ -13433,7 +13433,7 @@
       ],
       "toModKit": {
         "directBoneMap": {
-          "pelvis": "pelvis",
+          "hip": "pelvis",
           "abdomenLower": "spine_01",
           "abdomenUpper": "spine_03",
           "chestLower": "spine_04",
@@ -13523,10 +13523,10 @@
           "rSmallToe4_2": "littletoe_02_r"
         },
         "weightMergeRules": {
-          "hip": {
+          "pelvis": {
             "targetBone": "pelvis",
-            "category": "root_hip",
-            "reason": "DAZ separates hip (root) and pelvis; ModKit uses pelvis under root(0,0,0)"
+            "category": "pelvis_secondary",
+            "reason": "DAZ child pelvis weights merge into InzoiBase pelvis (canonical root hip -> pelvis in directBoneMap)"
           },
           "lMetatarsals": {
             "targetBone": "foot_l",
@@ -14326,7 +14326,7 @@
       },
       "toDaz": {
         "directBoneMap": {
-          "pelvis": "pelvis",
+          "pelvis": "hip",
           "spine_01": "abdomenLower",
           "spine_03": "abdomenUpper",
           "spine_04": "chestLower",
@@ -15819,10 +15819,10 @@
       },
       "primaryPairs": [
         {
-          "daz": "pelvis",
+          "daz": "hip",
           "inzoi": "pelvis",
           "category": "torso",
-          "notes": "Skin weights on pelvis; see animationRootMapping for DAZ hip <-> inZOI pelvis root motion"
+          "notes": "Root hip maps 1:1 with InzoiBase pelvis; child DAZ pelvis weights merge into pelvis"
         },
         {
           "daz": "abdomenLower",
@@ -16349,7 +16349,7 @@
       ],
       "toModKit": {
         "directBoneMap": {
-          "pelvis": "pelvis",
+          "hip": "pelvis",
           "abdomenLower": "spine_01",
           "abdomenUpper": "spine_03",
           "chestLower": "spine_04",
@@ -16439,10 +16439,10 @@
           "rSmallToe4_2": "littletoe_02_r"
         },
         "weightMergeRules": {
-          "hip": {
+          "pelvis": {
             "targetBone": "pelvis",
-            "category": "root_hip",
-            "reason": "DAZ separates hip (root) and pelvis; ModKit uses pelvis under root(0,0,0)"
+            "category": "pelvis_secondary",
+            "reason": "DAZ child pelvis weights merge into InzoiBase pelvis (canonical root hip -> pelvis in directBoneMap)"
           },
           "lMetatarsals": {
             "targetBone": "foot_l",
@@ -17242,7 +17242,7 @@
       },
       "toDaz": {
         "directBoneMap": {
-          "pelvis": "pelvis",
+          "pelvis": "hip",
           "spine_01": "abdomenLower",
           "spine_03": "abdomenUpper",
           "spine_04": "chestLower",
@@ -18735,10 +18735,10 @@
       },
       "primaryPairs": [
         {
-          "daz": "pelvis",
+          "daz": "hip",
           "inzoi": "pelvis",
           "category": "torso",
-          "notes": "Skin weights on pelvis; see animationRootMapping for DAZ hip <-> inZOI pelvis root motion"
+          "notes": "Root hip maps 1:1 with InzoiBase pelvis; child DAZ pelvis weights merge into pelvis"
         },
         {
           "daz": "abdomenLower",
@@ -19265,7 +19265,7 @@
       ],
       "toModKit": {
         "directBoneMap": {
-          "pelvis": "pelvis",
+          "hip": "pelvis",
           "abdomenLower": "spine_01",
           "abdomenUpper": "spine_03",
           "chestLower": "spine_04",
@@ -19355,10 +19355,10 @@
           "rSmallToe4_2": "littletoe_02_r"
         },
         "weightMergeRules": {
-          "hip": {
+          "pelvis": {
             "targetBone": "pelvis",
-            "category": "root_hip",
-            "reason": "DAZ separates hip (root) and pelvis; ModKit uses pelvis under root(0,0,0)"
+            "category": "pelvis_secondary",
+            "reason": "DAZ child pelvis weights merge into InzoiBase pelvis (canonical root hip -> pelvis in directBoneMap)"
           },
           "lMetatarsals": {
             "targetBone": "foot_l",
@@ -20153,7 +20153,7 @@
       },
       "toDaz": {
         "directBoneMap": {
-          "pelvis": "pelvis",
+          "pelvis": "hip",
           "spine_01": "abdomenLower",
           "spine_03": "abdomenUpper",
           "spine_04": "chestLower",
@@ -21646,10 +21646,10 @@
       },
       "primaryPairs": [
         {
-          "daz": "pelvis",
+          "daz": "hip",
           "inzoi": "pelvis",
           "category": "torso",
-          "notes": "Skin weights on pelvis; see animationRootMapping for DAZ hip <-> inZOI pelvis root motion"
+          "notes": "Root hip maps 1:1 with InzoiBase pelvis; child DAZ pelvis weights merge into pelvis"
         },
         {
           "daz": "abdomenLower",
@@ -22176,7 +22176,7 @@
       ],
       "toModKit": {
         "directBoneMap": {
-          "pelvis": "pelvis",
+          "hip": "pelvis",
           "abdomenLower": "spine_01",
           "abdomenUpper": "spine_03",
           "chestLower": "spine_04",
@@ -22266,10 +22266,10 @@
           "rSmallToe4_2": "littletoe_02_r"
         },
         "weightMergeRules": {
-          "hip": {
+          "pelvis": {
             "targetBone": "pelvis",
-            "category": "root_hip",
-            "reason": "DAZ separates hip (root) and pelvis; ModKit uses pelvis under root(0,0,0)"
+            "category": "pelvis_secondary",
+            "reason": "DAZ child pelvis weights merge into InzoiBase pelvis (canonical root hip -> pelvis in directBoneMap)"
           },
           "lMetatarsals": {
             "targetBone": "foot_l",
@@ -23064,7 +23064,7 @@
       },
       "toDaz": {
         "directBoneMap": {
-          "pelvis": "pelvis",
+          "pelvis": "hip",
           "spine_01": "abdomenLower",
           "spine_03": "abdomenUpper",
           "spine_04": "chestLower",
@@ -24557,10 +24557,10 @@
       },
       "primaryPairs": [
         {
-          "daz": "pelvis",
+          "daz": "hip",
           "inzoi": "pelvis",
           "category": "torso",
-          "notes": "Skin weights on pelvis"
+          "notes": "Root hip maps 1:1 with InzoiBase pelvis; child DAZ pelvis weights merge into pelvis"
         },
         {
           "daz": "spine1",
@@ -25123,7 +25123,7 @@
       ],
       "toModKit": {
         "directBoneMap": {
-          "pelvis": "pelvis",
+          "hip": "pelvis",
           "spine1": "spine_01",
           "spine2": "spine_03",
           "spine3": "spine_04",
@@ -25219,10 +25219,10 @@
           "r_pinkytoe2": "littletoe_02_r"
         },
         "weightMergeRules": {
-          "hip": {
+          "pelvis": {
             "targetBone": "pelvis",
-            "category": "root_hip",
-            "reason": "DAZ G9 hip -> InzoiBase pelvis"
+            "category": "pelvis_secondary",
+            "reason": "DAZ child pelvis weights merge into InzoiBase pelvis (canonical root hip -> pelvis in directBoneMap)"
           },
           "l_metatarsal": {
             "targetBone": "foot_l",
@@ -25878,7 +25878,7 @@
       },
       "toDaz": {
         "directBoneMap": {
-          "pelvis": "pelvis",
+          "pelvis": "hip",
           "spine_01": "spine1",
           "spine_03": "spine2",
           "spine_04": "spine3",

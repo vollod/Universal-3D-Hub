@@ -18,6 +18,7 @@ const GROUP_LABELS: Record<ProjectFileEntry['group'] | 'all', string> = {
   wpf: 'C# WPF (.NET 9)',
   scripts: 'Скрипты и Live-мосты',
   docs: 'База знаний (Docs)',
+  handoff: 'Передача и тесты (handoff/tools)',
   config: 'Конфигурация',
   src: 'Код веб-приложения',
   assets: 'Исходные спеки (assets)',
@@ -192,7 +193,7 @@ export function ProjectFilesPanel({ files }: ProjectFilesPanelProps) {
             </div>
 
             <div className="flex flex-wrap gap-1">
-              {(['all', 'wpf', 'scripts', 'docs', 'stage1', 'src', 'config', 'assets'] as const).map(
+              {(['all', 'wpf', 'scripts', 'docs', 'handoff', 'stage1', 'src', 'config', 'assets'] as const).map(
                 (g) => (
                   <button
                     key={g}

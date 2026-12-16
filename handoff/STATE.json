@@ -1,10 +1,10 @@
 {
   "schema": 1,
-  "task": "T-001",
-  "turn": "gemini",
-  "base": "e1db4e042da4980a80b083432725d7ef2481818d",
+  "task": "T-004",
+  "turn": "agent",
+  "base": "9064fe7",
   "round": 1,
   "bounces": 0,
-  "updated": "2026-12-16T07:30:00+03:00",
-  "comment": "turn=gemini: слово за Gemini. Меняет только Агент, вместе с коммитом."
+  "updated": "2026-12-16T03:40:00-08:00",
+  "comment": "T-002 verified on Windows (48/48 PASS). T-003 (validate_scene_qa in Blender/DAZ + SceneQaReport + tests) implemented (awaiting Windows verify.ps1). Next task: T-004 (structured JSON recipes for deterministic Copilot operations)."
 }
