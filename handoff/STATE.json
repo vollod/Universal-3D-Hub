@@ -1,0 +1,10 @@
+{
+  "schema": 1,
+  "task": "T-001",
+  "turn": "gemini",
+  "base": "e1db4e042da4980a80b083432725d7ef2481818d",
+  "round": 1,
+  "bounces": 0,
+  "updated": "2026-12-16T07:30:00+03:00",
+  "comment": "turn=gemini: слово за Gemini. Меняет только Агент, вместе с коммитом."
+}

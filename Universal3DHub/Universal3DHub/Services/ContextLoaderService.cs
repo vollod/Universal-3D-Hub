@@ -16,6 +16,14 @@ public sealed class ContextLoaderService
     private readonly Dictionary<string, string> _docsCache = new(StringComparer.OrdinalIgnoreCase);
     private readonly List<LoadedKnowledgeDoc> _loadedMeta = [];
 
+    // Без UnsafeRelaxedJsonEscaping кириллица уходит в промпт как \u0412\u0435..., модель читает хуже,
+    // а токенов на русском тексте тратится примерно втрое больше.
+    private static readonly JsonSerializerOptions PromptJsonOptions = new()
+    {
+        WriteIndented = true,
+        Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping
+    };
+
     public IReadOnlyList<LoadedKnowledgeDoc> LoadedDocuments => _loadedMeta;
 
     public string DocsSummaryText => _loadedMeta.Count == 0
@@ -119,7 +127,7 @@ public sealed class ContextLoaderService
         {
             sb.AppendLine();
             sb.AppendLine("=== ОБЩАЯ ТВОРЧЕСКАЯ ПАМЯТЬ ПРОЕКТА (CREATIVE CONTEXT) ===");
-            sb.AppendLine(JsonSerializer.Serialize(activeManifest.CreativeContext, new JsonSerializerOptions { WriteIndented = true }));
+            sb.AppendLine(JsonSerializer.Serialize(activeManifest.CreativeContext, PromptJsonOptions));
         }
 
         if (!string.IsNullOrWhiteSpace(latestSceneSnapshot))
@@ -145,7 +153,7 @@ public sealed class ContextLoaderService
                 activeManifest.FbxFilePath,
                 activeManifest.MaterialSlots,
                 activeManifest.UnmappedBones
-            }, new JsonSerializerOptions { WriteIndented = true }));
+            }, PromptJsonOptions));
         }
 
         sb.AppendLine();

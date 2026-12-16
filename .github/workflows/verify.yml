@@ -1,0 +1,33 @@
+name: verify
+
+# Единственный арбитр в схеме «два ИИ по очереди».
+# Красный значок означает, что патч применять нельзя.
+# Содержание проверки — в tools/verify.ps1 (то же самое, что локально).
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: verify-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-test:
+    runs-on: windows-latest
+    timeout-minutes: 20
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup .NET 9
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '9.0.x'
+
+      - name: Verify
+        shell: pwsh
+        run: pwsh -NoProfile -File tools/verify.ps1

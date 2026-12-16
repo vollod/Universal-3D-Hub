@@ -1,0 +1,5 @@
+# Что положить в контекст. Формат: путь  или  путь:СТАРТ-КОНЕЦ (строки с 1).
+# Держите список коротким: 15–30k токенов работают лучше, чем 300k.
+
+Universal3DHub/Universal3DHub/Services/ExampleService.cs
+Universal3DHub/Universal3DHub.Tests/ExampleServiceTests.cs
