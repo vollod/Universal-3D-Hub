@@ -27,11 +27,30 @@ export default defineConfig(() => {
           }
         },
       },
+      {
+        name: 'env-example-virtual',
+        resolveId(id: string): string | undefined {
+          if (id === 'virtual:env-example') {
+            return '\0virtual:env-example';
+          }
+          return undefined;
+        },
+        load(id: string): string | undefined {
+          if (id === '\0virtual:env-example') {
+            const envExamplePath = path.resolve(__dirname, '.env.example');
+            const text = fs.existsSync(envExamplePath)
+              ? fs.readFileSync(envExamplePath, 'utf-8')
+              : '';
+            return `export default ${JSON.stringify(text)};`;
+          }
+          return undefined;
+        },
+      },
     ],
     // Pre-bundle pre-installed React hook libraries at boot so lazy discovery
     // with HMR disabled cannot split React across mismatched .vite/deps hashes.
     optimizeDeps: {
-      include: ['react', 'react-dom', 'react-dom/client', 'lucide-react'],
+      include: ['react', 'react-dom', 'react-dom/client', 'lucide-react', 'jszip'],
     },
     resolve: {
       dedupe: ['react', 'react-dom'],
@@ -40,6 +59,9 @@ export default defineConfig(() => {
       },
     },
     server: {
+      host: '0.0.0.0',
+      port: 3000,
+      allowedHosts: true as const,
       // HMR is disabled in AI Studio via DISABLE_HMR env var.
       // Do not modify—file watching is disabled to prevent flickering during agent edits.
       hmr: process.env.DISABLE_HMR !== 'true',

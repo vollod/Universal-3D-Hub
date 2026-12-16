@@ -218,10 +218,32 @@ public sealed partial class LiveBridgeService
             ct).ConfigureAwait(false);
     }
 
-    public Task<LiveExecutionResult> SearchDazMorphsAsync(string query, string target, AppSettings settings, CancellationToken ct, int limit = 40)
+    public Task<LiveExecutionResult> SearchDazMorphsAsync(
+        string query,
+        string target,
+        AppSettings settings,
+        CancellationToken ct,
+        int limit = 40,
+        string? category = null,
+        bool activeOnly = false)
     {
         return SendDazBridgePayloadAsync(
-            new { action = "search_morphs", query, target, limit },
+            new { action = "search_morphs", query, target, limit, category = category ?? string.Empty, activeOnly },
+            settings,
+            timeoutSeconds: 20,
+            ct);
+    }
+
+    public Task<LiveExecutionResult> GetDazActiveMorphsAsync(
+        string target,
+        AppSettings settings,
+        CancellationToken ct,
+        int limit = 80,
+        string? category = null,
+        string? query = null)
+    {
+        return SendDazBridgePayloadAsync(
+            new { action = "get_active_morphs", target, query = query ?? string.Empty, limit, category = category ?? string.Empty, activeOnly = true },
             settings,
             timeoutSeconds: 20,
             ct);
@@ -234,6 +256,129 @@ public sealed partial class LiveBridgeService
         int timeoutSeconds = 60)
     {
         return SendDazBridgePayloadAsync(actionPayload, settings, timeoutSeconds, ct);
+    }
+
+    public static Dictionary<string, object?> BuildDazWardrobePayload(
+        string subAction,
+        IReadOnlyDictionary<string, object?>? parameters = null)
+    {
+        var payload = parameters is null
+            ? new Dictionary<string, object?>(StringComparer.OrdinalIgnoreCase)
+            : new Dictionary<string, object?>(parameters, StringComparer.OrdinalIgnoreCase);
+
+        payload.Remove("tool");
+        payload["action"] = "wardrobe_action";
+        if (!string.IsNullOrWhiteSpace(subAction))
+        {
+            payload["subAction"] = subAction.Trim();
+        }
+        else if (!payload.ContainsKey("subAction") && !payload.ContainsKey("operation") && !payload.ContainsKey("mode"))
+        {
+            payload["subAction"] = "list_attached_items";
+        }
+
+        return payload;
+    }
+
+    public Task<LiveExecutionResult> ExecuteDazWardrobeActionAsync(
+        string subAction,
+        AppSettings settings,
+        IReadOnlyDictionary<string, object?>? parameters = null,
+        CancellationToken ct = default,
+        int timeoutSeconds = 60)
+    {
+        var payload = BuildDazWardrobePayload(subAction, parameters);
+        return SendDazBridgePayloadAsync(payload, settings, timeoutSeconds, ct);
+    }
+
+    public static Dictionary<string, object?> BuildBlenderFitLayersPayload(
+        IReadOnlyDictionary<string, object?>? parameters = null)
+    {
+        var payload = parameters is null
+            ? new Dictionary<string, object?>(StringComparer.OrdinalIgnoreCase)
+            : new Dictionary<string, object?>(parameters, StringComparer.OrdinalIgnoreCase);
+
+        payload.Remove("tool");
+        var subAction = payload.GetValueOrDefault("subAction")?.ToString()?.Trim();
+        if (string.Equals(subAction, "rigid_bone_attach", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(subAction, "attach_rigid_to_bone", StringComparison.OrdinalIgnoreCase))
+        {
+            payload["action"] = "rigid_bone_attach";
+        }
+        else
+        {
+            payload["action"] = "fit_clothing_layers";
+        }
+
+        return payload;
+    }
+
+    public static Dictionary<string, object?> BuildBlenderRigidBoneAttachPayload(
+        IReadOnlyDictionary<string, object?>? parameters = null)
+    {
+        var payload = parameters is null
+            ? new Dictionary<string, object?>(StringComparer.OrdinalIgnoreCase)
+            : new Dictionary<string, object?>(parameters, StringComparer.OrdinalIgnoreCase);
+
+        payload.Remove("tool");
+        payload["action"] = "rigid_bone_attach";
+        return payload;
+    }
+
+    public Task<LiveExecutionResult> ExecuteBlenderFitLayersAsync(
+        AppSettings settings,
+        IReadOnlyDictionary<string, object?>? parameters = null,
+        CancellationToken ct = default,
+        int timeoutMs = 120000,
+        BlenderHeadlessContext? headlessContext = null)
+    {
+        var payload = BuildBlenderFitLayersPayload(parameters);
+        return ExecuteBlenderStructuredActionAsync(payload, settings, ct, timeoutMs, headlessContext);
+    }
+
+    public Task<LiveExecutionResult> ExecuteBlenderRigidBoneAttachAsync(
+        AppSettings settings,
+        IReadOnlyDictionary<string, object?>? parameters = null,
+        CancellationToken ct = default,
+        int timeoutMs = 60000,
+        BlenderHeadlessContext? headlessContext = null)
+    {
+        var payload = BuildBlenderRigidBoneAttachPayload(parameters);
+        return ExecuteBlenderStructuredActionAsync(payload, settings, ct, timeoutMs, headlessContext);
+    }
+
+    public static Dictionary<string, object?> BuildBlenderMaterialSwapPayload(
+        IReadOnlyDictionary<string, object?>? parameters = null,
+        string? jobDir = null)
+    {
+        var payload = parameters is null
+            ? new Dictionary<string, object?>(StringComparer.OrdinalIgnoreCase)
+            : new Dictionary<string, object?>(parameters, StringComparer.OrdinalIgnoreCase);
+
+        payload.Remove("tool");
+        payload["action"] = "material_texture_swap";
+
+        if (!string.IsNullOrWhiteSpace(jobDir)
+            && !payload.ContainsKey("jobDir")
+            && !payload.ContainsKey("taskDir")
+            && !payload.ContainsKey("materialsSpecPath"))
+        {
+            payload["jobDir"] = jobDir.Trim();
+        }
+
+        return payload;
+    }
+
+    public Task<LiveExecutionResult> ExecuteBlenderMaterialSwapAsync(
+        AppSettings settings,
+        IReadOnlyDictionary<string, object?>? parameters = null,
+        string? jobDir = null,
+        CancellationToken ct = default,
+        int timeoutMs = 60000,
+        BlenderHeadlessContext? headlessContext = null)
+    {
+        var payload = BuildBlenderMaterialSwapPayload(parameters, jobDir);
+        return ExecuteBlenderStructuredActionAsync(payload, settings, ct, timeoutMs, headlessContext);
     }
 
     public Task<LiveExecutionResult> InspectBlenderSceneAsync(

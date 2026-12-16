@@ -16,6 +16,13 @@
   bsdf.inputs["Roughness"].default_value = 0.45
   bsdf.inputs["Specular IOR Level"].default_value = 0.5
   ```
+* **Быстрая замена материала/цвета/PBR-карт (`material_texture_swap` с Undo и обновлением `materials_spec.json`):**
+  * Фильтры цели: `target` (имя/маска объекта), `targetCategory` (`body`/`clothing`/`shoes`/`jewelry`/`furniture`), `slotPattern` (`*skin*`, `*leather*`, `*sofa*`) или `slotIndex`.
+  * Пресеты `preset`: `skin`, `silk`, `denim`, `gold`, `silver`, `chrome`, `wood`, `fabric`, `glass`, `leather`.
+  * Карты текстур: `diffusePath` (`sRGB`), `roughnessPath`, `metallicPath`, `normalPath`, `aoPath` (автоматически выставляется `Non-Color`, UV не сбиваются):
+  ```agent_tool
+  {"tool":"material_texture_swap","targetCategory":"shoes","slotPattern":"*leather*","preset":"leather","baseColor":"#3B1E1A","normalPath":"D:/Tex/Leather_N.png"}
+  ```
 
 ## 2. DAZ Studio (Iray / PBR Поверхности `.dsa`)
 * Пресеты материалов (`.duf`) загружаются через `App.getContentMgr().openFile(path, true)` на выделенную фигуру.

@@ -1,6 +1,8 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Check, Copy, Download, FileArchive, FileCode2, Search } from 'lucide-react';
 import {
+  CURRENT_PROJECT_TASK,
+  DEFAULT_GITHUB_ARCHIVE_NAME,
   downloadGitHubRepoZip,
   downloadProjectZip,
   downloadSingleProjectFile,
@@ -35,6 +37,7 @@ export function ProjectFilesPanel({ files }: ProjectFilesPanelProps) {
   const [previewError, setPreviewError] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
   const [zipLoading, setZipLoading] = useState(false);
+  const [zipError, setZipError] = useState<string | null>(null);
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -84,8 +87,11 @@ export function ProjectFilesPanel({ files }: ProjectFilesPanelProps) {
 
   const handleDownloadZip = async (subset: ProjectFileEntry[], archiveName: string) => {
     setZipLoading(true);
+    setZipError(null);
     try {
       await downloadProjectZip(subset, archiveName);
+    } catch (err) {
+      setZipError(err instanceof Error ? err.message : 'Ошибка сборки ZIP-архива');
     } finally {
       setZipLoading(false);
     }
@@ -93,8 +99,11 @@ export function ProjectFilesPanel({ files }: ProjectFilesPanelProps) {
 
   const handleDownloadGitHubZip = async () => {
     setZipLoading(true);
+    setZipError(null);
     try {
-      await downloadGitHubRepoZip(files, 'Universal3DHub-GitHub.zip');
+      await downloadGitHubRepoZip(files, DEFAULT_GITHUB_ARCHIVE_NAME);
+    } catch (err) {
+      setZipError(err instanceof Error ? err.message : 'Ошибка сборки ZIP-архива');
     } finally {
       setZipLoading(false);
     }
@@ -172,10 +181,16 @@ export function ProjectFilesPanel({ files }: ProjectFilesPanelProps) {
             className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-white bg-blue-600 rounded-md hover:bg-blue-700 disabled:opacity-50 transition-colors whitespace-nowrap shrink-0"
           >
             <Download className="w-3.5 h-3.5" />
-            {zipLoading ? 'Сборка архива…' : 'Репозиторий для GitHub (.zip)'}
+            {zipLoading ? 'Сборка архива…' : `Репозиторий ${CURRENT_PROJECT_TASK} (.zip)`}
           </button>
         </div>
       </div>
+
+      {zipError && (
+        <div className="px-5 py-2.5 bg-red-50 border-b border-red-200 text-xs text-red-700">
+          Ошибка сборки архива: {zipError}
+        </div>
+      )}
 
       <div className="grid grid-cols-1 lg:grid-cols-12 divide-y lg:divide-y-0 lg:divide-x divide-slate-200">
         {/* Left file tree */}

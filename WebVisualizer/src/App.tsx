@@ -16,7 +16,12 @@ import { ProjectFilesPanel } from './components/ProjectFilesPanel';
 import { SkeletonVisualizer } from './components/SkeletonVisualizer';
 import { SpecViewer } from './components/SpecViewer';
 import type { BoneMappingData, PrimaryPair, RawSkeletonSpec, TargetSkeletonProfile } from './types/mapping';
-import { downloadGitHubRepoZip, getProjectFiles } from './utils/projectFiles';
+import {
+  CURRENT_PROJECT_TASK,
+  DEFAULT_GITHUB_ARCHIVE_NAME,
+  downloadGitHubRepoZip,
+  getProjectFiles,
+} from './utils/projectFiles';
 
 type ActiveTab =
   | 'overview'
@@ -70,6 +75,7 @@ export default function App() {
     activeProfile.primaryPairs[11] ?? activeProfile.primaryPairs[0] ?? null
   );
   const [zipLoading, setZipLoading] = useState(false);
+  const [zipError, setZipError] = useState<string | null>(null);
 
   const projectFiles = useMemo(() => getProjectFiles(), []);
 
@@ -162,8 +168,13 @@ export default function App() {
 
   const handleDownloadFullZip = async () => {
     setZipLoading(true);
+    setZipError(null);
     try {
-      await downloadGitHubRepoZip(projectFiles, 'Universal3DHub-GitHub.zip');
+      await downloadGitHubRepoZip(projectFiles, DEFAULT_GITHUB_ARCHIVE_NAME);
+    } catch (err) {
+      setZipError(
+        err instanceof Error ? err.message : 'Не удалось собрать ZIP-архив.'
+      );
     } finally {
       setZipLoading(false);
     }
@@ -289,12 +300,17 @@ export default function App() {
               className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-white bg-blue-600 rounded-md hover:bg-blue-700 disabled:opacity-50 transition-colors whitespace-nowrap shrink-0"
             >
               <Download className="w-3.5 h-3.5" />
-              {zipLoading ? 'Сборка .zip…' : 'Скачать для GitHub (.zip)'}
+              {zipLoading ? 'Сборка .zip…' : `Скачать ${CURRENT_PROJECT_TASK} (.zip)`}
             </button>
           </div>
         </header>
 
         <main className="p-6 space-y-6 max-w-[1280px] w-full">
+          {zipError && (
+            <div className="bg-red-50 border border-red-200 rounded-lg px-4 py-3 text-xs text-red-700">
+              Ошибка сборки архива: {zipError}
+            </div>
+          )}
           {/* Summary metrics strip */}
           <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
             <div className="bg-white border border-slate-200 rounded-lg p-4">

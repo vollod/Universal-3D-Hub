@@ -1,0 +1,12 @@
+Scripts/blender_live_addon.py
+Universal3DHub/Universal3DHub/Services/LiveBridgeService.cs
+Universal3DHub/Universal3DHub/Services/PipelineRecipeService.cs
+Universal3DHub/Universal3DHub/ViewModels/AiCopilotViewModel.cs
+Universal3DHub/Universal3DHub/Services/ContextLoaderService.cs
+Docs/skills/creative_materials_nodes.md
+Universal3DHub/Universal3DHub.Tests/BlenderMaterialSwapTests.cs
+handoff/STATE.json
+handoff/ROADMAP.md
+handoff/KNOWN-ISSUES.md
+handoff/tasks/T-015a/brief.md
+handoff/tasks/T-015a/files.txt

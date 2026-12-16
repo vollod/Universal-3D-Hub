@@ -1,0 +1,12 @@
+Scripts/blender_live_addon.py
+Universal3DHub/Universal3DHub/Services/LiveBridgeService.cs
+Universal3DHub/Universal3DHub/Services/PipelineRecipeService.cs
+Universal3DHub/Universal3DHub/ViewModels/AiCopilotViewModel.cs
+Universal3DHub/Universal3DHub/Services/ContextLoaderService.cs
+Docs/skills/daz_cross_gen_clothing.md
+Universal3DHub/Universal3DHub.Tests/BlenderLayeredClothingTests.cs
+handoff/STATE.json
+handoff/ROADMAP.md
+handoff/KNOWN-ISSUES.md
+handoff/tasks/T-014b/brief.md
+handoff/tasks/T-014b/files.txt

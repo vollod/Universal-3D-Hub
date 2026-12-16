@@ -956,9 +956,21 @@ public static class PipelineRecipeService
         var sourceGeneration = GetString(root, paramsObj, "sourceGeneration");
         var targetGeneration = GetString(root, paramsObj, "targetGeneration");
 
+        var layeredRequested = TryParseFitClothingLayers(root, paramsObj, out var layersList, errors);
+        if (errors.Count > 0)
+        {
+            return;
+        }
+
         if (station == NodeType.DAZ)
         {
-            if (crossGenRequested)
+            if (layeredRequested)
+            {
+                warnings.Add(
+                    "Послойная подгонка одежды и жёсткое крепление украшений (`fit_clothing_layers` / `rigid_bone_attach`) выполняются в Blender headless. " +
+                    "Для DAZ используется только базовый `load_and_fit` (или `wardrobe_action`); для послойного стека укажите `station: \"blender\"` или передайте эстафету в Blender.");
+            }
+            else if (crossGenRequested)
             {
                 warnings.Add(
                     "Кросс-поколенческая посадка одежды (Shrinkwrap + перенос весов + Corrective Smooth) выполняется в Blender headless (`fit_clothing_cross_gen`). " +
@@ -984,9 +996,9 @@ public static class PipelineRecipeService
             return;
         }
 
-        if (!crossGenRequested && string.IsNullOrWhiteSpace(path) && string.IsNullOrWhiteSpace(itemName) && itemsList.Count == 0)
+        if (!crossGenRequested && !layeredRequested && string.IsNullOrWhiteSpace(path) && string.IsNullOrWhiteSpace(itemName) && itemsList.Count == 0)
         {
-            errors.Add("Для Blender в рецепте fit_clothing укажите path (FBX) или itemName (имя меша одежды в сцене).");
+            errors.Add("Для Blender в рецепте fit_clothing укажите path (FBX), itemName или layers (стек слоёв).");
             return;
         }
 
@@ -1003,9 +1015,54 @@ public static class PipelineRecipeService
                 }));
         }
 
+        var bodyName = !string.IsNullOrWhiteSpace(bodyTarget) ? bodyTarget.Trim() : resolvedTarget;
+
+        if (layeredRequested)
+        {
+            var layersPayload = new Dictionary<string, object?>(StringComparer.OrdinalIgnoreCase)
+            {
+                ["action"] = "fit_clothing_layers",
+                ["target"] = bodyName,
+                ["bodyTarget"] = bodyName,
+                ["shrinkwrap"] = shrinkwrap,
+                ["wrapMode"] = wrapMode,
+                ["transferWeights"] = transferWeights,
+                ["clearExistingWeights"] = clearExistingWeights,
+                ["limitWeights"] = limitWeights,
+                ["correctiveSmooth"] = correctiveSmooth,
+                ["smoothFactor"] = smoothFactor,
+                ["smoothIterations"] = smoothIterations,
+                ["keepCorrectiveSmoothModifier"] = keepCorrectiveSmoothModifier,
+                ["validateQa"] = false
+            };
+
+            if (layersList.Count > 0)
+            {
+                layersPayload["layers"] = layersList;
+            }
+            else if (itemsList.Count > 0)
+            {
+                layersPayload["items"] = itemsList;
+            }
+            else if (!string.IsNullOrWhiteSpace(itemName))
+            {
+                layersPayload["itemName"] = itemName.Trim();
+            }
+
+            if (shrinkwrapOffset.HasValue)
+            {
+                layersPayload["shrinkwrapOffset"] = shrinkwrapOffset.Value;
+            }
+
+            steps.Add(new CompiledRecipeStep(
+                NodeType.Blender,
+                "fit_clothing_layers",
+                layersPayload));
+            return;
+        }
+
         if (crossGenRequested)
         {
-            var bodyName = !string.IsNullOrWhiteSpace(bodyTarget) ? bodyTarget.Trim() : resolvedTarget;
             var crossGenPayload = new Dictionary<string, object?>(StringComparer.OrdinalIgnoreCase)
             {
                 ["action"] = "fit_clothing_cross_gen",
@@ -1080,6 +1137,177 @@ public static class PipelineRecipeService
                 ["limit"] = limitWeights,
                 ["target"] = meshTarget
             }));
+    }
+
+    private static bool TryParseFitClothingLayers(
+        JsonElement root,
+        JsonElement paramsObj,
+        out List<Dictionary<string, object?>> parsedLayers,
+        List<string> errors)
+    {
+        parsedLayers = [];
+        var hasLayersProp = TryGetProperty(root, paramsObj, "layers", out var layersEl);
+        var explicitLayeredFlag = GetBool(root, paramsObj, "layered", defaultValue: false)
+            || GetBool(root, paramsObj, "fitLayers", defaultValue: false)
+            || GetBool(root, paramsObj, "autoDiscoverLayers", defaultValue: false);
+
+        if (!hasLayersProp)
+        {
+            return explicitLayeredFlag;
+        }
+
+        if (layersEl.ValueKind != JsonValueKind.Array)
+        {
+            errors.Add("Параметр layers в fit_clothing должен быть массивом строк или объектов описания слоёв.");
+            return false;
+        }
+
+        var idx = 0;
+        foreach (var item in layersEl.EnumerateArray())
+        {
+            if (item.ValueKind == JsonValueKind.String)
+            {
+                var name = item.GetString()?.Trim();
+                if (string.IsNullOrWhiteSpace(name))
+                {
+                    errors.Add($"layers[{idx}] должен быть непустой строкой (имя меша).");
+                    return false;
+                }
+
+                parsedLayers.Add(new Dictionary<string, object?>(StringComparer.OrdinalIgnoreCase)
+                {
+                    ["name"] = name
+                });
+                idx++;
+                continue;
+            }
+
+            if (item.ValueKind != JsonValueKind.Object)
+            {
+                errors.Add($"layers[{idx}] должен быть строкой или JSON-объектом.");
+                return false;
+            }
+
+            var nameVal = GetStringFromObj(item, "name")
+                ?? GetStringFromObj(item, "itemName")
+                ?? GetStringFromObj(item, "object")
+                ?? GetStringFromObj(item, "mesh");
+            if (string.IsNullOrWhiteSpace(nameVal))
+            {
+                errors.Add($"layers[{idx}] должен содержать непустое поле name (или itemName/object).");
+                return false;
+            }
+
+            var layerDict = new Dictionary<string, object?>(StringComparer.OrdinalIgnoreCase)
+            {
+                ["name"] = nameVal.Trim()
+            };
+
+            var layerCategory = GetStringFromObj(item, "layer") ?? GetStringFromObj(item, "category");
+            if (!string.IsNullOrWhiteSpace(layerCategory))
+            {
+                layerDict["layer"] = layerCategory.Trim();
+            }
+
+            if (item.TryGetProperty("offset", out var offEl) || item.TryGetProperty("shrinkwrapOffset", out offEl))
+            {
+                if (!TryParseBoundedNumber(offEl, $"fit_clothing.layers[{idx}].offset", 0.0, 5.0, out var parsedOff, out var offErr))
+                {
+                    errors.Add(offErr);
+                    return false;
+                }
+
+                layerDict["offset"] = parsedOff;
+            }
+
+            var modeVal = GetStringFromObj(item, "mode");
+            if (!string.IsNullOrWhiteSpace(modeVal))
+            {
+                var normMode = NormalizeToken(modeVal);
+                if (normMode is not ("auto" or "shrinkwrap" or "rigid" or "rigidboneattach"))
+                {
+                    errors.Add($"Недопустимый mode='{modeVal}' в layers[{idx}]. Допустимы: auto, shrinkwrap, rigid.");
+                    return false;
+                }
+
+                layerDict["mode"] = normMode == "rigidboneattach" ? "rigid" : normMode;
+            }
+
+            var boneVal = GetStringFromObj(item, "bone") ?? GetStringFromObj(item, "attachToBone");
+            if (!string.IsNullOrWhiteSpace(boneVal))
+            {
+                layerDict["bone"] = boneVal.Trim();
+            }
+
+            var attachMode = GetStringFromObj(item, "attachMode");
+            if (!string.IsNullOrWhiteSpace(attachMode))
+            {
+                layerDict["attachMode"] = attachMode.Trim();
+            }
+
+            var wrapRaw = GetStringFromObj(item, "wrapMode");
+            if (!string.IsNullOrWhiteSpace(wrapRaw))
+            {
+                var normWrap = NormalizeWrapMode(wrapRaw);
+                if (normWrap is null)
+                {
+                    errors.Add($"Недопустимый wrapMode='{wrapRaw}' в layers[{idx}]. Допустимы: OUTSIDE_SURFACE, ON_SURFACE, ABOVE_SURFACE.");
+                    return false;
+                }
+
+                layerDict["wrapMode"] = normWrap;
+            }
+
+            var weightSource = GetStringFromObj(item, "weightSource");
+            if (!string.IsNullOrWhiteSpace(weightSource))
+            {
+                layerDict["weightSource"] = weightSource.Trim();
+            }
+
+            if (item.TryGetProperty("priority", out var prioEl) && prioEl.TryGetInt32(out var prio))
+            {
+                layerDict["priority"] = prio;
+            }
+
+            if (item.TryGetProperty("transferWeights", out var twEl) && twEl.ValueKind is JsonValueKind.True or JsonValueKind.False)
+            {
+                layerDict["transferWeights"] = twEl.GetBoolean();
+            }
+
+            if (item.TryGetProperty("correctiveSmooth", out var csEl) && csEl.ValueKind is JsonValueKind.True or JsonValueKind.False)
+            {
+                layerDict["correctiveSmooth"] = csEl.GetBoolean();
+            }
+
+            parsedLayers.Add(layerDict);
+            idx++;
+        }
+
+        if (parsedLayers.Count == 0 && !explicitLayeredFlag)
+        {
+            errors.Add("Массив layers в fit_clothing не должен быть пустым.");
+            return false;
+        }
+
+        return true;
+    }
+
+    private static string? GetStringFromObj(JsonElement obj, string propName)
+    {
+        if (obj.ValueKind != JsonValueKind.Object)
+        {
+            return null;
+        }
+
+        foreach (var p in obj.EnumerateObject())
+        {
+            if (string.Equals(p.Name, propName, StringComparison.OrdinalIgnoreCase) && p.Value.ValueKind == JsonValueKind.String)
+            {
+                return p.Value.GetString();
+            }
+        }
+
+        return null;
     }
 
     private static bool IsCrossGenFitRequested(JsonElement root, JsonElement paramsObj)
@@ -1297,6 +1525,12 @@ public static class PipelineRecipeService
             return;
         }
 
+        var clampToLimits = GetBool(root, paramsObj, "clampToLimits", defaultValue: true);
+        var resetOthers = GetBool(root, paramsObj, "resetOthers",
+            defaultValue: GetBool(root, paramsObj, "reset_others", defaultValue: false));
+        var matchBySubstring = GetBool(root, paramsObj, "matchBySubstring", defaultValue: true);
+        var category = GetString(root, paramsObj, "category");
+
         if (station == NodeType.Blender)
         {
             var shapesDict = new Dictionary<string, double>(StringComparer.Ordinal);
@@ -1309,11 +1543,26 @@ public static class PipelineRecipeService
             {
                 ["action"] = "set_shape_keys",
                 ["target"] = target.Trim(),
-                ["shapes"] = shapesDict
+                ["shapes"] = shapesDict,
+                ["clampToLimits"] = clampToLimits,
+                ["matchBySubstring"] = matchBySubstring,
+                ["resetOthers"] = resetOthers
             };
             if (frame.HasValue)
             {
                 payload["frame"] = frame.Value;
+            }
+            if (clampMin.HasValue)
+            {
+                payload["clampMin"] = clampMin.Value;
+            }
+            if (clampMax.HasValue)
+            {
+                payload["clampMax"] = clampMax.Value;
+            }
+            if (!string.IsNullOrWhiteSpace(category))
+            {
+                payload["category"] = category.Trim();
             }
 
             steps.Add(new CompiledRecipeStep(NodeType.Blender, "set_shape_keys", payload));
@@ -1335,16 +1584,41 @@ public static class PipelineRecipeService
             return entry;
         }).ToList();
 
+        var dazPayload = new Dictionary<string, object?>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["action"] = "set_morphs",
+            ["target"] = target.Trim(),
+            ["morphs"] = dazItems,
+            ["clampToLimits"] = clampToLimits,
+            ["resetOthers"] = resetOthers
+        };
+        if (frame.HasValue)
+        {
+            dazPayload["frame"] = frame.Value;
+        }
+        if (clampMin.HasValue)
+        {
+            dazPayload["clampMin"] = clampMin.Value;
+        }
+        if (clampMax.HasValue)
+        {
+            dazPayload["clampMax"] = clampMax.Value;
+        }
+        if (!string.IsNullOrWhiteSpace(category))
+        {
+            dazPayload["category"] = category.Trim();
+        }
+
         steps.Add(new CompiledRecipeStep(
             NodeType.DAZ,
             "set_morphs",
-            new Dictionary<string, object?>(StringComparer.OrdinalIgnoreCase)
-            {
-                ["action"] = "set_morphs",
-                ["target"] = target.Trim(),
-                ["morphs"] = dazItems
-            }));
+            dazPayload));
     }
+
+    private static readonly HashSet<string> ValidMaterialPresets = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "skin", "silk", "denim", "gold", "silver", "chrome", "wood", "fabric", "glass", "leather"
+    };
 
     private static void CompileMaterialSwap(
         JsonElement root,
@@ -1356,29 +1630,82 @@ public static class PipelineRecipeService
     {
         if (station != NodeType.Blender)
         {
-            errors.Add("Детерминированный рецепт material_swap сейчас поддерживается только для станции Blender (action=assign_pbr_material). Для DAZ требуется этап T-015b или exec_daz.");
+            errors.Add("Детерминированный рецепт material_swap сейчас поддерживается только для станции Blender (action=material_texture_swap / assign_pbr_material). Для DAZ требуется этап T-015b или exec_daz.");
             return;
         }
 
         var material = GetString(root, paramsObj, "material");
-        if (string.IsNullOrWhiteSpace(material))
+        var slot = GetString(root, paramsObj, "slot");
+        var slotPattern = GetString(root, paramsObj, "slotPattern") ?? GetString(root, paramsObj, "pattern");
+        var targetCategory = GetString(root, paramsObj, "targetCategory") ?? GetString(root, paramsObj, "category");
+        var slotIndex = GetInt(root, paramsObj, "slotIndex");
+
+        if (string.IsNullOrWhiteSpace(material)
+            && string.IsNullOrWhiteSpace(slot)
+            && string.IsNullOrWhiteSpace(slotPattern)
+            && string.IsNullOrWhiteSpace(targetCategory)
+            && string.IsNullOrWhiteSpace(target)
+            && !slotIndex.HasValue)
         {
-            errors.Add("Рецепт material_swap требует непустой параметр material (имя материала).");
+            errors.Add("Рецепт material_swap требует параметр material (или slotPattern / targetCategory / target).");
             return;
         }
 
-        var payload = new Dictionary<string, object?>(StringComparer.OrdinalIgnoreCase)
+        if (slotIndex is < 0)
         {
-            ["action"] = "assign_pbr_material",
-            ["material"] = material.Trim()
-        };
+            errors.Add("Параметр slotIndex в material_swap не может быть отрицательным.");
+            return;
+        }
 
+        var payload = new Dictionary<string, object?>(StringComparer.OrdinalIgnoreCase);
+
+        if (!string.IsNullOrWhiteSpace(material))
+        {
+            payload["material"] = material.Trim();
+        }
+        if (!string.IsNullOrWhiteSpace(slot))
+        {
+            payload["slot"] = slot.Trim();
+        }
+        if (!string.IsNullOrWhiteSpace(slotPattern))
+        {
+            payload["slotPattern"] = slotPattern.Trim();
+        }
+        if (!string.IsNullOrWhiteSpace(targetCategory))
+        {
+            payload["targetCategory"] = targetCategory.Trim();
+        }
+        if (slotIndex.HasValue)
+        {
+            payload["slotIndex"] = slotIndex.Value;
+        }
         if (!string.IsNullOrWhiteSpace(target))
         {
             payload["target"] = target.Trim();
         }
 
         var hasAnyProperty = false;
+        var hasExtendedSwapOption =
+            !string.IsNullOrWhiteSpace(slot)
+            || !string.IsNullOrWhiteSpace(slotPattern)
+            || !string.IsNullOrWhiteSpace(targetCategory)
+            || slotIndex.HasValue
+            || string.IsNullOrWhiteSpace(material);
+
+        var preset = GetString(root, paramsObj, "preset");
+        if (!string.IsNullOrWhiteSpace(preset))
+        {
+            var normalizedPreset = preset.Trim().ToLowerInvariant();
+            if (!ValidMaterialPresets.Contains(normalizedPreset))
+            {
+                errors.Add($"Неизвестный пресет материала '{preset}' в material_swap. Допустимые: {string.Join(", ", ValidMaterialPresets.OrderBy(p => p))}.");
+                return;
+            }
+
+            payload["preset"] = normalizedPreset;
+            hasAnyProperty = true;
+            hasExtendedSwapOption = true;
+        }
 
         if (TryGetProperty(root, paramsObj, "baseColor", out var colorProp) || TryGetProperty(root, paramsObj, "color", out colorProp))
         {
@@ -1428,6 +1755,83 @@ public static class PipelineRecipeService
             hasAnyProperty = true;
         }
 
+        if (TryGetProperty(root, paramsObj, "ior", out var iorProp))
+        {
+            if (!TryParseBoundedNumber(iorProp, "ior", 1.0, 3.5, out var iorVal, out var numErr))
+            {
+                errors.Add(numErr);
+                return;
+            }
+
+            payload["ior"] = iorVal;
+            hasAnyProperty = true;
+            hasExtendedSwapOption = true;
+        }
+
+        if (TryGetProperty(root, paramsObj, "alpha", out var alphaProp) || TryGetProperty(root, paramsObj, "opacity", out alphaProp))
+        {
+            if (!TryParseBoundedNumber(alphaProp, "alpha", 0.0, 1.0, out var alphaVal, out var numErr))
+            {
+                errors.Add(numErr);
+                return;
+            }
+
+            payload["alpha"] = alphaVal;
+            hasAnyProperty = true;
+            hasExtendedSwapOption = true;
+        }
+
+        if (TryGetProperty(root, paramsObj, "subsurfaceWeight", out var ssProp) || TryGetProperty(root, paramsObj, "subsurface", out ssProp))
+        {
+            if (!TryParseBoundedNumber(ssProp, "subsurfaceWeight", 0.0, 1.0, out var ssVal, out var numErr))
+            {
+                errors.Add(numErr);
+                return;
+            }
+
+            payload["subsurfaceWeight"] = ssVal;
+            hasAnyProperty = true;
+            hasExtendedSwapOption = true;
+        }
+
+        if (TryGetProperty(root, paramsObj, "coatWeight", out var coatProp))
+        {
+            if (!TryParseBoundedNumber(coatProp, "coatWeight", 0.0, 1.0, out var coatVal, out var numErr))
+            {
+                errors.Add(numErr);
+                return;
+            }
+
+            payload["coatWeight"] = coatVal;
+            hasAnyProperty = true;
+            hasExtendedSwapOption = true;
+        }
+
+        if (TryGetProperty(root, paramsObj, "transmissionWeight", out var trProp))
+        {
+            if (!TryParseBoundedNumber(trProp, "transmissionWeight", 0.0, 1.0, out var trVal, out var numErr))
+            {
+                errors.Add(numErr);
+                return;
+            }
+
+            payload["transmissionWeight"] = trVal;
+            hasAnyProperty = true;
+            hasExtendedSwapOption = true;
+        }
+
+        if (TryGetProperty(root, paramsObj, "normalStrength", out var nsProp))
+        {
+            if (!TryParseBoundedNumber(nsProp, "normalStrength", 0.0, 10.0, out var nsVal, out var numErr))
+            {
+                errors.Add(numErr);
+                return;
+            }
+
+            payload["normalStrength"] = nsVal;
+            hasExtendedSwapOption = true;
+        }
+
         if (TryGetProperty(root, paramsObj, "emissionColor", out var emColorProp))
         {
             if (!TryParseRgbaColor(emColorProp, "emissionColor", out var emRgba, out var colorErr))
@@ -1452,13 +1856,55 @@ public static class PipelineRecipeService
             hasAnyProperty = true;
         }
 
+        var textureFields = new[]
+        {
+            ("diffusePath", GetString(root, paramsObj, "diffusePath") ?? GetString(root, paramsObj, "baseColorPath") ?? GetString(root, paramsObj, "albedoPath")),
+            ("roughnessPath", GetString(root, paramsObj, "roughnessPath")),
+            ("metallicPath", GetString(root, paramsObj, "metallicPath")),
+            ("normalPath", GetString(root, paramsObj, "normalPath")),
+            ("aoPath", GetString(root, paramsObj, "aoPath")),
+            ("emissionPath", GetString(root, paramsObj, "emissionPath"))
+        };
+
+        foreach (var (texKey, texVal) in textureFields)
+        {
+            if (!string.IsNullOrWhiteSpace(texVal))
+            {
+                payload[texKey] = texVal.Trim();
+                hasAnyProperty = true;
+                hasExtendedSwapOption = true;
+            }
+        }
+
+        if (TryGetProperty(root, paramsObj, "tintTexture", out var tintEl) && tintEl.ValueKind is JsonValueKind.True or JsonValueKind.False)
+        {
+            payload["tintTexture"] = tintEl.GetBoolean();
+            hasExtendedSwapOption = true;
+        }
+
+        var jobDir = GetString(root, paramsObj, "jobDir") ?? GetString(root, paramsObj, "taskDir");
+        if (!string.IsNullOrWhiteSpace(jobDir))
+        {
+            payload["jobDir"] = jobDir.Trim();
+            hasExtendedSwapOption = true;
+        }
+
+        var specPath = GetString(root, paramsObj, "materialsSpecPath");
+        if (!string.IsNullOrWhiteSpace(specPath))
+        {
+            payload["materialsSpecPath"] = specPath.Trim();
+            hasExtendedSwapOption = true;
+        }
+
         if (!hasAnyProperty)
         {
-            errors.Add("Рецепт material_swap должен задавать хотя бы одно свойство (baseColor, roughness, metallic, specular, emissionColor, emissionStrength).");
+            errors.Add("Рецепт material_swap должен задавать хотя бы одно свойство (baseColor, preset, roughness, metallic, ior, specular, emissionColor, emissionStrength или PBR-карту *_Path).");
             return;
         }
 
-        steps.Add(new CompiledRecipeStep(NodeType.Blender, "assign_pbr_material", payload));
+        var stepAction = hasExtendedSwapOption ? "material_texture_swap" : "assign_pbr_material";
+        payload["action"] = stepAction;
+        steps.Add(new CompiledRecipeStep(NodeType.Blender, stepAction, payload));
     }
 
     private static void CompileConvertModel(

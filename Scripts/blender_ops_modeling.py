@@ -44,6 +44,7 @@ _SUPPORTED_MODIFIERS = {
     "LATTICE",
     "DATA_TRANSFER",
     "DECIMATE",
+    "REMESH",
     "SMOOTH",
     "CORRECTIVE_SMOOTH",
     "WEIGHTED_NORMAL",
@@ -57,6 +58,7 @@ _TOPOLOGY_CHANGING_MODIFIERS = {
     "BEVEL",
     "BOOLEAN",
     "DECIMATE",
+    "REMESH",
     "TRIANGULATE",
 }
 
@@ -573,6 +575,16 @@ def add_or_apply_modifier(payload: dict) -> dict:
         }
 
     has_sk = _has_shape_keys(obj)
+    if has_sk and mod_type in ("DECIMATE", "REMESH") and not _as_bool(payload.get("stripShapeKeysOnApply"), False):
+        return {
+            "ok": False,
+            "output": "",
+            "error": (
+                f"Модификатор '{mod_type}' на '{obj.name}' заблокирован: на меше присутствуют Shape Keys, "
+                "и Decimate/Remesh разрушает морфы."
+            ),
+        }
+
     if mode == "apply" and has_sk and mod_type in _TOPOLOGY_CHANGING_MODIFIERS and not _as_bool(payload.get("stripShapeKeysOnApply"), False):
         return {
             "ok": False,
@@ -670,6 +682,13 @@ def add_or_apply_modifier(payload: dict) -> dict:
         mod.ratio = max(0.05, min(1.0, float(cfg.get("ratio", 0.5))))
         if "decimateType" in cfg:
             mod.decimate_type = str(cfg["decimateType"]).strip().upper()
+    elif mod_type == "REMESH":
+        mod.mode = str(cfg.get("remeshMode", "VOXEL")).strip().upper()
+        if "voxelSize" in cfg:
+            mod.voxel_size = max(0.001, float(cfg["voxelSize"]))
+        if "octreeDepth" in cfg:
+            mod.octree_depth = max(1, min(10, int(cfg["octreeDepth"])))
+        mod.use_smooth_shade = _as_bool(cfg.get("useSmoothShade"), True)
     elif mod_type in ("SMOOTH", "CORRECTIVE_SMOOTH"):
         mod.factor = max(0.0, min(1.0, float(cfg.get("factor", 0.5))))
         mod.iterations = max(1, min(30, int(cfg.get("iterations", 5))))

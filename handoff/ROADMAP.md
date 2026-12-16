@@ -6,13 +6,21 @@
 
 ## В работе
 
-- Текущий подшаг **T-012b** завершён (ожидает прогона `pwsh tools/verify.ps1` на Windows); следующий кандидат по плану — **T-013** (условный морфинг `morph_by_condition` в DAZ и Blender).
+- Текущая очередь свободна от новых задач до проверки `T-015a`; после подтверждения `T-015a` следующий шаг — **T-015b** (DAZ `daz_material_swap` — точечное изменение поверхностей Iray/PBR, цветов и карт текстур в DAZ Studio).
 
 ## Выполнено (ожидает прогона `pwsh tools/verify.ps1` на Windows)
 
-- **T-012b** — Скилл и VLM-цикл параметрического моделирования (`Docs/skills/creative_modeling_blender.md` с циклом «черновик → модификаторы → `render_qa_views` → `validate_scene_qa` → правка» и защитой Shape Keys, подключение в `ContextLoaderService.cs`, обновление `ContextLoaderAndCopilotTests.cs` и тест в `BlenderModelingOpsTests.cs`).
+- **T-015a** — Blender расширенная замена материалов, цвета, пресетов и PBR-текстур (`material_texture_swap`): в `Scripts/blender_live_addon.py` унифицировано действие `material_texture_swap` (алиасы `assign_pbr_material`, `swap_material`, `set_material_pbr`) с фильтрацией по объекту/wildcard, категории (`body`, `clothing`, `underwear`, `armor`, `shoes`, `jewelry`, `furniture`, `accessories`), паттерну слота (`*skin*`, `*leather*`, `*sofa*`) и `slotIndex`, 10 пресетами (`skin`, `silk`, `denim`, `fabric`, `leather`, `gold`, `silver`, `chrome`, `wood`, `glass`), подвязкой PBR-карт (`diffusePath`, `roughnessPath`, `metallicPath`, `normalPath`, `aoPath`, `emissionPath`) с `Non-Color` для технических карт и сохранением существующих UV-узлов, а также автосинхронизацией `materials_spec.json`. Подключено в `LiveBridgeService.cs`, `PipelineRecipeService.cs`, `AiCopilotViewModel.cs`, `ContextLoaderService.cs`, `Docs/skills/creative_materials_nodes.md` и покрыто тестами в `BlenderMaterialSwapTests.cs`.
 
 ## Проверено и закрыто (`verify.ps1` `STATUS: PASS`)
+
+- **T-014b** — Blender послойная подгонка одежды и жёсткое крепление украшений (`fit_clothing_layers` / `rigid_bone_attach`): в `Scripts/blender_live_addon.py` добавлены стек приоритетов `body → underwear → clothing → armor → shoes → jewelry`, послойный `SHRINKWRAP` (`OUTSIDE_SURFACE` по телу + `OUTSIDE` по предыдущим слоям с защитой Shape Keys через `depsgraph`), перенос весов `DATA_TRANSFER`/`KDTree`, `CORRECTIVE_SMOOTH`, жёсткое крепление украшений к костям `rigid_bone_attach` (`bone_parent`/`child_of`/`vertex_group` без деформации `Shrinkwrap`), расширенная QA-проверка клиппинга `validate_scene_qa`, маршрутизация в `LiveBridgeService.cs`, `PipelineRecipeService.cs`, `AiCopilotViewModel.cs`, `ContextLoaderService.cs`, `Docs/skills/daz_cross_gen_clothing.md` + тесты в `BlenderLayeredClothingTests.cs` (`verify.ps1`: 118/118).
+
+- **T-014a** — DAZ слои и управление гардеробом (`daz_wardrobe`): в `Scripts/daz_live_exec.dsa` (ES5) добавлен `wardrobe_action` (`list_attached_items`, `remove_or_hide_items`, `equip_and_fit` с `setFollowTarget`, `attachToBone`, `replaceSameCategory` и компенсацией высоты каблука/пола); маршрутизация и подсказки подключены в `LiveBridgeService.cs`, `AiCopilotViewModel.cs`, `ContextLoaderService.cs`, `Docs/skills/daz_cross_gen_clothing.md` + 4 теста в `DazWardrobeTests.cs` (`verify.ps1`: 108/108).
+
+- **T-013** — Условный морфинг (`morph_by_condition`) в DAZ и Blender (`Scripts/daz_live_exec.dsa`: фильтрация `category`, `get_active_morphs`, `clampToLimits`, `resetOthers`, ключевание `frame`; `Scripts/blender_live_addon.py`: `search_shape_keys`, `get_active_shape_keys`, поиск по подстрокам/синонимам, клэмпинг `slider_min..slider_max`, `resetOthers`, `keyframe_insert`; `Scripts/blender_ops_modeling.py`: защита Shape Keys от `DECIMATE`/`REMESH`; проброс параметров в `PipelineRecipeService.cs`, `LiveBridgeService.cs`, `AiCopilotViewModel.cs`, `ContextLoaderService.cs`, `Docs/skills/creative_morphs_shapekeys.md` и 4 теста в `MorphByConditionTests.cs`) (`verify.ps1`: 104/104).
+
+- **T-012b** — Скилл и VLM-цикл параметрического моделирования (`Docs/skills/creative_modeling_blender.md` с циклом «черновик → модификаторы → `render_qa_views` → `validate_scene_qa` → правка» и защитой Shape Keys, подключение в `ContextLoaderService.cs`, обновление `ContextLoaderAndCopilotTests.cs` и тест в `BlenderModelingOpsTests.cs`) (`verify.ps1`: 100/100).
 
 - **T-012a** — Параметрическое моделирование ИИ-моделью в Blender (`Scripts/blender_ops_modeling.py`: `create_primitive_part`, `edit_mesh_bmesh`, `add_or_apply_modifier` с защитой Shape Keys и без `use_auto_smooth`), диспетчеризация в `Scripts/blender_live_addon.py`, подсказки в `ContextLoaderService.cs` и 4 теста в `BlenderModelingOpsTests.cs` (`verify.ps1`: 99/99).
 
@@ -34,7 +42,6 @@
 | ID | Задача | Зачем | Оценка |
 |---|---|---|---|
 | T-009 | Генеративные текстуры (SD/Flux локально) с проверкой PBR-карт | последнее по важности: сначала стабильный пайплайн | 5–8 |
-| T-013 | Условный морфинг (`morph_by_condition`) в DAZ и Blender | поиск по категориям, клэмпинг пределов, ключи морфов и защита Shape Keys от `Decimate`/`Remesh` | 2–3 |
 | T-014 | Одевать / раздевать и подгонять слои (одежда, бельё, обувь, аксессуары, украшения) в DAZ + Blender | послойный стек `Shrinkwrap` + жёсткое крепление украшений к костям + высота каблука (подшаги `T-014a`/`T-014b`) | 4–6 |
 | T-015 | Смена текстур, материалов и цвета (персонаж, одежда, бельё, обувь, аксессуары, украшения, мебель) | точечное изменение слотов, цветов и PBR/Iray-карт без поломки остальных поверхностей (подшаги `T-015a`/`T-015b`) | 3–4 |
 | T-016 | Полная анимация `pose_to_pose` от позы A до позы Б (30 FPS, брейкдауны, удержание стоп/рук) | плавные переходы с опорой на пол и поддержкой Slotted Actions 4.4–5.2 (расширение `T-007`) | 3–4 |

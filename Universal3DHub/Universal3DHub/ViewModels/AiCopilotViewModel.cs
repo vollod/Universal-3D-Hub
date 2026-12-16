@@ -1358,17 +1358,38 @@ public sealed partial class AiCopilotViewModel : ObservableObject
                 stepLogs.Add("Предупреждения: " + string.Join(" ", plan.Warnings));
             }
 
+            var blenderHeadlessCtx = plan.TargetStation == NodeType.Blender
+                ? BuildBlenderHeadlessContext(settings)
+                : null;
+            var activeJobDir = !string.IsNullOrWhiteSpace(blenderHeadlessCtx?.SceneBlendPath)
+                ? Path.GetDirectoryName(blenderHeadlessCtx.SceneBlendPath)
+                : null;
+
             _appendMainLog($"[{recipeStationLabel} Agent {step}/{maxSteps}] Запуск JSON-рецепта '{recipeId}' ({plan.Steps.Count} шаг.)...");
             for (var i = 0; i < plan.Steps.Count; i++)
             {
                 var recipeStep = plan.Steps[i];
+                var stepPayload = recipeStep.Payload;
+                if (recipeStep.TargetStation == NodeType.Blender
+                    && recipeStep.Action is "material_texture_swap" or "assign_pbr_material"
+                    && !string.IsNullOrWhiteSpace(activeJobDir)
+                    && !stepPayload.ContainsKey("jobDir")
+                    && !stepPayload.ContainsKey("taskDir")
+                    && !stepPayload.ContainsKey("materialsSpecPath"))
+                {
+                    stepPayload = new Dictionary<string, object?>(stepPayload, StringComparer.OrdinalIgnoreCase)
+                    {
+                        ["jobDir"] = activeJobDir
+                    };
+                }
+
                 var stepRes = recipeStep.TargetStation == NodeType.Blender
                     ? await _liveBridge.ExecuteBlenderStructuredActionAsync(
-                        recipeStep.Payload,
+                        stepPayload,
                         settings,
                         CancellationToken.None,
-                        headlessContext: BuildBlenderHeadlessContext(settings))
-                    : await _liveBridge.ExecuteDazStructuredActionAsync(recipeStep.Payload, settings, CancellationToken.None);
+                        headlessContext: blenderHeadlessCtx)
+                    : await _liveBridge.ExecuteDazStructuredActionAsync(stepPayload, settings, CancellationToken.None);
 
                 if (!stepRes.Ok)
                 {
@@ -1465,33 +1486,79 @@ public sealed partial class AiCopilotViewModel : ObservableObject
             return ($"[РЕЗУЛЬТАТ run_recipe '{recipeId}' ({recipeStationLabel}) OK]:\n{TruncateForContext(string.Join('\n', stepLogs), 6500)}", false);
         }
 
-        // --- DAZ Tools ---
-        if (toolLower == "search_morphs")
+        // --- DAZ & Blender Morph/ShapeKey Inspection Tools ---
+        if (toolLower is "search_morphs" or "get_active_morphs")
         {
             var target = string.Empty;
+            string? category = null;
+            var activeOnly = toolLower == "get_active_morphs";
+            var limit = activeOnly ? 80 : 40;
             try
             {
                 using var doc = JsonDocument.Parse(req.RawJson);
-                if (doc.RootElement.TryGetProperty("target", out var tProp))
+                var root = doc.RootElement;
+                if (root.TryGetProperty("target", out var tProp))
                 {
                     target = tProp.GetString() ?? string.Empty;
+                }
+                if (root.TryGetProperty("category", out var cProp))
+                {
+                    category = cProp.GetString();
+                }
+                if (root.TryGetProperty("activeOnly", out var aProp) && aProp.ValueKind is JsonValueKind.True or JsonValueKind.False)
+                {
+                    activeOnly = aProp.GetBoolean();
+                }
+                if (root.TryGetProperty("limit", out var lProp) && lProp.TryGetInt32(out var parsedLim) && parsedLim > 0)
+                {
+                    limit = parsedLim;
                 }
             }
             catch
             {
-                // Необязательный параметр target
+                // Необязательные параметры search_morphs / get_active_morphs
+            }
+
+            if (station == CopilotContext.Blender)
+            {
+                var blenderAction = activeOnly ? "get_active_shape_keys" : "search_shape_keys";
+                _appendMainLog($"[Blender Agent {step}/{maxSteps}] Поиск Shape Keys ({blenderAction})...");
+                var bPayload = new Dictionary<string, object?>(StringComparer.OrdinalIgnoreCase)
+                {
+                    ["action"] = blenderAction,
+                    ["query"] = req.Query,
+                    ["target"] = target,
+                    ["category"] = category ?? string.Empty,
+                    ["activeOnly"] = activeOnly,
+                    ["limit"] = limit
+                };
+                var bRes = await _liveBridge.ExecuteBlenderStructuredActionAsync(
+                    bPayload,
+                    settings,
+                    CancellationToken.None,
+                    headlessContext: BuildBlenderHeadlessContext(settings));
+                if (bRes.Ok)
+                {
+                    AddSystemNote($"[Blender Agent {step}/{maxSteps}] {bRes.Output}", CopilotContext.Blender);
+                    return ($"[РЕЗУЛЬТАТ {toolLower} (Blender)]:\n{TruncateForContext(bRes.DataJson ?? bRes.Output, 6500)}", false);
+                }
+
+                AddSystemNote($"[Blender Agent {step}/{maxSteps}] Ошибка {toolLower}: {bRes.Error}", CopilotContext.Blender);
+                return ($"[ОШИБКА {toolLower}]: {bRes.Error}", false);
             }
 
             _appendMainLog($"[DAZ Agent {step}/{maxSteps}] Быстрый поиск морфов в памяти сцены: '{req.Query}'...");
-            var res = await _liveBridge.SearchDazMorphsAsync(req.Query, target, settings, CancellationToken.None);
+            var res = toolLower == "get_active_morphs"
+                ? await _liveBridge.GetDazActiveMorphsAsync(target, settings, CancellationToken.None, limit, category, req.Query)
+                : await _liveBridge.SearchDazMorphsAsync(req.Query, target, settings, CancellationToken.None, limit, category, activeOnly);
             if (res.Ok)
             {
-                AddSystemNote($"[DAZ Agent {step}/{maxSteps}] Поиск морфов '{req.Query}': {res.Output}", CopilotContext.DAZ);
-                return ($"[РЕЗУЛЬТАТ search_morphs('{req.Query}')]:\n{TruncateForContext(res.DataJson ?? res.Output, 6500)}", false);
+                AddSystemNote($"[DAZ Agent {step}/{maxSteps}] {toolLower} '{req.Query}': {res.Output}", CopilotContext.DAZ);
+                return ($"[РЕЗУЛЬТАТ {toolLower}('{req.Query}')]:\n{TruncateForContext(res.DataJson ?? res.Output, 6500)}", false);
             }
 
-            AddSystemNote($"[DAZ Agent {step}/{maxSteps}] Ошибка search_morphs '{req.Query}': {res.Error}", CopilotContext.DAZ);
-            return ($"[ОШИБКА search_morphs]: {res.Error}", false);
+            AddSystemNote($"[DAZ Agent {step}/{maxSteps}] Ошибка {toolLower} '{req.Query}': {res.Error}", CopilotContext.DAZ);
+            return ($"[ОШИБКА {toolLower}]: {res.Error}", false);
         }
 
         if (toolLower == "search_library")
@@ -1564,6 +1631,141 @@ public sealed partial class AiCopilotViewModel : ObservableObject
             _reportCliError(LastCopilotError);
             AddSystemNote($"[DAZ Agent {step}/{maxSteps}] Ошибка {toolLower}: {res.Error}", CopilotContext.DAZ);
             return ($"[ОШИБКА {toolLower}]: {res.Error}\nЛог: {res.Output}", false);
+        }
+
+        if (toolLower is "wardrobe_action" or "daz_wardrobe" or "list_attached_items" or "remove_or_hide_items" or "equip_and_fit")
+        {
+            if (station == CopilotContext.Blender)
+            {
+                return ($"[ОШИБКА {toolLower}]: Инструмент '{toolLower}' управляет слоями гардероба в DAZ Studio. Для кросс-поколенческой посадки в Blender используйте `fit_clothing_cross_gen` или передайте эстафету через `request_hub_handoff` -> `DAZ`.", false);
+            }
+
+            var rawDict = JsonSerializer.Deserialize<Dictionary<string, object?>>(req.RawJson) ?? [];
+            var explicitSub = toolLower is "list_attached_items" or "remove_or_hide_items" or "equip_and_fit"
+                ? toolLower
+                : (rawDict.GetValueOrDefault("subAction")?.ToString()
+                    ?? rawDict.GetValueOrDefault("operation")?.ToString()
+                    ?? rawDict.GetValueOrDefault("mode")?.ToString()
+                    ?? "list_attached_items");
+
+            var payload = LiveBridgeService.BuildDazWardrobePayload(explicitSub, rawDict);
+            var isReadOnly = string.Equals(explicitSub, "list_attached_items", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(explicitSub, "list", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(explicitSub, "inventory", StringComparison.OrdinalIgnoreCase);
+
+            _appendMainLog($"[DAZ Agent {step}/{maxSteps}] Гардероб ({explicitSub})...");
+            var res = await _liveBridge.ExecuteDazStructuredActionAsync(payload, settings, CancellationToken.None);
+            if (res.Ok)
+            {
+                if (!isReadOnly)
+                {
+                    RecordCreativeToolSuccess(CopilotContext.DAZ, $"wardrobe:{explicitSub}", res.Output);
+                    YieldFocusIfEnabled();
+                }
+
+                AddSystemNote($"[DAZ Agent {step}/{maxSteps}] wardrobe:{explicitSub}: {res.Output}", CopilotContext.DAZ);
+                var dataNote = string.IsNullOrWhiteSpace(res.DataJson) ? string.Empty : $"\nData:\n{TruncateForContext(res.DataJson, 4500)}";
+                return ($"[РЕЗУЛЬТАТ wardrobe_action ({explicitSub}) OK]: {res.Output}{dataNote}", false);
+            }
+
+            LastCopilotError = $"[DAZ Agent/wardrobe:{explicitSub}] {res.Error}";
+            _reportCliError(LastCopilotError);
+            AddSystemNote($"[DAZ Agent {step}/{maxSteps}] Ошибка wardrobe:{explicitSub}: {res.Error}", CopilotContext.DAZ);
+            return ($"[ОШИБКА wardrobe_action ({explicitSub})]: {res.Error}\nЛог: {res.Output}", false);
+        }
+
+        if (toolLower is "fit_clothing_layers" or "fit_layers" or "layered_fit_clothing" or "rigid_bone_attach" or "attach_rigid_to_bone" or "bone_attach_rigid")
+        {
+            if (station == CopilotContext.DAZ)
+            {
+                return ($"[ОШИБКА {toolLower}]: Послойная подгонка Shrinkwrap и жёсткое крепление украшений '{toolLower}' выполняются в Blender. В DAZ используйте `wardrobe_action` или передайте эстафету через `request_hub_handoff` -> `Blender`.", false);
+            }
+
+            var rawDict = JsonSerializer.Deserialize<Dictionary<string, object?>>(req.RawJson) ?? [];
+            var isRigid = toolLower is "rigid_bone_attach" or "attach_rigid_to_bone" or "bone_attach_rigid";
+            var payload = isRigid
+                ? LiveBridgeService.BuildBlenderRigidBoneAttachPayload(rawDict)
+                : LiveBridgeService.BuildBlenderFitLayersPayload(rawDict);
+            var actName = payload.GetValueOrDefault("action")?.ToString() ?? toolLower;
+
+            _appendMainLog($"[Blender Agent {step}/{maxSteps}] Выполнение {actName}...");
+            var res = await _liveBridge.ExecuteBlenderStructuredActionAsync(
+                payload,
+                settings,
+                CancellationToken.None,
+                headlessContext: BuildBlenderHeadlessContext(settings));
+
+            if (res.Ok)
+            {
+                RecordCreativeToolSuccess(CopilotContext.Blender, actName, res.Output);
+                AddSystemNote($"[Blender Agent {step}/{maxSteps}] {res.Output}", CopilotContext.Blender);
+                YieldFocusIfEnabled();
+
+                var qaNote = string.Empty;
+                if (!isRigid && !string.IsNullOrWhiteSpace(res.DataJson))
+                {
+                    try
+                    {
+                        using var doc = JsonDocument.Parse(res.DataJson);
+                        if (doc.RootElement.TryGetProperty("qaReport", out var qaProp) && qaProp.ValueKind == JsonValueKind.Object)
+                        {
+                            var qaReport = LiveBridgeService.ParseSceneQaReport(qaProp.GetRawText());
+                            if (qaReport is not null)
+                            {
+                                qaNote = $"\nQA:\n{LiveBridgeService.FormatSceneQaSummary(qaReport)}";
+                            }
+                        }
+                    }
+                    catch
+                    {
+                        // Необязательный разбор вложенного qaReport
+                    }
+                }
+
+                var dataNote = string.IsNullOrWhiteSpace(res.DataJson) ? string.Empty : $"\nData:\n{TruncateForContext(res.DataJson, 3500)}";
+                return ($"[РЕЗУЛЬТАТ {actName} OK]: {res.Output}{qaNote}{dataNote}", false);
+            }
+
+            LastCopilotError = $"[Blender Agent/{actName}] {res.Error}";
+            _reportCliError(LastCopilotError);
+            AddSystemNote($"[Blender Agent {step}/{maxSteps}] Ошибка {actName}: {res.Error}", CopilotContext.Blender);
+            return ($"[ОШИБКА {actName}]: {res.Error}", false);
+        }
+
+        if (toolLower is "material_texture_swap" or "swap_material" or "set_material_pbr")
+        {
+            if (station == CopilotContext.DAZ)
+            {
+                return ($"[ОШИБКА {toolLower}]: Прямая замена PBR-материалов и карт '{toolLower}' сейчас выполняется в Blender. Используйте `exec_daz` или передайте эстафету через `request_hub_handoff` -> `Blender`.", false);
+            }
+
+            var rawDict = JsonSerializer.Deserialize<Dictionary<string, object?>>(req.RawJson) ?? [];
+            var headlessCtx = BuildBlenderHeadlessContext(settings);
+            var jobDir = !string.IsNullOrWhiteSpace(headlessCtx.SceneBlendPath)
+                ? Path.GetDirectoryName(headlessCtx.SceneBlendPath)
+                : null;
+            var payload = LiveBridgeService.BuildBlenderMaterialSwapPayload(rawDict, jobDir);
+
+            _appendMainLog($"[Blender Agent {step}/{maxSteps}] Выполнение material_texture_swap...");
+            var res = await _liveBridge.ExecuteBlenderStructuredActionAsync(
+                payload,
+                settings,
+                CancellationToken.None,
+                headlessContext: headlessCtx);
+
+            if (res.Ok)
+            {
+                RecordCreativeToolSuccess(CopilotContext.Blender, "material_texture_swap", res.Output);
+                AddSystemNote($"[Blender Agent {step}/{maxSteps}] {res.Output}", CopilotContext.Blender);
+                YieldFocusIfEnabled();
+                var dataNote = string.IsNullOrWhiteSpace(res.DataJson) ? string.Empty : $"\nData:\n{TruncateForContext(res.DataJson, 3500)}";
+                return ($"[РЕЗУЛЬТАТ material_texture_swap OK]: {res.Output}{dataNote}", false);
+            }
+
+            LastCopilotError = $"[Blender Agent/material_texture_swap] {res.Error}";
+            _reportCliError(LastCopilotError);
+            AddSystemNote($"[Blender Agent {step}/{maxSteps}] Ошибка material_texture_swap: {res.Error}", CopilotContext.Blender);
+            return ($"[ОШИБКА material_texture_swap]: {res.Error}", false);
         }
 
         // --- Blender & 3ds Max Structured Actions ---

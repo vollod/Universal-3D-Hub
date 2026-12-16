@@ -55,7 +55,7 @@ function Invoke-Logged {
 $statusLine = "STATUS: FAIL"
 Push-Location $root
 try {
-    Invoke-Logged "== dotnet build ==" { dotnet build $sln -c Release -v m }
+    Invoke-Logged "== dotnet build ==" { dotnet build $sln -c Release --no-incremental -v m }
 
     if (-not $NoTests) {
         Invoke-Logged "== dotnet test ==" { dotnet test $sln -c Release --no-build -v q }

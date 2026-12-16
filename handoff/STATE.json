@@ -1,10 +1,10 @@
 {
   "schema": 1,
-  "task": "T-012b",
+  "task": "T-015a",
   "turn": "agent",
-  "base": "9064fe7",
+  "base": "0c1c726",
   "round": 1,
   "bounces": 0,
-  "updated": "2026-12-16T05:54:00-08:00",
-  "comment": "T-012b implemented (Docs/skills/creative_modeling_blender.md + ContextLoaderService skill injection + tests); awaiting Windows verify.ps1."
+  "updated": "2026-12-16T07:02:00-08:00",
+  "comment": "T-015a implemented (material_texture_swap in Blender addon with target/category/wildcard/slotIndex filters, 10 material presets, Non-Color PBR maps preserving UV links, materials_spec.json sync, C# LiveBridgeService/PipelineRecipeService/AiCopilotViewModel/ContextLoaderService, Docs/skills/creative_materials_nodes.md, BlenderMaterialSwapTests). Waiting for Windows verify.ps1."
 }

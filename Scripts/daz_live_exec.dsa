@@ -5,8 +5,11 @@
 // - Поддерживает action:
 //     * "exec" (по умолчанию) — выполняет код с beginUndo() / acceptUndo() и доступом к Scene, App, ContentMgr, hubPrint, hubData
 //     * "inspect_scene" — возвращает JSON-снимок сцены (узлы, фигуры, кости, активные морфы/свойства, таймлайн/FPS)
-//     * "search_morphs" — мгновенно ищет загруженные морфы/модификаторы на фигуре в памяти сцены (без обхода диска)
+//     * "search_morphs" — мгновенно ищет загруженные морфы/модификаторы на фигуре в памяти сцены (с фильтром по категории и activeOnly)
+//     * "get_active_morphs" — возвращает список всех активных (ненулевых) морфов и свойств на фигуре
+//     * "set_morphs" — устанавливает морфы/свойства с clampToLimits, resetOthers и ключеванием по кадрам (frame)
 //     * "search_library" — ищет .duf/.dsa файлы в указанных личных библиотеках DAZ (priorityDirs) или ContentMgr
+//     * "load_and_fit" / "wardrobe_action" — инвентаризация слоёв (list_attached_items), снятие/скрытие (remove_or_hide_items), надевание и подгонка .duf с компенсацией высоты каблука (equip_and_fit)
 //     * "capture_qa_views" — быстрый OpenGL capture 4 ракурсов (front, side_r, back, top_3q) без нагрузки на Iray/VRAM
 //     * "validate_scene_qa" — быстрая проверка сцены DAZ (границы пола, материалы, NaN, кости)
 // - Записывает результат (id, ok, output, error, data) в daz_result.json
@@ -252,13 +255,33 @@
         };
     }
 
-    function searchNodeMorphs(sTarget, sQuery, nLimit) {
-        var oTarget = findTargetNode(sTarget || "");
-        var aTokens = String(sQuery || "").toLowerCase().replace(/[,;|]+/g, " ").split(/\s+/);
-        var aCleanTokens = [];
-        for (var t = 0; t < aTokens.length; t++) {
-            if (aTokens[t]) aCleanTokens.push(aTokens[t]);
+    function tokenizeFilterText(sText) {
+        var aRaw = String(sText || "").toLowerCase().replace(/[,;|]+/g, " ").split(/\s+/);
+        var aOut = [];
+        for (var i = 0; i < aRaw.length; i++) {
+            if (aRaw[i]) aOut.push(aRaw[i]);
         }
+        return aOut;
+    }
+
+    function matchesCategoryPath(sPath, sName, sLabel, aCatTokens) {
+        if (!aCatTokens || aCatTokens.length === 0) return true;
+        var sCatHay = (sPath + " " + sName + " " + sLabel).toLowerCase();
+        var sPathOnly = sPath.toLowerCase();
+        var sTargetHay = sPathOnly ? sPathOnly : sCatHay;
+        for (var i = 0; i < aCatTokens.length; i++) {
+            if (sTargetHay.indexOf(aCatTokens[i]) === -1 && sCatHay.indexOf(aCatTokens[i]) === -1) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    function searchNodeMorphs(sTarget, sQuery, nLimit, sCategory, bActiveOnly) {
+        var oTarget = findTargetNode(sTarget || "");
+        var aCleanTokens = tokenizeFilterText(sQuery || "");
+        var aCategoryTokens = tokenizeFilterText(sCategory || "");
+        var bOnlyActive = (bActiveOnly === true);
 
         var nMax = nLimit || 40;
         var aFound = [];
@@ -286,6 +309,12 @@
             var sKey = sNodeName + "::" + sName;
             if (!sName || oSeen[sKey]) return;
 
+            var vVal = (typeof oProp.getValue === "function") ? oProp.getValue() : null;
+            var bIsNonDefault = (typeof vVal === "number" && (sName === "Scale" ? Math.abs(vVal - 1.0) > 1e-4 : Math.abs(vVal) > 1e-4));
+            if (bOnlyActive && !bIsNonDefault) return;
+
+            if (!matchesCategoryPath(sPath, sName, sLabel, aCategoryTokens)) return;
+
             var sHay = (sName + " " + sLabel + " " + sPath).toLowerCase();
             var bHit = (aCleanTokens.length === 0);
             if (!bHit) {
@@ -300,7 +329,6 @@
             if (!bHit) return;
 
             oSeen[sKey] = true;
-            var vVal = (typeof oProp.getValue === "function") ? oProp.getValue() : null;
             aFound.push({
                 node: sNodeName,
                 name: sName,
@@ -308,6 +336,7 @@
                 path: sPath,
                 source: sSource,
                 value: vVal,
+                active: bIsNonDefault,
                 min: (typeof oProp.getMin === "function") ? oProp.getMin() : null,
                 max: (typeof oProp.getMax === "function") ? oProp.getMax() : null
             });
@@ -335,6 +364,8 @@
 
         return {
             query: sQuery,
+            category: sCategory || "",
+            activeOnly: bOnlyActive,
             target: oTarget ? String(oTarget.getLabel() || oTarget.getName()) : "",
             matchCount: aFound.length,
             matches: aFound
@@ -553,8 +584,38 @@
             throw new Error("Не переданы морфы или свойства (поле morphs пустое).");
         }
 
+        var bDefaultClamp = (oPayload.clampToLimits !== false);
+        var bResetOthers = (oPayload.resetOthers === true || oPayload.reset_others === true);
+        var nStep = (typeof Scene.getTimeStep === "function") ? Scene.getTimeStep() : 160;
+        if (nStep <= 0) nStep = 160;
+
+        var nGlobalFrame = (oPayload.frame !== undefined && oPayload.frame !== null && isFinite(Number(oPayload.frame)))
+            ? Number(oPayload.frame)
+            : null;
+        var nMaxFrame = (nGlobalFrame !== null && nGlobalFrame > 0) ? nGlobalFrame : 0;
+        for (var kf = 0; kf < aItems.length; kf++) {
+            var oKfItem = aItems[kf];
+            if (oKfItem && oKfItem.frame !== undefined && oKfItem.frame !== null && isFinite(Number(oKfItem.frame))) {
+                var nItemF = Number(oKfItem.frame);
+                if (nItemF > nMaxFrame) nMaxFrame = nItemF;
+            }
+        }
+
+        if (nMaxFrame > 0 && typeof Scene.getAnimRange === "function" && typeof Scene.setAnimRange === "function") {
+            var oRange = Scene.getAnimRange();
+            var nNeedEnd = Math.round(nMaxFrame * nStep);
+            if (oRange && oRange.end < nNeedEnd) {
+                Scene.setAnimRange(new DzTimeRange(oRange.start, nNeedEnd));
+                hubPrint("Диапазон анимации расширен до кадра " + nMaxFrame);
+            }
+        }
+
         var aApplied = [];
+        var aClamped = [];
+        var aReset = [];
         var aMissing = [];
+        var oAppliedPropNames = {};
+
         for (var i = 0; i < aItems.length; i++) {
             var oItem = aItems[i];
             if (!oItem || !oItem.name) continue;
@@ -568,16 +629,82 @@
                 aMissing.push(String(oItem.name));
                 continue;
             }
+
             var nVal = Number(oItem.value);
-            oProp.setValue(nVal);
-            var sDone = String(oNode.getLabel() || oNode.getName()) + "." + String(oProp.getLabel() || oProp.getName()) + " = " + nVal;
+            if (!isFinite(nVal)) {
+                aMissing.push(String(oItem.name));
+                continue;
+            }
+
+            var bItemClamp = (oItem.clampToLimits !== undefined) ? (oItem.clampToLimits !== false) : bDefaultClamp;
+            if (bItemClamp) {
+                var nOrig = nVal;
+                var nPropMin = (typeof oProp.getMin === "function") ? oProp.getMin() : null;
+                var nPropMax = (typeof oProp.getMax === "function") ? oProp.getMax() : null;
+                if (nPropMin !== null && nPropMax !== null && isFinite(nPropMin) && isFinite(nPropMax) && nPropMax > nPropMin) {
+                    if (nVal < nPropMin) nVal = nPropMin;
+                    if (nVal > nPropMax) nVal = nPropMax;
+                }
+                if (oPayload.clampMin !== undefined && oPayload.clampMin !== null && isFinite(Number(oPayload.clampMin))) {
+                    var nCMin = Number(oPayload.clampMin);
+                    if (nVal < nCMin) nVal = nCMin;
+                }
+                if (oPayload.clampMax !== undefined && oPayload.clampMax !== null && isFinite(Number(oPayload.clampMax))) {
+                    var nCMax = Number(oPayload.clampMax);
+                    if (nVal > nCMax) nVal = nCMax;
+                }
+                if (Math.abs(nVal - nOrig) > 1e-6) {
+                    aClamped.push(String(oProp.getName()) + ": " + nOrig + " -> " + nVal);
+                }
+            }
+
+            var nItemFrame = (oItem.frame !== undefined && oItem.frame !== null && isFinite(Number(oItem.frame)))
+                ? Number(oItem.frame)
+                : nGlobalFrame;
+            if (nItemFrame !== null) {
+                var nTime = Math.round(nItemFrame * nStep);
+                oProp.setValue(nTime, nVal);
+            } else {
+                oProp.setValue(nVal);
+            }
+
+            var sPropKey = String(oNode.getName() || "") + "::" + String(oProp.getName() || "");
+            oAppliedPropNames[sPropKey] = true;
+
+            var sDone = String(oNode.getLabel() || oNode.getName()) + "." + String(oProp.getLabel() || oProp.getName()) + " = " + nVal + (nItemFrame !== null ? (" @f" + nItemFrame) : "");
             aApplied.push(sDone);
             hubPrint("Применено: " + sDone);
+        }
+
+        if (bResetOthers) {
+            var oTargetObj = oTarget.getObject();
+            if (oTargetObj && typeof oTargetObj.getNumModifiers === "function") {
+                var nMods = oTargetObj.getNumModifiers();
+                for (var m = 0; m < nMods; m++) {
+                    var oMod = oTargetObj.getModifier(m);
+                    if (!oMod || !oMod.inherits("DzMorph")) continue;
+                    var oChan = (typeof oMod.getValueChannel === "function") ? oMod.getValueChannel() : null;
+                    if (!oChan || typeof oChan.getValue !== "function" || typeof oChan.setValue !== "function") continue;
+                    var sChanKey = String(oTarget.getName() || "") + "::" + String(oChan.getName() || "");
+                    if (oAppliedPropNames[sChanKey]) continue;
+                    var vCur = oChan.getValue();
+                    if (typeof vCur === "number" && Math.abs(vCur) > 1e-4) {
+                        if (nGlobalFrame !== null) {
+                            oChan.setValue(Math.round(nGlobalFrame * nStep), 0.0);
+                        } else {
+                            oChan.setValue(0.0);
+                        }
+                        aReset.push(String(oChan.getName()));
+                    }
+                }
+            }
         }
 
         return {
             target: String(oTarget.getLabel() || oTarget.getName()),
             applied: aApplied,
+            clamped: aClamped,
+            reset: aReset,
             notFound: aMissing
         };
     }
@@ -930,6 +1057,532 @@
         };
     }
 
+    function hasAnyWordToken(sHaystack, aNeedles) {
+        var sPadded = " " + String(sHaystack || "").toLowerCase().replace(/[^a-z0-9]+/g, " ") + " ";
+        for (var i = 0; i < aNeedles.length; i++) {
+            if (sPadded.indexOf(" " + aNeedles[i] + " ") !== -1) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    function classifyWardrobeCategory(sName, sLabel, sExtraHint, bIsFigure) {
+        var sHay = String(sName || "") + " " + String(sLabel || "") + " " + String(sExtraHint || "");
+        if (hasAnyWordToken(sHay, ["genital", "genitals", "anatomical", "gens", "penis", "vagina", "futa"])) {
+            return "anatomy";
+        }
+        if (hasAnyWordToken(sHay, ["hair", "ponytail", "bangs", "beard", "brow", "eyebrow", "eyelash", "lashes", "wig"])) {
+            return "hair";
+        }
+        if (hasAnyWordToken(sHay, ["underwear", "lingerie", "bra", "panties", "panty", "brief", "briefs", "boxer", "boxers", "thong", "bikini", "corset", "bustier", "stocking", "stockings", "garter"])) {
+            return "underwear";
+        }
+        if (hasAnyWordToken(sHay, ["shoe", "shoes", "boot", "boots", "heel", "heels", "sandal", "sandals", "sneaker", "sneakers", "pump", "pumps", "stiletto", "stilettos", "slipper", "slippers", "footwear", "highheel", "highheels"])) {
+            return "shoes";
+        }
+        if (hasAnyWordToken(sHay, ["jewelry", "jewellery", "ring", "earring", "earrings", "necklace", "bracelet", "choker", "pendant", "tiara", "crown", "anklet", "piercing", "amulet"])) {
+            return "jewelry";
+        }
+        if (hasAnyWordToken(sHay, ["accessory", "accessories", "glasses", "sunglass", "sunglasses", "belt", "bag", "backpack", "purse", "hat", "cap", "helmet", "glove", "gloves", "watch", "scarf", "cape", "wing", "wings", "tail", "sword", "weapon", "shield", "staff", "headwear"])) {
+            return "accessories";
+        }
+        return bIsFigure ? "clothing" : "prop";
+    }
+
+    function normalizeWardrobeCategory(sRaw) {
+        var sCat = String(sRaw || "").trim().toLowerCase();
+        if (sCat === "lingerie" || sCat === "bra" || sCat === "panties") return "underwear";
+        if (sCat === "footwear" || sCat === "boots" || sCat === "heels" || sCat === "shoe") return "shoes";
+        if (sCat === "jewellery" || sCat === "rings" || sCat === "earrings") return "jewelry";
+        if (sCat === "accessory" || sCat === "props") return "accessories";
+        if (sCat === "outfit" || sCat === "garment" || sCat === "clothes") return "clothing";
+        return sCat;
+    }
+
+    function matchesWardrobeCategoryFilter(sItemCat, sFilterCat) {
+        var sNormFilter = normalizeWardrobeCategory(sFilterCat);
+        if (!sNormFilter || sNormFilter === "all") return true;
+        if (sNormFilter === "all_clothing") {
+            return sItemCat === "clothing"
+                || sItemCat === "underwear"
+                || sItemCat === "shoes"
+                || sItemCat === "accessories"
+                || sItemCat === "jewelry";
+        }
+        return sItemCat === sNormFilter;
+    }
+
+    function isNodeDescendantOf(oNode, oAncestor) {
+        if (!oNode || !oAncestor) return false;
+        var oCur = oNode.getNodeParent();
+        var nHop = 0;
+        while (oCur && nHop < 16) {
+            if (oCur === oAncestor) return true;
+            oCur = oCur.getNodeParent();
+            nHop++;
+        }
+        return false;
+    }
+
+    function findParentBoneNameOnTarget(oNode, oTarget) {
+        if (!oNode || !oTarget) return "";
+        var oCur = oNode.getNodeParent();
+        var nHop = 0;
+        while (oCur && oCur !== oTarget && nHop < 16) {
+            if (oCur.inherits("DzBone")) {
+                return String(oCur.getName() || oCur.getLabel() || "");
+            }
+            oCur = oCur.getNodeParent();
+            nHop++;
+        }
+        return "";
+    }
+
+    function resolveTargetBoneForAttachment(oTarget, sBoneQuery) {
+        if (!oTarget || !sBoneQuery || typeof oTarget.findBone !== "function") return null;
+        var sClean = String(sBoneQuery || "").trim();
+        if (!sClean) return null;
+
+        var oDirect = oTarget.findBone(sClean);
+        if (oDirect) return oDirect;
+
+        var oAliases = {
+            "head": ["head", "Head"],
+            "neck": ["neckLower", "neckUpper", "neck"],
+            "neck_01": ["neckLower", "neck"],
+            "chest": ["chestUpper", "chestLower", "chest"],
+            "spine_03": ["chestLower", "chestUpper", "chest"],
+            "pelvis": ["pelvis", "hip"],
+            "hand_l": ["lHand", "leftHand"],
+            "hand_r": ["rHand", "rightHand"],
+            "foot_l": ["lFoot", "leftFoot"],
+            "foot_r": ["rFoot", "rightFoot"]
+        };
+        var aCands = oAliases[sClean.toLowerCase()];
+        if (aCands) {
+            for (var i = 0; i < aCands.length; i++) {
+                var oAlt = oTarget.findBone(aCands[i]);
+                if (oAlt) return oAlt;
+            }
+        }
+
+        if (typeof oTarget.getAllBones === "function") {
+            var aBones = oTarget.getAllBones();
+            var sLower = sClean.toLowerCase();
+            for (var b = 0; b < aBones.length; b++) {
+                var oB = aBones[b];
+                if (!oB) continue;
+                var sBN = String(oB.getName() || "").toLowerCase();
+                var sBL = String(oB.getLabel() || "").toLowerCase();
+                if (sBN === sLower || sBL === sLower) return oB;
+            }
+        }
+        return null;
+    }
+
+    function collectAttachedWardrobeItems(oTarget, sCategoryFilter) {
+        var aItems = [];
+        if (!oTarget) return aItems;
+
+        var nTotal = Scene.getNumNodes();
+        for (var i = 0; i < nTotal; i++) {
+            var oNode = Scene.getNode(i);
+            if (!oNode || oNode === oTarget) continue;
+            if (oNode.inherits("DzBone") || oNode.inherits("DzCamera") || oNode.inherits("DzLight")) continue;
+
+            var bIsFigure = oNode.inherits("DzFigure") || oNode.inherits("DzSkeleton");
+            var oFollow = (bIsFigure && typeof oNode.getFollowTarget === "function") ? oNode.getFollowTarget() : null;
+            var bFollowsTarget = (oFollow === oTarget);
+            var bParentedToTarget = isNodeDescendantOf(oNode, oTarget);
+            if (!bFollowsTarget && !bParentedToTarget) continue;
+
+            var sName = String(oNode.getName() || "");
+            var sLabel = String(oNode.getLabel() || sName);
+            var sCategory = classifyWardrobeCategory(sName, sLabel, "", bIsFigure);
+            if (sCategoryFilter && !matchesWardrobeCategoryFilter(sCategory, sCategoryFilter)) {
+                continue;
+            }
+
+            var oParent = oNode.getNodeParent();
+            var oPos = (typeof oNode.getWSPos === "function") ? oNode.getWSPos() : null;
+            var nBoxMinY = null;
+            if (typeof oNode.getWSBoundingBox === "function") {
+                var oBox = oNode.getWSBoundingBox();
+                if (oBox && oBox.isValid && oBox.isValid() && isFinite(oBox.minY)) {
+                    nBoxMinY = Math.round(oBox.minY * 100) / 100;
+                }
+            }
+
+            aItems.push({
+                nodeRef: oNode,
+                name: sName,
+                label: sLabel,
+                className: String(oNode.className ? oNode.className() : ""),
+                category: sCategory,
+                visible: oNode.isVisible(),
+                isFigure: bIsFigure,
+                followTarget: oFollow ? String(oFollow.getLabel() || oFollow.getName()) : "",
+                parentBone: findParentBoneNameOnTarget(oNode, oTarget),
+                parentNode: oParent ? String(oParent.getLabel() || oParent.getName()) : "",
+                worldBoxMinYCm: nBoxMinY,
+                worldPosCm: oPos ? [Math.round(oPos.x * 100) / 100, Math.round(oPos.y * 100) / 100, Math.round(oPos.z * 100) / 100] : [0, 0, 0]
+            });
+        }
+        return aItems;
+    }
+
+    function measureMinWorldYCm(aNodes) {
+        var nMinY = null;
+        for (var i = 0; i < aNodes.length; i++) {
+            var oNode = aNodes[i];
+            if (!oNode || !oNode.isVisible() || typeof oNode.getWSBoundingBox !== "function") continue;
+            var oBox = oNode.getWSBoundingBox();
+            if (oBox && oBox.isValid && oBox.isValid() && isFinite(oBox.minY)) {
+                if (nMinY === null || oBox.minY < nMinY) {
+                    nMinY = oBox.minY;
+                }
+            }
+        }
+        return nMinY;
+    }
+
+    function adjustTargetFloorCompensationCm(oTarget, aCheckNodes, nFloorYCm, vExplicitHeelCm, hubPrint) {
+        if (!oTarget) return { applied: false, deltaCm: 0, minYBeforeCm: null, minYAfterCm: null };
+
+        if (typeof processEvents === "function") {
+            processEvents();
+        }
+
+        var nMinBefore = measureMinWorldYCm(aCheckNodes);
+        var nDelta = 0;
+
+        if (vExplicitHeelCm !== undefined && vExplicitHeelCm !== null && isFinite(Number(vExplicitHeelCm))) {
+            var nExplicit = Number(vExplicitHeelCm);
+            if (nMinBefore !== null && Math.abs(nMinBefore - nFloorYCm) > 0.1) {
+                nDelta = nFloorYCm - nMinBefore;
+            } else {
+                nDelta = nExplicit;
+            }
+        } else if (nMinBefore !== null && Math.abs(nMinBefore - nFloorYCm) > 0.1) {
+            nDelta = nFloorYCm - nMinBefore;
+        }
+
+        if (Math.abs(nDelta) <= 0.05) {
+            return {
+                applied: false,
+                deltaCm: 0,
+                minYBeforeCm: nMinBefore !== null ? Math.round(nMinBefore * 100) / 100 : null,
+                minYAfterCm: nMinBefore !== null ? Math.round(nMinBefore * 100) / 100 : null
+            };
+        }
+
+        var oYCtrl = (typeof oTarget.getYPosControl === "function") ? oTarget.getYPosControl() : findPropertyOnNode(oTarget, "YTranslate");
+        if (oYCtrl && typeof oYCtrl.getValue === "function" && typeof oYCtrl.setValue === "function") {
+            oYCtrl.setValue(oYCtrl.getValue() + nDelta);
+        } else if (typeof oTarget.getLocalPos === "function" && typeof oTarget.setLocalPos === "function") {
+            var oPos = oTarget.getLocalPos();
+            oTarget.setLocalPos(new DzVec3(oPos.x, oPos.y + nDelta, oPos.z));
+        } else {
+            return { applied: false, deltaCm: 0, minYBeforeCm: nMinBefore, minYAfterCm: nMinBefore };
+        }
+
+        if (typeof processEvents === "function") {
+            processEvents();
+        }
+        var nMinAfter = measureMinWorldYCm(aCheckNodes);
+        if (hubPrint) {
+            hubPrint("Компенсация высоты каблука/пола: dY=" + (Math.round(nDelta * 100) / 100) + " см");
+        }
+
+        return {
+            applied: true,
+            deltaCm: Math.round(nDelta * 100) / 100,
+            minYBeforeCm: nMinBefore !== null ? Math.round(nMinBefore * 100) / 100 : null,
+            minYAfterCm: nMinAfter !== null ? Math.round(nMinAfter * 100) / 100 : null
+        };
+    }
+
+    function formatWardrobeItemsPublic(aItems) {
+        var aOut = [];
+        for (var i = 0; i < aItems.length; i++) {
+            var oIt = aItems[i];
+            aOut.push({
+                name: oIt.name,
+                label: oIt.label,
+                className: oIt.className,
+                category: oIt.category,
+                visible: oIt.visible,
+                isFigure: oIt.isFigure,
+                followTarget: oIt.followTarget,
+                parentBone: oIt.parentBone,
+                parentNode: oIt.parentNode,
+                worldBoxMinYCm: oIt.worldBoxMinYCm,
+                worldPosCm: oIt.worldPosCm
+            });
+        }
+        return aOut;
+    }
+
+    function runWardrobeAction(oPayload, hubPrint) {
+        var oTarget = findTargetNode(oPayload.target || "");
+        if (!oTarget) {
+            throw new Error("Не найдена целевая фигура в сцене DAZ.");
+        }
+
+        var sSub = String(oPayload.subAction || oPayload.operation || oPayload.mode || "list_attached_items").toLowerCase();
+        var sTargetLabel = String(oTarget.getLabel() || oTarget.getName());
+        var nFloorYCm = (typeof oPayload.floorZ === "number" && isFinite(oPayload.floorZ))
+            ? (oPayload.floorZ * 100.0)
+            : ((typeof oPayload.floorYCm === "number" && isFinite(oPayload.floorYCm)) ? oPayload.floorYCm : 0.0);
+
+        if (sSub === "list_attached_items" || sSub === "list" || sSub === "inventory") {
+            var aAll = collectAttachedWardrobeItems(oTarget, String(oPayload.category || ""));
+            var oCounts = {};
+            for (var c = 0; c < aAll.length; c++) {
+                var sCat = aAll[c].category;
+                oCounts[sCat] = (oCounts[sCat] || 0) + 1;
+            }
+            return {
+                subAction: "list_attached_items",
+                target: sTargetLabel,
+                count: aAll.length,
+                byCategory: oCounts,
+                items: formatWardrobeItemsPublic(aAll)
+            };
+        }
+
+        if (sSub === "remove_or_hide_items" || sSub === "remove" || sSub === "hide" || sSub === "show" || sSub === "undress") {
+            var bRemove = (sSub === "remove") || (oPayload.remove === true);
+            var bVisible = (sSub === "show") || (oPayload.visible === true);
+            var aAttached = collectAttachedWardrobeItems(oTarget, "");
+
+            var aQueries = [];
+            if (oPayload.items instanceof Array) {
+                for (var iq = 0; iq < oPayload.items.length; iq++) {
+                    if (oPayload.items[iq]) aQueries.push(String(oPayload.items[iq]));
+                }
+            } else if (oPayload.item) {
+                aQueries.push(String(oPayload.item));
+            } else if (oPayload.name) {
+                aQueries.push(String(oPayload.name));
+            }
+
+            var aExclude = [];
+            if (oPayload.exclude instanceof Array) {
+                for (var ex = 0; ex < oPayload.exclude.length; ex++) {
+                    if (oPayload.exclude[ex]) aExclude.push(String(oPayload.exclude[ex]).toLowerCase());
+                }
+            }
+
+            var sCatFilter = String(oPayload.category || "");
+            if (!sCatFilter && aQueries.length === 0 && sSub === "undress") {
+                sCatFilter = "all_clothing";
+            }
+            if (!sCatFilter && aQueries.length === 0) {
+                throw new Error("Укажите items/name или category для remove_or_hide_items.");
+            }
+
+            var aMatched = [];
+            var oMatchedKeys = {};
+            var aNotFound = [];
+            var bTouchedShoes = false;
+
+            function isExcludedItem(oEntry) {
+                var sN = oEntry.name.toLowerCase();
+                var sL = oEntry.label.toLowerCase();
+                for (var eIdx = 0; eIdx < aExclude.length; eIdx++) {
+                    if (sN === aExclude[eIdx] || sL === aExclude[eIdx] || sN.indexOf(aExclude[eIdx]) !== -1 || sL.indexOf(aExclude[eIdx]) !== -1) {
+                        return true;
+                    }
+                }
+                return false;
+            }
+
+            for (var q = 0; q < aQueries.length; q++) {
+                var sQ = aQueries[q].trim().toLowerCase();
+                var bQueryHit = false;
+                for (var a = 0; a < aAttached.length; a++) {
+                    var oCand = aAttached[a];
+                    if (isExcludedItem(oCand)) continue;
+                    var sCN = oCand.name.toLowerCase();
+                    var sCL = oCand.label.toLowerCase();
+                    if (sCN === sQ || sCL === sQ || sCN.indexOf(sQ) !== -1 || sCL.indexOf(sQ) !== -1) {
+                        if (!oMatchedKeys[oCand.name + "::" + oCand.label]) {
+                            oMatchedKeys[oCand.name + "::" + oCand.label] = true;
+                            aMatched.push(oCand);
+                            bQueryHit = true;
+                        }
+                    }
+                }
+                if (!bQueryHit) aNotFound.push(aQueries[q]);
+            }
+
+            if (sCatFilter) {
+                for (var k = 0; k < aAttached.length; k++) {
+                    var oCatItem = aAttached[k];
+                    if (isExcludedItem(oCatItem)) continue;
+                    if (!matchesWardrobeCategoryFilter(oCatItem.category, sCatFilter)) continue;
+                    if (!oMatchedKeys[oCatItem.name + "::" + oCatItem.label]) {
+                        oMatchedKeys[oCatItem.name + "::" + oCatItem.label] = true;
+                        aMatched.push(oCatItem);
+                    }
+                }
+            }
+
+            var aAffectedNames = [];
+            for (var m = 0; m < aMatched.length; m++) {
+                var oTargetItem = aMatched[m];
+                if (oTargetItem.category === "shoes") {
+                    bTouchedShoes = true;
+                }
+                if (bRemove) {
+                    Scene.removeNode(oTargetItem.nodeRef);
+                    aAffectedNames.push(oTargetItem.label + " [removed:" + oTargetItem.category + "]");
+                    hubPrint("Снято (удалено): " + oTargetItem.label);
+                } else {
+                    oTargetItem.nodeRef.setVisible(bVisible);
+                    aAffectedNames.push(oTargetItem.label + " [visible=" + bVisible + ":" + oTargetItem.category + "]");
+                    hubPrint((bVisible ? "Показано: " : "Скрыто: ") + oTargetItem.label);
+                }
+            }
+
+            var oFloorResult = null;
+            if (bTouchedShoes && !bVisible && oPayload.resetFloorOnShoeRemove !== false) {
+                var aRemainingShoesAndBody = [oTarget];
+                var aRemaining = collectAttachedWardrobeItems(oTarget, "shoes");
+                for (var rs = 0; rs < aRemaining.length; rs++) {
+                    if (aRemaining[rs].visible) aRemainingShoesAndBody.push(aRemaining[rs].nodeRef);
+                }
+                oFloorResult = adjustTargetFloorCompensationCm(oTarget, aRemainingShoesAndBody, nFloorYCm, null, hubPrint);
+            }
+
+            return {
+                subAction: "remove_or_hide_items",
+                operation: bRemove ? "remove" : (bVisible ? "show" : "hide"),
+                target: sTargetLabel,
+                category: sCatFilter,
+                affectedCount: aAffectedNames.length,
+                affected: aAffectedNames,
+                notFound: aNotFound,
+                floorAdjustment: oFloorResult
+            };
+        }
+
+        if (sSub === "equip_and_fit" || sSub === "equip" || sSub === "wear" || sSub === "fit") {
+            var sPath = String(oPayload.path || "").trim();
+            if (!sPath || !(new DzFileInfo(sPath)).exists()) {
+                throw new Error("Файл ассета гардероба не найден: " + sPath);
+            }
+            var oContentMgr = App.getContentMgr();
+            if (!oContentMgr) {
+                throw new Error("ContentMgr недоступен.");
+            }
+
+            var sInferredCat = normalizeWardrobeCategory(oPayload.category || classifyWardrobeCategory(sPath, "", sPath, true));
+            var aReplaced = [];
+            if (oPayload.replaceSameCategory === true && sInferredCat && sInferredCat !== "prop") {
+                var aOldItems = collectAttachedWardrobeItems(oTarget, sInferredCat);
+                var bRemoveReplaced = (oPayload.removeReplaced === true);
+                for (var r = 0; r < aOldItems.length; r++) {
+                    if (bRemoveReplaced) {
+                        Scene.removeNode(aOldItems[r].nodeRef);
+                        aReplaced.push(aOldItems[r].label + " [removed]");
+                    } else if (aOldItems[r].visible) {
+                        aOldItems[r].nodeRef.setVisible(false);
+                        aReplaced.push(aOldItems[r].label + " [hidden]");
+                    }
+                }
+            }
+
+            Scene.selectAllNodes(false);
+            oTarget.select(true);
+
+            var nBefore = Scene.getNumNodes();
+            var bOpened = oContentMgr.openFile(sPath, true);
+            if (!bOpened) {
+                throw new Error("ContentMgr.openFile вернул false для " + sPath);
+            }
+
+            var bFit = (oPayload.fitTo !== false);
+            var sAttachBone = String(oPayload.attachToBone || oPayload.bone || "").trim();
+            var nAfter = Scene.getNumNodes();
+            var aLoadedNames = [];
+            var aFittedNames = [];
+            var aParentedProps = [];
+            var aNewNodes = [];
+            var sFinalCategory = sInferredCat;
+
+            for (var n = nBefore; n < nAfter; n++) {
+                var oNew = Scene.getNode(n);
+                if (!oNew || oNew === oTarget || oNew.inherits("DzBone")) continue;
+                var oNewParent = oNew.getNodeParent();
+                if (oNewParent && oNewParent !== oTarget && isNodeDescendantOf(oNew, oTarget) && oNewParent !== oTarget) {
+                    // Дочерний узел внутри только что загруженного предмета оставляем в его собственной иерархии
+                    continue;
+                }
+
+                aNewNodes.push(oNew);
+                var bNewFig = oNew.inherits("DzFigure") || oNew.inherits("DzSkeleton");
+                var sNewName = String(oNew.getName() || "");
+                var sNewLabel = String(oNew.getLabel() || sNewName);
+                var sNodeCat = classifyWardrobeCategory(sNewName, sNewLabel, sPath, bNewFig);
+                if (!oPayload.category && sNodeCat !== "clothing" && sNodeCat !== "prop") {
+                    sFinalCategory = sNodeCat;
+                }
+
+                aLoadedNames.push(sNewLabel + " (" + sNodeCat + ")");
+                if (bFit && bNewFig && typeof oNew.setFollowTarget === "function") {
+                    oNew.setFollowTarget(oTarget);
+                    aFittedNames.push(sNewLabel + " -> " + sTargetLabel);
+                    hubPrint("Fit To: " + sNewLabel + " -> " + sTargetLabel);
+                } else if (sAttachBone && !bNewFig) {
+                    var oBone = resolveTargetBoneForAttachment(oTarget, sAttachBone);
+                    if (oBone && typeof oBone.addNodeChild === "function") {
+                        oBone.addNodeChild(oNew, true);
+                        aParentedProps.push(sNewLabel + " @ " + String(oBone.getName()));
+                        hubPrint("Прикреплено к кости: " + sNewLabel + " -> " + String(oBone.getName()));
+                    }
+                } else if (!bNewFig && oNew.getNodeParent() !== oTarget && !isNodeDescendantOf(oNew, oTarget)) {
+                    if (typeof oTarget.addNodeChild === "function") {
+                        oTarget.addNodeChild(oNew, true);
+                        aParentedProps.push(sNewLabel + " @ " + sTargetLabel);
+                    }
+                }
+            }
+
+            var vExplicitHeel = (oPayload.heelHeightCm !== undefined)
+                ? oPayload.heelHeightCm
+                : ((oPayload.heelHeightM !== undefined && isFinite(Number(oPayload.heelHeightM))) ? (Number(oPayload.heelHeightM) * 100.0) : null);
+
+            var bShouldCompensateFloor = (oPayload.compensateHeelHeight !== false)
+                && (sFinalCategory === "shoes" || vExplicitHeel !== null);
+            var oFloorComp = null;
+            if (bShouldCompensateFloor) {
+                var aCheck = [oTarget];
+                for (var cn = 0; cn < aNewNodes.length; cn++) {
+                    aCheck.push(aNewNodes[cn]);
+                }
+                oFloorComp = adjustTargetFloorCompensationCm(oTarget, aCheck, nFloorYCm, vExplicitHeel, hubPrint);
+            }
+
+            hubPrint("Надето предметов (" + sFinalCategory + "): " + aLoadedNames.length);
+            return {
+                subAction: "equip_and_fit",
+                path: sPath,
+                target: sTargetLabel,
+                category: sFinalCategory,
+                replacedItems: aReplaced,
+                loadedNodes: aLoadedNames,
+                fittedFigures: aFittedNames,
+                parentedProps: aParentedProps,
+                floorCompensation: oFloorComp
+            };
+        }
+
+        throw new Error("Неизвестная подкоманда wardrobe_action: " + sSub + ". Доступны: list_attached_items, remove_or_hide_items, equip_and_fit.");
+    }
+
     function executePendingCommand(sBridgeDir) {
         var sCmdPath = sBridgeDir + "/daz_command.json";
         var oInfo = new DzFileInfo(sCmdPath);
@@ -980,12 +1633,35 @@
 
         if (sAction === "search_morphs") {
             try {
-                oCapturedData = searchNodeMorphs(String(oPayload.target || ""), String(oPayload.query || ""), oPayload.limit || 40);
+                oCapturedData = searchNodeMorphs(
+                    String(oPayload.target || ""),
+                    String(oPayload.query || ""),
+                    oPayload.limit || 40,
+                    String(oPayload.category || ""),
+                    oPayload.activeOnly === true);
                 oRes.data = oCapturedData;
                 oRes.output = "Найдено морфов/свойств в сцене: " + oCapturedData.matchCount + ".";
             } catch (errMorphSearch) {
                 oRes.ok = false;
                 oRes.error = String(errMorphSearch);
+            }
+            writeJsonFile(sBridgeDir + "/daz_result.json", oRes);
+            return true;
+        }
+
+        if (sAction === "get_active_morphs") {
+            try {
+                oCapturedData = searchNodeMorphs(
+                    String(oPayload.target || ""),
+                    String(oPayload.query || ""),
+                    oPayload.limit || 80,
+                    String(oPayload.category || ""),
+                    true);
+                oRes.data = oCapturedData;
+                oRes.output = "Активных морфов/свойств в сцене: " + oCapturedData.matchCount + ".";
+            } catch (errActiveMorphs) {
+                oRes.ok = false;
+                oRes.error = String(errActiveMorphs);
             }
             writeJsonFile(sBridgeDir + "/daz_result.json", oRes);
             return true;
@@ -1027,6 +1703,37 @@
             } catch (errVal) {
                 oRes.ok = false;
                 oRes.error = String(errVal);
+            }
+            writeJsonFile(sBridgeDir + "/daz_result.json", oRes);
+            return true;
+        }
+
+        if (sAction === "wardrobe_action" || sAction === "daz_wardrobe") {
+            var sWardrobeSub = String(oPayload.subAction || oPayload.operation || oPayload.mode || "list_attached_items").toLowerCase();
+            if (sWardrobeSub === "list_attached_items" || sWardrobeSub === "list" || sWardrobeSub === "inventory") {
+                try {
+                    oCapturedData = runWardrobeAction(oPayload, hubPrint);
+                    oRes.data = oCapturedData;
+                    oRes.output = "Надето на '" + oCapturedData.target + "': " + oCapturedData.count + " предметов.";
+                } catch (errWardrobeRead) {
+                    oRes.ok = false;
+                    oRes.error = String(errWardrobeRead);
+                }
+                writeJsonFile(sBridgeDir + "/daz_result.json", oRes);
+                return true;
+            }
+
+            beginUndo();
+            try {
+                oCapturedData = runWardrobeAction(oPayload, hubPrint);
+                acceptUndo("Universal3DHub wardrobe_action (" + sWardrobeSub + ")");
+                oRes.data = oCapturedData;
+                oRes.output = aLogs.join("\n") || ("Выполнено действие гардероба: " + sWardrobeSub);
+            } catch (errWardrobeMut) {
+                cancelUndo();
+                oRes.ok = false;
+                oRes.output = aLogs.join("\n");
+                oRes.error = String(errWardrobeMut);
             }
             writeJsonFile(sBridgeDir + "/daz_result.json", oRes);
             return true;
