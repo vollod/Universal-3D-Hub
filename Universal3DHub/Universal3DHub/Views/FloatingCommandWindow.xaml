@@ -1,0 +1,162 @@
+<Window x:Class="Universal3DHub.Views.FloatingCommandWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Команды — Universal 3D Hub"
+        Width="420"
+        Height="195"
+        MinWidth="320"
+        MinHeight="155"
+        Topmost="True"
+        ShowInTaskbar="False"
+        WindowStyle="None"
+        AllowsTransparency="True"
+        Background="Transparent"
+        ResizeMode="CanResizeWithGrip">
+    <Window.InputBindings>
+        <KeyBinding Key="F9" Command="{Binding CaptureScreenshotCommand}" />
+    </Window.InputBindings>
+
+    <Border Margin="3"
+            Background="{DynamicResource CardBgBrush}"
+            BorderBrush="{DynamicResource ControlBorderBrush}"
+            BorderThickness="1.5"
+            CornerRadius="8">
+        <Grid>
+            <Grid.RowDefinitions>
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="*" />
+                <RowDefinition Height="Auto" />
+            </Grid.RowDefinitions>
+
+            <!-- Панель перетаскивания -->
+            <Border Grid.Row="0"
+                    Background="{DynamicResource SubtleBgBrush}"
+                    BorderBrush="{DynamicResource BorderBrushToken}"
+                    BorderThickness="0,0,0,1"
+                    CornerRadius="7,7,0,0"
+                    Padding="10,5"
+                    Cursor="SizeAll"
+                    MouseLeftButtonDown="OnHeaderMouseLeftButtonDown"
+                    ToolTip="Зажмите левую кнопку мыши и перетащите окно в любое место экрана">
+                <Grid>
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center">
+                        <TextBlock Text="⋮⋮"
+                                   FontWeight="Bold"
+                                   Foreground="{DynamicResource SubtleTextBrush}"
+                                   Margin="0,0,6,0"
+                                   VerticalAlignment="Center" />
+                        <TextBlock Text="{Binding ActiveStationShortName, StringFormat='Команды • {0}'}"
+                                   FontSize="11"
+                                   FontWeight="SemiBold"
+                                   Foreground="{DynamicResource PrimaryTextBrush}"
+                                   VerticalAlignment="Center" />
+                    </StackPanel>
+                    <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                        <Button Content="Hub"
+                                Click="OnRestoreMainClick"
+                                FontSize="10"
+                                Padding="7,2"
+                                Margin="0,0,4,0"
+                                Cursor="Hand"
+                                ToolTip="Открыть основное окно Universal 3D Hub" />
+                        <Button Content="✕"
+                                Click="OnCloseButtonClick"
+                                FontSize="10"
+                                Padding="6,2"
+                                Cursor="Hand"
+                                ToolTip="Закрыть плавающее окно команд" />
+                    </StackPanel>
+                </Grid>
+            </Border>
+
+            <!-- Мини-индикатор прикреплённого скриншота (F9) -->
+            <Border Grid.Row="1"
+                    Visibility="{Binding HasPendingScreenshot, Converter={StaticResource BoolToVis}}"
+                    Background="{DynamicResource UserBubbleBgBrush}"
+                    BorderBrush="{DynamicResource UserBubbleBorderBrush}"
+                    BorderThickness="0,0,0,1"
+                    Padding="8,4">
+                <Grid>
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <Image Grid.Column="0" Source="{Binding PendingScreenshotThumbnail}" Height="22" Margin="0,0,6,0" />
+                    <TextBlock Grid.Column="1"
+                               Text="{Binding PendingScreenshotTitle, StringFormat='Скриншот: {0}'}"
+                               FontSize="10"
+                               Foreground="{DynamicResource UserBubbleTextBrush}"
+                               VerticalAlignment="Center"
+                               TextTrimming="CharacterEllipsis" />
+                    <Button Grid.Column="2"
+                            Content="×"
+                            Command="{Binding ClearScreenshotCommand}"
+                            FontSize="10"
+                            Padding="5,1" />
+                </Grid>
+            </Border>
+
+            <!-- Поле ввода команды -->
+            <TextBox x:Name="CommandTextBox"
+                     Grid.Row="2"
+                     Margin="8,8,8,6"
+                     Text="{Binding InputText, UpdateSourceTrigger=PropertyChanged}"
+                     AcceptsReturn="True"
+                     TextWrapping="Wrap"
+                     FontSize="13"
+                     Padding="8,6"
+                     VerticalContentAlignment="Top"
+                     VerticalScrollBarVisibility="Auto"
+                     ToolTip="Введите команду для активной программы (Enter — новая строка, Ctrl+Enter — отправить)">
+                <TextBox.InputBindings>
+                    <KeyBinding Modifiers="Control" Key="Return" Command="{Binding SendMessageCommand}" />
+                </TextBox.InputBindings>
+            </TextBox>
+
+            <!-- Нижняя панель кнопок -->
+            <Grid Grid.Row="3" Margin="8,0,14,8">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+
+                <Button Grid.Column="0"
+                        Content="Скриншот (F9)"
+                        Command="{Binding CaptureScreenshotCommand}"
+                        FontSize="11"
+                        Padding="9,4"
+                        ToolTip="Захватить окно активной 3D-программы (F9 или глобально Ctrl+Shift+F9)" />
+
+                <StackPanel Grid.Column="2" Orientation="Horizontal">
+                    <Button Content="Стоп"
+                            Command="{Binding StopGenerationCommand}"
+                            Visibility="{Binding IsSending, Converter={StaticResource BoolToVis}}"
+                            Background="#DC2626"
+                            Foreground="#FFFFFF"
+                            BorderBrush="#DC2626"
+                            FontWeight="SemiBold"
+                            FontSize="11"
+                            Padding="10,4"
+                            Margin="0,0,6,0"
+                            ToolTip="Прервать выполнение текущей команды ИИ" />
+                    <Button Content="Отправить"
+                            Command="{Binding SendMessageCommand}"
+                            Background="#2563EB"
+                            Foreground="#FFFFFF"
+                            BorderBrush="#2563EB"
+                            FontWeight="SemiBold"
+                            FontSize="11"
+                            Padding="12,4"
+                            ToolTip="Отправить команду (Ctrl+Enter)" />
+                </StackPanel>
+            </Grid>
+        </Grid>
+    </Border>
+</Window>

@@ -171,15 +171,16 @@ public sealed class ContextLoaderService
             case CopilotContext.DAZ:
                 sb.AppendLine("=== АВТО-ЦИКЛ АГЕНТА DAZ STUDIO (ВЫЗОВ ИНСТРУМЕНТОВ С UNDO) ===");
                 sb.AppendLine("Выводи РОВНО ОДИН блок ```agent_tool за шаг, пока задача не решена:");
-                sb.AppendLine("1) Снимок сцены (морфы, материалы, кости, активные плагины, ключи): ```agent_tool\n{\"tool\":\"inspect_scene\"}\n```");
-                sb.AppendLine("2) Поиск .duf/.dsa в Content Library: ```agent_tool\n{\"tool\":\"search_library\",\"query\":\"elf ear\"}\n```");
-                sb.AppendLine("3) Изменить морфы/масштаб/кости: ```agent_tool\n{\"tool\":\"set_morphs\",\"target\":\"Genesis8Female\",\"morphs\":[{\"name\":\"Scale\",\"value\":0.75}]}\n```");
-                sb.AppendLine("4) Загрузить .duf и привязать (Fit To): ```agent_tool\n{\"tool\":\"load_and_fit\",\"path\":\"...\",\"target\":\"Genesis8Female\",\"fitTo\":true}\n```");
-                sb.AppendLine("5) Поза и ключевые кадры (30 fps): ```agent_tool\n{\"tool\":\"pose_and_keyframe\",\"target\":\"Genesis8Female\",\"keyframes\":[{\"frame\":0,\"bone\":\"lForearmBend\",\"YRotate\":-45}]}\n```");
-                sb.AppendLine("6) Импорт .fbx / .bvh (Mixamo) / .obj: ```agent_tool\n{\"tool\":\"import_3d_file\",\"path\":\"D:/anim.bvh\"}\n```");
-                sb.AppendLine("7) Произвольный ES5-код (материалы, свет Iray, звук WAV, плагины): ```agent_tool\n{\"tool\":\"exec_daz\",\"code\":\"...\"}\n```");
-                sb.AppendLine("8) Передать эстафету (Blender / Max3ds / ModKit / Unreal / Unity): ```agent_tool\n{\"tool\":\"request_hub_handoff\",\"to\":\"Blender\",\"reason\":\"...\"}\n```");
-                sb.AppendLine("Правила: не угадывай пути и имена морфов (сначала inspect_scene / search_library). Когда готово — ответь без agent_tool.");
+                sb.AppendLine("1) Снимок сцены (активные морфы, материалы, кости, плагины, ключи): ```agent_tool\n{\"tool\":\"inspect_scene\"}\n```");
+                sb.AppendLine("2) Мгновенный поиск морфов/модификаторов НА ЗАГРУЖЕННОЙ ФИГУРЕ (используй ПЕРВЫМ при поиске морфа!): ```agent_tool\n{\"tool\":\"search_morphs\",\"query\":\"ear\"}\n```");
+                sb.AppendLine("3) Поиск .duf/.dsa в личных библиотеках DAZ (быстрый поиск пресетов): ```agent_tool\n{\"tool\":\"search_library\",\"query\":\"elf ear\"}\n```");
+                sb.AppendLine("4) Изменить морфы/масштаб/кости: ```agent_tool\n{\"tool\":\"set_morphs\",\"target\":\"Genesis8Female\",\"morphs\":[{\"name\":\"Scale\",\"value\":0.75}]}\n```");
+                sb.AppendLine("5) Загрузить .duf и привязать (Fit To): ```agent_tool\n{\"tool\":\"load_and_fit\",\"path\":\"...\",\"target\":\"Genesis8Female\",\"fitTo\":true}\n```");
+                sb.AppendLine("6) Поза и ключевые кадры (30 fps): ```agent_tool\n{\"tool\":\"pose_and_keyframe\",\"target\":\"Genesis8Female\",\"keyframes\":[{\"frame\":0,\"bone\":\"lForearmBend\",\"YRotate\":-45}]}\n```");
+                sb.AppendLine("7) Импорт .fbx / .bvh (Mixamo) / .obj: ```agent_tool\n{\"tool\":\"import_3d_file\",\"path\":\"D:/anim.bvh\"}\n```");
+                sb.AppendLine("8) Произвольный ES5-код (материалы, свет Iray, звук WAV, плагины): ```agent_tool\n{\"tool\":\"exec_daz\",\"code\":\"...\"}\n```");
+                sb.AppendLine("9) Передать эстафету (Blender / Max3ds / ModKit / Unreal / Unity): ```agent_tool\n{\"tool\":\"request_hub_handoff\",\"to\":\"Blender\",\"reason\":\"...\"}\n```");
+                sb.AppendLine("Правила: для поиска морфов/модификаторов на фигуре используй search_morphs (мгновенно), а search_library — только для поиска .duf/.dsa файлов! Для простого поворота фигуры используй pose_and_keyframe или set_morphs за 1 шаг.");
                 break;
 
             case CopilotContext.Blender:

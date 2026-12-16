@@ -148,6 +148,12 @@ public sealed class SettingsViewModel : ObservableObject
             case nameof(AppSettings.ScriptsDirectory):
                 EditableSettings.ScriptsDirectory = dialog.FolderName;
                 break;
+            case nameof(AppSettings.DazCustomLibrary1Dir):
+                EditableSettings.DazCustomLibrary1Dir = dialog.FolderName;
+                break;
+            case nameof(AppSettings.DazCustomLibrary2Dir):
+                EditableSettings.DazCustomLibrary2Dir = dialog.FolderName;
+                break;
             case nameof(AppSettings.ModKitProjectsDir):
                 EditableSettings.ModKitProjectsDir = dialog.FolderName;
                 break;

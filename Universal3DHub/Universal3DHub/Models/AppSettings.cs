@@ -10,19 +10,26 @@ public sealed class AppSettings
         WriteIndented = true
     };
 
-    // Интерфейс
+    // Интерфейс и поведение окна
     public AppThemeMode ThemeMode { get; set; } = AppThemeMode.System;
+    public bool AutoYieldTo3DEditor { get; set; } = true;
+    public double? FloatingCommandLeft { get; set; }
+    public double? FloatingCommandTop { get; set; }
+    public double FloatingCommandWidth { get; set; } = 420;
+    public double FloatingCommandHeight { get; set; } = 195;
 
     // Рабочие директории
     public string WorkspaceRoot { get; set; } = @"D:\Ai_Box\3D_Hub_Workspace";
     public string ScriptsDirectory { get; set; } = @"D:\Ai_Box\3D_Hub_Workspace\Scripts";
     public string BoneMappingFilePath { get; set; } = Path.Combine(AppContext.BaseDirectory, "bone_mapping.json");
 
-    // Исполняемые файлы 3D-пакетов
+    // Исполняемые файлы 3D-пакетов и личные библиотеки DAZ
     public string BlenderExePath { get; set; } = @"C:\Program Files\Blender Foundation\Blender 4.2\blender.exe";
     public string MaxExePath { get; set; } = @"C:\Program Files\Autodesk\3ds Max 2024\3dsmax.exe";
     public string MaxBatchExePath { get; set; } = @"C:\Program Files\Autodesk\3ds Max 2024\3dsmaxbatch.exe";
     public string DazExePath { get; set; } = @"C:\Program Files\DAZ 3D\DAZStudio4\DAZStudio.exe";
+    public string DazCustomLibrary1Dir { get; set; } = string.Empty;
+    public string DazCustomLibrary2Dir { get; set; } = string.Empty;
     public string ModKitProjectsDir { get; set; } = @"D:\inZOI_ModKit\Projects";
     public string UnrealProjectsDir { get; set; } = @"D:\UE5_Projects\Imported";
     public string UnityProjectsDir { get; set; } = @"D:\Unity_Projects\MyProject\Assets\Imported";

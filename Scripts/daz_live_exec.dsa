@@ -5,7 +5,8 @@
 // - Поддерживает action:
 //     * "exec" (по умолчанию) — выполняет код с beginUndo() / acceptUndo() и доступом к Scene, App, ContentMgr, hubPrint, hubData
 //     * "inspect_scene" — возвращает JSON-снимок сцены (узлы, фигуры, кости, активные морфы/свойства, таймлайн/FPS)
-//     * "search_library" — ищет .duf/.dsa файлы в подключенных библиотеках DAZ Studio (ContentMgr)
+//     * "search_morphs" — мгновенно ищет загруженные морфы/модификаторы на фигуре в памяти сцены (без обхода диска)
+//     * "search_library" — ищет .duf/.dsa файлы в указанных личных библиотеках DAZ (priorityDirs) или ContentMgr
 // - Записывает результат (id, ok, output, error, data) в daz_result.json
 // - В интерактивном режиме открывает окно "Live Watch" с DzTimer (пульс daz_heartbeat.txt).
 
@@ -249,9 +250,98 @@
         };
     }
 
-    function searchContentLibrary(sQuery, nLimit) {
+    function searchNodeMorphs(sTarget, sQuery, nLimit) {
+        var oTarget = findTargetNode(sTarget || "");
+        var aTokens = String(sQuery || "").toLowerCase().replace(/[,;|]+/g, " ").split(/\s+/);
+        var aCleanTokens = [];
+        for (var t = 0; t < aTokens.length; t++) {
+            if (aTokens[t]) aCleanTokens.push(aTokens[t]);
+        }
+
+        var nMax = nLimit || 40;
+        var aFound = [];
+        var oSeen = {};
+        var aCandidateNodes = [];
+
+        if (oTarget) {
+            aCandidateNodes.push(oTarget);
+        }
+        var nTotal = Scene.getNumNodes();
+        for (var i = 0; i < nTotal; i++) {
+            var oNode = Scene.getNode(i);
+            if (!oNode || oNode === oTarget) continue;
+            if (oNode.inherits("DzFigure") || oNode.inherits("DzSkeleton") || oNode.isSelected()) {
+                aCandidateNodes.push(oNode);
+            }
+        }
+
+        function checkProp(oNode, oProp, sSource) {
+            if (!oProp || aFound.length >= nMax) return;
+            var sName = String(oProp.getName() || "");
+            var sLabel = String(oProp.getLabel() || sName);
+            var sPath = (typeof oProp.getPath === "function") ? String(oProp.getPath() || "") : "";
+            var sNodeName = String(oNode.getLabel() || oNode.getName() || "");
+            var sKey = sNodeName + "::" + sName;
+            if (!sName || oSeen[sKey]) return;
+
+            var sHay = (sName + " " + sLabel + " " + sPath).toLowerCase();
+            var bHit = (aCleanTokens.length === 0);
+            if (!bHit) {
+                bHit = true;
+                for (var k = 0; k < aCleanTokens.length; k++) {
+                    if (sHay.indexOf(aCleanTokens[k]) === -1) {
+                        bHit = false;
+                        break;
+                    }
+                }
+            }
+            if (!bHit) return;
+
+            oSeen[sKey] = true;
+            var vVal = (typeof oProp.getValue === "function") ? oProp.getValue() : null;
+            aFound.push({
+                node: sNodeName,
+                name: sName,
+                label: sLabel,
+                path: sPath,
+                source: sSource,
+                value: vVal,
+                min: (typeof oProp.getMin === "function") ? oProp.getMin() : null,
+                max: (typeof oProp.getMax === "function") ? oProp.getMax() : null
+            });
+        }
+
+        for (var n = 0; n < aCandidateNodes.length && aFound.length < nMax; n++) {
+            var oCand = aCandidateNodes[n];
+            var oObj = oCand.getObject();
+            if (oObj && typeof oObj.getNumModifiers === "function") {
+                var nMods = oObj.getNumModifiers();
+                for (var m = 0; m < nMods && aFound.length < nMax; m++) {
+                    var oMod = oObj.getModifier(m);
+                    if (!oMod) continue;
+                    var oChan = (typeof oMod.getValueChannel === "function") ? oMod.getValueChannel() : null;
+                    if (oChan) checkProp(oCand, oChan, "morph");
+                }
+            }
+            if (typeof oCand.getNumProperties === "function") {
+                var nProps = oCand.getNumProperties();
+                for (var p = 0; p < nProps && aFound.length < nMax; p++) {
+                    checkProp(oCand, oCand.getProperty(p), "node");
+                }
+            }
+        }
+
+        return {
+            query: sQuery,
+            target: oTarget ? String(oTarget.getLabel() || oTarget.getName()) : "",
+            matchCount: aFound.length,
+            matches: aFound
+        };
+    }
+
+    function searchContentLibrary(sQuery, nLimit, aPriorityDirs, sBridgeDir) {
         var oContentMgr = App.getContentMgr();
-        if (!oContentMgr) {
+        if (!oContentMgr && !(aPriorityDirs && aPriorityDirs.length > 0)) {
             return { query: sQuery, error: "ContentMgr недоступен", matches: [] };
         }
 
@@ -261,26 +351,53 @@
             if (aTokens[t]) aCleanTokens.push(aTokens[t]);
         }
 
+        // Собираем корни поиска: если пользователь задал личные библиотеки в Настройках — ищем ТОЛЬКО в них!
+        var aSearchRoots = [];
+        if (aPriorityDirs instanceof Array) {
+            for (var p = 0; p < aPriorityDirs.length; p++) {
+                var sCustom = String(aPriorityDirs[p] || "").trim().replace(/\\/g, "/");
+                if (sCustom && (new DzDir(sCustom)).exists()) {
+                    aSearchRoots.push(sCustom);
+                }
+            }
+        }
+
+        var bUsedPriorityOnly = aSearchRoots.length > 0;
+        if (!bUsedPriorityOnly && oContentMgr) {
+            var nDirs = oContentMgr.getNumContentDirectories();
+            for (var d = 0; d < nDirs; d++) {
+                var sMapped = String(oContentMgr.getContentDirectoryPath(d) || "").replace(/\\/g, "/");
+                if (sMapped) aSearchRoots.push(sMapped);
+            }
+        }
+
         var aMatches = [];
         var nMaxMatches = nLimit || 25;
         var nScanned = 0;
-        var nMaxScan = 5000;
+        var nMaxScan = 4000;
+        var nStartMs = Date.now();
+        var nBudgetMs = 6000;
+        var bTimedOut = false;
 
-        var nDirs = oContentMgr.getNumContentDirectories();
-        for (var d = 0; d < nDirs && aMatches.length < nMaxMatches && nScanned < nMaxScan; d++) {
-            var sRoot = String(oContentMgr.getContentDirectoryPath(d) || "");
-            if (!sRoot) continue;
-
+        for (var r = 0; r < aSearchRoots.length && aMatches.length < nMaxMatches && nScanned < nMaxScan; r++) {
+            var sRoot = aSearchRoots[r];
             var aQueue = [""];
             while (aQueue.length > 0 && aMatches.length < nMaxMatches && nScanned < nMaxScan) {
+                if ((Date.now() - nStartMs) > nBudgetMs) {
+                    bTimedOut = true;
+                    break;
+                }
                 var sRelDir = aQueue.shift();
                 var sAbsDir = sRelDir ? (sRoot + "/" + sRelDir) : sRoot;
                 var oDir = new DzDir(sAbsDir);
                 if (!oDir.exists()) continue;
 
-                var aFiles = oDir.entryList(["*.duf", "*.dsa", "*.dsf"], DzDir.Files);
+                var aFiles = oDir.entryList(["*.duf", "*.dsa", "*.dhdm"], DzDir.Files);
                 for (var f = 0; f < aFiles.length && aMatches.length < nMaxMatches; f++) {
                     nScanned++;
+                    if (sBridgeDir && (nScanned % 250 === 0)) {
+                        writeHeartbeat(sBridgeDir);
+                    }
                     var sRelFile = sRelDir ? (sRelDir + "/" + aFiles[f]) : aFiles[f];
                     var sLower = sRelFile.toLowerCase();
 
@@ -309,17 +426,22 @@
                 for (var sd = 0; sd < aSubDirs.length; sd++) {
                     var sSubName = aSubDirs[sd];
                     var sSubLower = sSubName.toLowerCase();
-                    if (sSubLower === "data" || sSubLower === "runtime" || sSubLower === ".git") {
+                    if (sSubLower === "data" || sSubLower === "runtime" || sSubLower === ".git" || sSubLower === "cloud" || sSubLower === "thumbnails") {
                         continue;
                     }
                     aQueue.push(sRelDir ? (sRelDir + "/" + sSubName) : sSubName);
                 }
             }
+            if (bTimedOut) break;
         }
 
+        if (sBridgeDir) writeHeartbeat(sBridgeDir);
         return {
             query: sQuery,
+            priorityLibrariesUsed: bUsedPriorityOnly,
+            searchedRoots: aSearchRoots,
             scannedFiles: nScanned,
+            timedOutAt6sCap: bTimedOut,
             matchCount: aMatches.length,
             matches: aMatches
         };
@@ -666,11 +788,24 @@
             return true;
         }
 
+        if (sAction === "search_morphs") {
+            try {
+                oCapturedData = searchNodeMorphs(String(oPayload.target || ""), String(oPayload.query || ""), oPayload.limit || 40);
+                oRes.data = oCapturedData;
+                oRes.output = "Найдено морфов/свойств в сцене: " + oCapturedData.matchCount + ".";
+            } catch (errMorphSearch) {
+                oRes.ok = false;
+                oRes.error = String(errMorphSearch);
+            }
+            writeJsonFile(sBridgeDir + "/daz_result.json", oRes);
+            return true;
+        }
+
         if (sAction === "search_library") {
             try {
-                oCapturedData = searchContentLibrary(String(oPayload.query || ""), oPayload.limit || 25);
+                oCapturedData = searchContentLibrary(String(oPayload.query || ""), oPayload.limit || 25, oPayload.priorityDirs || [], sBridgeDir);
                 oRes.data = oCapturedData;
-                oRes.output = "Найдено файлов в Content Library: " + oCapturedData.matchCount + ".";
+                oRes.output = "Найдено файлов в библиотеке DAZ: " + oCapturedData.matchCount + " (проверено: " + oCapturedData.scannedFiles + ").";
             } catch (errSearch) {
                 oRes.ok = false;
                 oRes.error = String(errSearch);

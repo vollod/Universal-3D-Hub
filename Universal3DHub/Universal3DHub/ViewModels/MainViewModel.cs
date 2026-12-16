@@ -40,9 +40,13 @@ public sealed class MainViewModel : ObservableObject
     private string _lastCliErrorLog = string.Empty;
     private string _previewQaSummary = "Запустите маршрут или выберите папку текстур, чтобы увидеть рендеры и PBR-карты (_D / _N / _ORM / _MaskMap).";
     private BatchQueueItem? _selectedBatchItem;
+    private bool _isCompactMode;
+    private bool _isFloatingCommandOpen;
 
     private readonly StringBuilder _logBuilder = new();
     private readonly object _logLock = new();
+
+    public event Action? YieldFocusRequested;
 
     public MainViewModel(AppSettings settings)
     {
@@ -64,6 +68,8 @@ public sealed class MainViewModel : ObservableObject
             CopyFullErrorReport,
             () => !string.IsNullOrWhiteSpace(LastCliErrorLog) || !string.IsNullOrWhiteSpace(LogText) || _lastJobContext is not null);
         ClearLogsCommand = new RelayCommand(ClearLogs);
+        ToggleCompactModeCommand = new RelayCommand(() => IsCompactMode = !IsCompactMode);
+        ToggleFloatingCommandWindowCommand = new RelayCommand(() => IsFloatingCommandOpen = !IsFloatingCommandOpen);
 
         Copilot = new AiCopilotViewModel(
             () => _settings,
@@ -80,7 +86,8 @@ public sealed class MainViewModel : ObservableObject
             _localAiService,
             _processRunner,
             AppendLog,
-            ReportCliError);
+            ReportCliError,
+            () => YieldFocusRequested?.Invoke());
 
         AddStepCommand = new RelayCommand(param =>
         {
@@ -135,6 +142,46 @@ public sealed class MainViewModel : ObservableObject
             OnPropertyChanged();
         }
     }
+
+    public bool AutoYieldTo3DEditor
+    {
+        get => _settings.AutoYieldTo3DEditor;
+        set
+        {
+            if (_settings.AutoYieldTo3DEditor == value) return;
+            _settings.AutoYieldTo3DEditor = value;
+            _settings.Save();
+            OnPropertyChanged();
+        }
+    }
+
+    public bool IsCompactMode
+    {
+        get => _isCompactMode;
+        set
+        {
+            if (SetProperty(ref _isCompactMode, value))
+            {
+                OnPropertyChanged(nameof(CompactModeButtonText));
+            }
+        }
+    }
+
+    public string CompactModeButtonText => IsCompactMode ? "Полный вид" : "Мини-чат";
+
+    public bool IsFloatingCommandOpen
+    {
+        get => _isFloatingCommandOpen;
+        set
+        {
+            if (SetProperty(ref _isFloatingCommandOpen, value))
+            {
+                OnPropertyChanged(nameof(FloatingCommandButtonText));
+            }
+        }
+    }
+
+    public string FloatingCommandButtonText => IsFloatingCommandOpen ? "Скрыть окошко" : "Окошко команд";
 
     public ObservableCollection<PipelineStep> PipelineSteps { get; } = [];
     public ObservableCollection<PreviewMediaItem> PreviewItems { get; } = [];
@@ -288,6 +335,8 @@ public sealed class MainViewModel : ObservableObject
     public RelayCommand CopyErrorLogCommand { get; }
     public RelayCommand CopyFullErrorReportCommand { get; }
     public RelayCommand ClearLogsCommand { get; }
+    public RelayCommand ToggleCompactModeCommand { get; }
+    public RelayCommand ToggleFloatingCommandWindowCommand { get; }
 
     public RelayCommand AddStepCommand { get; }
     public RelayCommand RemoveStepCommand { get; }
@@ -319,6 +368,7 @@ public sealed class MainViewModel : ObservableObject
         Copilot.ReloadDocs();
         OnPropertyChanged(nameof(Settings));
         OnPropertyChanged(nameof(SelectedThemeMode));
+        OnPropertyChanged(nameof(AutoYieldTo3DEditor));
         OnPropertyChanged(nameof(RiggingSummary));
         AppendLog("[Settings] Конфигурация сохранена.");
     }

@@ -93,10 +93,24 @@ public sealed partial class LiveBridgeService(IProcessRunner processRunner)
 
     public Task<LiveExecutionResult> SearchDazLibraryAsync(string query, AppSettings settings, CancellationToken ct, int limit = 25)
     {
+        var priorityDirs = new[] { settings.DazCustomLibrary1Dir, settings.DazCustomLibrary2Dir }
+            .Where(d => !string.IsNullOrWhiteSpace(d) && Directory.Exists(d))
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToArray();
+
         return SendDazBridgePayloadAsync(
-            new { action = "search_library", query, limit },
+            new { action = "search_library", query, limit, priorityDirs },
             settings,
-            timeoutSeconds: 45,
+            timeoutSeconds: 30,
+            ct);
+    }
+
+    public Task<LiveExecutionResult> SearchDazMorphsAsync(string query, string target, AppSettings settings, CancellationToken ct, int limit = 40)
+    {
+        return SendDazBridgePayloadAsync(
+            new { action = "search_morphs", query, target, limit },
+            settings,
+            timeoutSeconds: 20,
             ct);
     }
 
@@ -380,7 +394,7 @@ public sealed partial class LiveBridgeService(IProcessRunner processRunner)
         }
 
         var age = DateTime.UtcNow - File.GetLastWriteTimeUtc(hbPath);
-        return age.TotalSeconds < 6.0
+        return age.TotalSeconds < 30.0
             ? (true, "Live Watch активен")
             : (false, "Queue / CLI (daz_live_exec.dsa)");
     }
@@ -412,7 +426,26 @@ public sealed partial class LiveBridgeService(IProcessRunner processRunner)
             var dazScript = Path.Combine(settings.ScriptsDirectory, "daz_live_exec.dsa");
             if (File.Exists(settings.DazExePath) && File.Exists(dazScript))
             {
-                _ = processRunner.LaunchGuiProcess(settings.DazExePath, [dazScript], settings.WorkspaceRoot, null, out _);
+                // Запускаем отвязанно (/min) через скрытый cmd, чтобы при закрытии временного лаунчера Windows не возвращала фокус окну Hub поверх DAZ
+                try
+                {
+                    using var launcher = new System.Diagnostics.Process
+                    {
+                        StartInfo = new System.Diagnostics.ProcessStartInfo
+                        {
+                            FileName = "cmd.exe",
+                            Arguments = $"/c start \"\" /min \"{settings.DazExePath}\" \"{dazScript}\"",
+                            WorkingDirectory = settings.WorkspaceRoot,
+                            CreateNoWindow = true,
+                            UseShellExecute = false
+                        }
+                    };
+                    launcher.Start();
+                }
+                catch
+                {
+                    _ = processRunner.LaunchGuiProcess(settings.DazExePath, [dazScript], settings.WorkspaceRoot, null, out _);
+                }
             }
             else
             {

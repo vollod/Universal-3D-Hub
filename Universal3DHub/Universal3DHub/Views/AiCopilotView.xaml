@@ -415,10 +415,17 @@
                          Text="{Binding InputText, UpdateSourceTrigger=PropertyChanged}"
                          AcceptsReturn="True"
                          TextWrapping="Wrap"
-                         Height="56"
+                         Height="120"
+                         MinHeight="96"
+                         FontSize="13"
+                         Padding="8,6"
                          VerticalContentAlignment="Top"
                          VerticalScrollBarVisibility="Auto"
-                         ToolTip="Задайте задачу активному Агенту-Помощнику (DAZ / Blender / 3ds Max / ModKit / UE5 / Unity)" />
+                         ToolTip="Задайте задачу активному Агенту-Помощнику (Enter — новая строка, Ctrl+Enter — отправить)">
+                    <TextBox.InputBindings>
+                        <KeyBinding Modifiers="Control" Key="Return" Command="{Binding SendMessageCommand}" />
+                    </TextBox.InputBindings>
+                </TextBox>
                 <StackPanel Grid.Column="2" Orientation="Vertical" VerticalAlignment="Center">
                     <Button Content="Скриншот окна (F9)"
                             Command="{Binding CaptureScreenshotCommand}"
@@ -434,7 +441,8 @@
                                 BorderBrush="#2563EB"
                                 FontWeight="SemiBold"
                                 FontSize="12"
-                                Padding="10,5" />
+                                Padding="10,5"
+                                ToolTip="Отправить команду (также Ctrl+Enter в поле ввода)" />
                         <Button Content="Стоп"
                                 Command="{Binding StopGenerationCommand}"
                                 Visibility="{Binding IsSending, Converter={StaticResource BoolToVis}}"

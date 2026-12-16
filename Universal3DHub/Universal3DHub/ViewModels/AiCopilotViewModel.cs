@@ -26,6 +26,7 @@ public sealed partial class AiCopilotViewModel : ObservableObject
     private readonly UnityAdapter _unityAdapter;
     private readonly Action<string> _appendMainLog;
     private readonly Action<string> _reportCliError;
+    private readonly Action? _yieldFocusTo3D;
 
     private CopilotContext _selectedContext = CopilotContext.DAZ;
     private CopilotContext _transitionTargetContext = CopilotContext.Blender;
@@ -57,7 +58,8 @@ public sealed partial class AiCopilotViewModel : ObservableObject
         LocalAiService localAiService,
         IProcessRunner processRunner,
         Action<string> appendMainLog,
-        Action<string> reportCliError)
+        Action<string> reportCliError,
+        Action? yieldFocusTo3D = null)
     {
         _getSettings = getSettings;
         _getActiveManifest = getActiveManifest;
@@ -73,6 +75,7 @@ public sealed partial class AiCopilotViewModel : ObservableObject
         _unityAdapter = new UnityAdapter(_texturePipeline, _liveBridge);
         _appendMainLog = appendMainLog;
         _reportCliError = reportCliError;
+        _yieldFocusTo3D = yieldFocusTo3D;
 
         ReloadDocs();
 
@@ -168,6 +171,8 @@ public sealed partial class AiCopilotViewModel : ObservableObject
     public bool IsUnrealActive => SelectedContext == CopilotContext.Unreal;
     public bool IsUnityActive => SelectedContext == CopilotContext.Unity;
     public bool IsGeneralActive => SelectedContext == CopilotContext.General;
+
+    public string ActiveStationShortName => GetShortStationName(SelectedContext);
 
     public string ActiveAgentStatusText
     {
@@ -344,6 +349,7 @@ public sealed partial class AiCopilotViewModel : ObservableObject
         OnPropertyChanged(nameof(IsUnrealActive));
         OnPropertyChanged(nameof(IsUnityActive));
         OnPropertyChanged(nameof(IsGeneralActive));
+        OnPropertyChanged(nameof(ActiveStationShortName));
         OnPropertyChanged(nameof(ActiveAgentStatusText));
 
         TransitionTargetContext = SuggestNextStation(nextStation);
@@ -1161,6 +1167,34 @@ public sealed partial class AiCopilotViewModel : ObservableObject
         }
 
         // --- DAZ Tools ---
+        if (toolLower == "search_morphs")
+        {
+            var target = string.Empty;
+            try
+            {
+                using var doc = JsonDocument.Parse(req.RawJson);
+                if (doc.RootElement.TryGetProperty("target", out var tProp))
+                {
+                    target = tProp.GetString() ?? string.Empty;
+                }
+            }
+            catch
+            {
+                // Необязательный параметр target
+            }
+
+            _appendMainLog($"[DAZ Agent {step}/{maxSteps}] Быстрый поиск морфов в памяти сцены: '{req.Query}'...");
+            var res = await _liveBridge.SearchDazMorphsAsync(req.Query, target, settings, CancellationToken.None);
+            if (res.Ok)
+            {
+                AddSystemNote($"[DAZ Agent {step}/{maxSteps}] Поиск морфов '{req.Query}': {res.Output}", CopilotContext.DAZ);
+                return ($"[РЕЗУЛЬТАТ search_morphs('{req.Query}')]:\n{TruncateForContext(res.DataJson ?? res.Output, 6500)}", false);
+            }
+
+            AddSystemNote($"[DAZ Agent {step}/{maxSteps}] Ошибка search_morphs '{req.Query}': {res.Error}", CopilotContext.DAZ);
+            return ($"[ОШИБКА search_morphs]: {res.Error}", false);
+        }
+
         if (toolLower == "search_library")
         {
             _appendMainLog($"[DAZ Agent {step}/{maxSteps}] Поиск в библиотеке DAZ: '{req.Query}'...");
@@ -1187,6 +1221,7 @@ public sealed partial class AiCopilotViewModel : ObservableObject
             {
                 RecordCreativeToolSuccess(station, toolLower, res.Output);
                 AddSystemNote($"[DAZ Agent {step}/{maxSteps}] {toolLower}: {res.Output}", CopilotContext.DAZ);
+                YieldFocusIfEnabled();
                 var dataNote = string.IsNullOrWhiteSpace(res.DataJson) ? string.Empty : $"\nData:\n{TruncateForContext(res.DataJson, 3000)}";
                 return ($"[РЕЗУЛЬТАТ {toolLower} OK]: {res.Output}{dataNote}", false);
             }
@@ -1209,6 +1244,7 @@ public sealed partial class AiCopilotViewModel : ObservableObject
             {
                 RecordCreativeToolSuccess(station, actName, res.Output);
                 AddSystemNote($"[Blender Agent {step}/{maxSteps}] {res.Output}", CopilotContext.Blender);
+                YieldFocusIfEnabled();
                 var dataNote = string.IsNullOrWhiteSpace(res.DataJson) ? string.Empty : $"\nData:\n{TruncateForContext(res.DataJson, 3000)}";
                 return ($"[РЕЗУЛЬТАТ blender_action OK]: {res.Output}{dataNote}", false);
             }
@@ -1230,6 +1266,7 @@ public sealed partial class AiCopilotViewModel : ObservableObject
             {
                 RecordCreativeToolSuccess(station, actName, res.Output);
                 AddSystemNote($"[Max Agent {step}/{maxSteps}] {res.Output}", CopilotContext.Max3ds);
+                YieldFocusIfEnabled();
                 var dataNote = string.IsNullOrWhiteSpace(res.DataJson) ? string.Empty : $"\nData:\n{TruncateForContext(res.DataJson, 3000)}";
                 return ($"[РЕЗУЛЬТАТ max_action OK]: {res.Output}{dataNote}", false);
             }
@@ -1252,6 +1289,7 @@ public sealed partial class AiCopilotViewModel : ObservableObject
             {
                 RecordCreativeToolSuccess(station, actName, res.Output);
                 AddSystemNote($"[UE5 Agent {step}/{maxSteps}] {res.Output}", CopilotContext.Unreal);
+                YieldFocusIfEnabled();
                 var dataNote = string.IsNullOrWhiteSpace(res.DataJson) ? string.Empty : $"\nData:\n{TruncateForContext(res.DataJson, 3000)}";
                 return ($"[РЕЗУЛЬТАТ ue5_action OK]: {res.Output}{dataNote}", false);
             }
@@ -1273,6 +1311,7 @@ public sealed partial class AiCopilotViewModel : ObservableObject
             {
                 RecordCreativeToolSuccess(station, actName, res.Output);
                 AddSystemNote($"[Unity Agent {step}/{maxSteps}] {res.Output}", CopilotContext.Unity);
+                YieldFocusIfEnabled();
                 var dataNote = string.IsNullOrWhiteSpace(res.DataJson) ? string.Empty : $"\nData:\n{TruncateForContext(res.DataJson, 3000)}";
                 return ($"[РЕЗУЛЬТАТ unity_action OK]: {res.Output}{dataNote}", false);
             }
@@ -1368,6 +1407,7 @@ public sealed partial class AiCopilotViewModel : ObservableObject
             if (res.Ok)
             {
                 RecordCreativeToolSuccess(station, toolLower, res.Output);
+                YieldFocusIfEnabled();
                 var dataNote = string.IsNullOrWhiteSpace(res.DataJson) ? string.Empty : $"\nData:\n{TruncateForContext(res.DataJson, 3000)}";
                 return ($"[РЕЗУЛЬТАТ {toolLower} OK]: {res.Output}{dataNote}", false);
             }
@@ -1567,6 +1607,7 @@ public sealed partial class AiCopilotViewModel : ObservableObject
                     ? "Выполнено успешно (шаг Undo создан)."
                     : res.Output;
                 _appendMainLog($"[LiveBridge/{block.TargetTool}] Скрипт выполнен успешно.");
+                YieldFocusIfEnabled();
             }
             else
             {
@@ -1586,6 +1627,14 @@ public sealed partial class AiCopilotViewModel : ObservableObject
         finally
         {
             block.IsExecuting = false;
+        }
+    }
+
+    private void YieldFocusIfEnabled()
+    {
+        if (_getSettings().AutoYieldTo3DEditor)
+        {
+            _yieldFocusTo3D?.Invoke();
         }
     }
 

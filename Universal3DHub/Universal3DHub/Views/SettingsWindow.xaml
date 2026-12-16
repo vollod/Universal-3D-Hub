@@ -38,6 +38,9 @@
                             <RowDefinition Height="Auto" />
                             <RowDefinition Height="Auto" />
                             <RowDefinition Height="Auto" />
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="Auto" />
                         </Grid.RowDefinitions>
 
                         <TextBlock Grid.Row="0" Grid.Column="0" Text="Тема интерфейса" VerticalAlignment="Center" Margin="0,0,8,8" />
@@ -48,47 +51,63 @@
                                   SelectedValue="{Binding EditableSettings.ThemeMode}"
                                   Margin="0,0,6,8" />
 
-                        <TextBlock Grid.Row="1" Grid.Column="0" Text="Рабочая папка (Workspace)" VerticalAlignment="Center" Margin="0,0,8,8" />
-                        <TextBox Grid.Row="1" Grid.Column="1" Text="{Binding EditableSettings.WorkspaceRoot}" Margin="0,0,6,8" />
-                        <Button Grid.Row="1" Grid.Column="2" Content="..." Command="{Binding BrowseFolderCommand}" CommandParameter="WorkspaceRoot" Margin="0,0,0,8" />
+                        <CheckBox Grid.Row="1" Grid.Column="1" Grid.ColumnSpan="2"
+                                  Content="Не перекрывать 3D-окно (уступать фокус после команд в Live Bridge)"
+                                  IsChecked="{Binding EditableSettings.AutoYieldTo3DEditor}"
+                                  Margin="0,0,0,10"
+                                  ToolTip="После отправки команды в DAZ / Blender / 3ds Max / UE5 / Unity окно Хаба уступает передний план 3D-редактору и поднимается только при выборе Хаба." />
 
-                        <TextBlock Grid.Row="2" Grid.Column="0" Text="Папка скриптов (Scripts)" VerticalAlignment="Center" Margin="0,0,8,8" />
-                        <TextBox Grid.Row="2" Grid.Column="1" Text="{Binding EditableSettings.ScriptsDirectory}" Margin="0,0,6,8" />
-                        <Button Grid.Row="2" Grid.Column="2" Content="..." Command="{Binding BrowseFolderCommand}" CommandParameter="ScriptsDirectory" Margin="0,0,0,8" />
+                        <TextBlock Grid.Row="2" Grid.Column="0" Text="Рабочая папка (Workspace)" VerticalAlignment="Center" Margin="0,0,8,8" />
+                        <TextBox Grid.Row="2" Grid.Column="1" Text="{Binding EditableSettings.WorkspaceRoot}" Margin="0,0,6,8" />
+                        <Button Grid.Row="2" Grid.Column="2" Content="..." Command="{Binding BrowseFolderCommand}" CommandParameter="WorkspaceRoot" Margin="0,0,0,8" />
 
-                        <TextBlock Grid.Row="3" Grid.Column="0" Text="Файл bone_mapping.json" VerticalAlignment="Center" Margin="0,0,8,8" />
-                        <TextBox Grid.Row="3" Grid.Column="1" Text="{Binding EditableSettings.BoneMappingFilePath}" Margin="0,0,6,8" />
-                        <Button Grid.Row="3" Grid.Column="2" Content="..." Command="{Binding BrowseFileCommand}" CommandParameter="BoneMappingFilePath" Margin="0,0,0,8" />
+                        <TextBlock Grid.Row="3" Grid.Column="0" Text="Папка скриптов (Scripts)" VerticalAlignment="Center" Margin="0,0,8,8" />
+                        <TextBox Grid.Row="3" Grid.Column="1" Text="{Binding EditableSettings.ScriptsDirectory}" Margin="0,0,6,8" />
+                        <Button Grid.Row="3" Grid.Column="2" Content="..." Command="{Binding BrowseFolderCommand}" CommandParameter="ScriptsDirectory" Margin="0,0,0,8" />
 
-                        <TextBlock Grid.Row="4" Grid.Column="0" Text="DAZStudio.exe" VerticalAlignment="Center" Margin="0,0,8,8" />
-                        <TextBox Grid.Row="4" Grid.Column="1" Text="{Binding EditableSettings.DazExePath}" Margin="0,0,6,8" />
-                        <Button Grid.Row="4" Grid.Column="2" Content="..." Command="{Binding BrowseFileCommand}" CommandParameter="DazExePath" Margin="0,0,0,8" />
+                        <TextBlock Grid.Row="4" Grid.Column="0" Text="Файл bone_mapping.json" VerticalAlignment="Center" Margin="0,0,8,8" />
+                        <TextBox Grid.Row="4" Grid.Column="1" Text="{Binding EditableSettings.BoneMappingFilePath}" Margin="0,0,6,8" />
+                        <Button Grid.Row="4" Grid.Column="2" Content="..." Command="{Binding BrowseFileCommand}" CommandParameter="BoneMappingFilePath" Margin="0,0,0,8" />
 
-                        <TextBlock Grid.Row="5" Grid.Column="0" Text="blender.exe" VerticalAlignment="Center" Margin="0,0,8,8" />
-                        <TextBox Grid.Row="5" Grid.Column="1" Text="{Binding EditableSettings.BlenderExePath}" Margin="0,0,6,8" />
-                        <Button Grid.Row="5" Grid.Column="2" Content="..." Command="{Binding BrowseFileCommand}" CommandParameter="BlenderExePath" Margin="0,0,0,8" />
+                        <TextBlock Grid.Row="5" Grid.Column="0" Text="DAZStudio.exe" VerticalAlignment="Center" Margin="0,0,8,8" />
+                        <TextBox Grid.Row="5" Grid.Column="1" Text="{Binding EditableSettings.DazExePath}" Margin="0,0,6,8" />
+                        <Button Grid.Row="5" Grid.Column="2" Content="..." Command="{Binding BrowseFileCommand}" CommandParameter="DazExePath" Margin="0,0,0,8" />
 
-                        <TextBlock Grid.Row="6" Grid.Column="0" Text="3dsmax.exe (GUI)" VerticalAlignment="Center" Margin="0,0,8,8" />
-                        <TextBox Grid.Row="6" Grid.Column="1" Text="{Binding EditableSettings.MaxExePath}" Margin="0,0,6,8" />
-                        <Button Grid.Row="6" Grid.Column="2" Content="..." Command="{Binding BrowseFileCommand}" CommandParameter="MaxExePath" Margin="0,0,0,8" />
+                        <TextBlock Grid.Row="6" Grid.Column="0" Text="Личная библиотека DAZ #1" VerticalAlignment="Center" Margin="0,0,8,8" />
+                        <TextBox Grid.Row="6" Grid.Column="1" Text="{Binding EditableSettings.DazCustomLibrary1Dir}" Margin="0,0,6,8"
+                                 ToolTip="Путь к вашей основной личной папке контента DAZ (например D:\DAZ_MyLibrary) — Агент ищет в ней мгновенно вместо обхода всех библиотек." />
+                        <Button Grid.Row="6" Grid.Column="2" Content="..." Command="{Binding BrowseFolderCommand}" CommandParameter="DazCustomLibrary1Dir" Margin="0,0,0,8" />
 
-                        <TextBlock Grid.Row="7" Grid.Column="0" Text="3dsmaxbatch.exe (CLI)" VerticalAlignment="Center" Margin="0,0,8,8" />
-                        <TextBox Grid.Row="7" Grid.Column="1" Text="{Binding EditableSettings.MaxBatchExePath}" Margin="0,0,6,8" />
-                        <Button Grid.Row="7" Grid.Column="2" Content="..." Command="{Binding BrowseFileCommand}" CommandParameter="MaxBatchExePath" Margin="0,0,0,8" />
+                        <TextBlock Grid.Row="7" Grid.Column="0" Text="Личная библиотека DAZ #2" VerticalAlignment="Center" Margin="0,0,8,8" />
+                        <TextBox Grid.Row="7" Grid.Column="1" Text="{Binding EditableSettings.DazCustomLibrary2Dir}" Margin="0,0,6,8"
+                                 ToolTip="Вторая личная папка контента DAZ (например D:\DAZ_CustomMorphs) для быстрого поиска .duf/.dsa." />
+                        <Button Grid.Row="7" Grid.Column="2" Content="..." Command="{Binding BrowseFolderCommand}" CommandParameter="DazCustomLibrary2Dir" Margin="0,0,0,8" />
 
-                        <TextBlock Grid.Row="8" Grid.Column="0" Text="Проекты inZOI ModKit" VerticalAlignment="Center" Margin="0,0,8,8" />
-                        <TextBox Grid.Row="8" Grid.Column="1" Text="{Binding EditableSettings.ModKitProjectsDir}" Margin="0,0,6,8" />
-                        <Button Grid.Row="8" Grid.Column="2" Content="..." Command="{Binding BrowseFolderCommand}" CommandParameter="ModKitProjectsDir" Margin="0,0,0,8" />
+                        <TextBlock Grid.Row="8" Grid.Column="0" Text="blender.exe" VerticalAlignment="Center" Margin="0,0,8,8" />
+                        <TextBox Grid.Row="8" Grid.Column="1" Text="{Binding EditableSettings.BlenderExePath}" Margin="0,0,6,8" />
+                        <Button Grid.Row="8" Grid.Column="2" Content="..." Command="{Binding BrowseFileCommand}" CommandParameter="BlenderExePath" Margin="0,0,0,8" />
 
-                        <TextBlock Grid.Row="9" Grid.Column="0" Text="Проекты Unreal Engine 5" VerticalAlignment="Center" Margin="0,0,8,8" />
-                        <TextBox Grid.Row="9" Grid.Column="1" Text="{Binding EditableSettings.UnrealProjectsDir}" Margin="0,0,6,8" />
-                        <Button Grid.Row="9" Grid.Column="2" Content="..." Command="{Binding BrowseFolderCommand}" CommandParameter="UnrealProjectsDir" Margin="0,0,0,8" />
+                        <TextBlock Grid.Row="9" Grid.Column="0" Text="3dsmax.exe (GUI)" VerticalAlignment="Center" Margin="0,0,8,8" />
+                        <TextBox Grid.Row="9" Grid.Column="1" Text="{Binding EditableSettings.MaxExePath}" Margin="0,0,6,8" />
+                        <Button Grid.Row="9" Grid.Column="2" Content="..." Command="{Binding BrowseFileCommand}" CommandParameter="MaxExePath" Margin="0,0,0,8" />
 
-                        <TextBlock Grid.Row="10" Grid.Column="0" Text="Проекты Unity (Assets)" VerticalAlignment="Center" Margin="0,0,8,8" />
-                        <TextBox Grid.Row="10" Grid.Column="1" Text="{Binding EditableSettings.UnityProjectsDir}" Margin="0,0,6,8" />
-                        <Button Grid.Row="10" Grid.Column="2" Content="..." Command="{Binding BrowseFolderCommand}" CommandParameter="UnityProjectsDir" Margin="0,0,0,8" />
+                        <TextBlock Grid.Row="10" Grid.Column="0" Text="3dsmaxbatch.exe (CLI)" VerticalAlignment="Center" Margin="0,0,8,8" />
+                        <TextBox Grid.Row="10" Grid.Column="1" Text="{Binding EditableSettings.MaxBatchExePath}" Margin="0,0,6,8" />
+                        <Button Grid.Row="10" Grid.Column="2" Content="..." Command="{Binding BrowseFileCommand}" CommandParameter="MaxBatchExePath" Margin="0,0,0,8" />
 
-                        <StackPanel Grid.Row="11" Grid.Column="0" Grid.ColumnSpan="3" Margin="0,8,0,0">
+                        <TextBlock Grid.Row="11" Grid.Column="0" Text="Проекты inZOI ModKit" VerticalAlignment="Center" Margin="0,0,8,8" />
+                        <TextBox Grid.Row="11" Grid.Column="1" Text="{Binding EditableSettings.ModKitProjectsDir}" Margin="0,0,6,8" />
+                        <Button Grid.Row="11" Grid.Column="2" Content="..." Command="{Binding BrowseFolderCommand}" CommandParameter="ModKitProjectsDir" Margin="0,0,0,8" />
+
+                        <TextBlock Grid.Row="12" Grid.Column="0" Text="Проекты Unreal Engine 5" VerticalAlignment="Center" Margin="0,0,8,8" />
+                        <TextBox Grid.Row="12" Grid.Column="1" Text="{Binding EditableSettings.UnrealProjectsDir}" Margin="0,0,6,8" />
+                        <Button Grid.Row="12" Grid.Column="2" Content="..." Command="{Binding BrowseFolderCommand}" CommandParameter="UnrealProjectsDir" Margin="0,0,0,8" />
+
+                        <TextBlock Grid.Row="13" Grid.Column="0" Text="Проекты Unity (Assets)" VerticalAlignment="Center" Margin="0,0,8,8" />
+                        <TextBox Grid.Row="13" Grid.Column="1" Text="{Binding EditableSettings.UnityProjectsDir}" Margin="0,0,6,8" />
+                        <Button Grid.Row="13" Grid.Column="2" Content="..." Command="{Binding BrowseFolderCommand}" CommandParameter="UnityProjectsDir" Margin="0,0,0,8" />
+
+                        <StackPanel Grid.Row="14" Grid.Column="0" Grid.ColumnSpan="3" Margin="0,8,0,0">
                             <TextBlock Text="Установка Live-мостов в 1 клик:" FontWeight="SemiBold" Margin="0,0,0,6" />
                             <WrapPanel Margin="0,0,0,6">
                                 <Button Content="Установить аддон в Blender" Command="{Binding InstallBlenderAddonCommand}" FontSize="11" Padding="10,4" Margin="0,0,6,4" />

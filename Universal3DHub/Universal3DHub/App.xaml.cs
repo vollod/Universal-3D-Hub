@@ -19,6 +19,7 @@ public partial class App : Application
         ThemeService.StartSystemThemeListener(() => mainViewModel.Settings.ThemeMode);
 
         var mainWindow = new MainWindow(mainViewModel);
+        ShutdownMode = ShutdownMode.OnMainWindowClose;
         MainWindow = mainWindow;
         mainWindow.Show();
     }
