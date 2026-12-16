@@ -1,10 +1,10 @@
 {
   "schema": 1,
-  "task": "T-015a",
+  "task": "T-019a",
   "turn": "agent",
-  "base": "0c1c726",
+  "base": "80dcd55",
   "round": 1,
   "bounces": 0,
-  "updated": "2026-12-16T07:02:00-08:00",
-  "comment": "T-015a implemented (material_texture_swap in Blender addon with target/category/wildcard/slotIndex filters, 10 material presets, Non-Color PBR maps preserving UV links, materials_spec.json sync, C# LiveBridgeService/PipelineRecipeService/AiCopilotViewModel/ContextLoaderService, Docs/skills/creative_materials_nodes.md, BlenderMaterialSwapTests). Waiting for Windows verify.ps1."
+  "updated": "2026-12-16T08:25:00-08:00",
+  "comment": "T-018 verified on Windows (157/157 PASS). T-019a implemented (HybridCreatureSpec contract and recipes for centaur, fairy_winged, harpy, naga_lamia: Docs/hybrid_creature_profiles.json, HybridCreatureSpec.cs, HybridCreatureSpecService.cs, PipelineRecipeType.TransformSpeciesHybrid, LiveBridgeService.BuildAssembleHybridCreaturePayload, creative_proportions_fantasy.md section 5, ContextLoaderService.cs, HybridCreatureSpecTests.cs). Waiting for Windows verify.ps1 before T-019b."
 }

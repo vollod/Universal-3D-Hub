@@ -1,0 +1,16 @@
+Universal3DHub/Universal3DHub/Models/BoneMappingModels.cs
+Universal3DHub/Universal3DHub/Services/BoneMappingService.cs
+Scripts/blender_worker.py
+Scripts/blender_live_addon.py
+Universal3DHub/Universal3DHub/Services/LiveBridgeService.cs
+Universal3DHub/Universal3DHub/Services/PipelineRecipeService.cs
+Universal3DHub/Universal3DHub/ViewModels/AiCopilotViewModel.cs
+Universal3DHub/Universal3DHub/Services/ContextLoaderService.cs
+Docs/skills/daz_cross_gen_clothing.md
+Universal3DHub/Universal3DHub.Tests/CrossGenesisConversionTests.cs
+handoff/STATE.json
+handoff/ROADMAP.md
+handoff/KNOWN-ISSUES.md
+handoff/tasks/T-017/brief.md
+handoff/tasks/T-018/brief.md
+handoff/tasks/T-018/files.txt

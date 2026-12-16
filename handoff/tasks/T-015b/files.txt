@@ -1,0 +1,13 @@
+Scripts/daz_live_exec.dsa
+Universal3DHub/Universal3DHub/Services/LiveBridgeService.cs
+Universal3DHub/Universal3DHub/Services/PipelineRecipeService.cs
+Universal3DHub/Universal3DHub/ViewModels/AiCopilotViewModel.cs
+Universal3DHub/Universal3DHub/Services/ContextLoaderService.cs
+Docs/skills/creative_materials_nodes.md
+Universal3DHub/Universal3DHub.Tests/DazMaterialSwapTests.cs
+Universal3DHub/Universal3DHub.Tests/PipelineRecipeServiceTests.cs
+handoff/STATE.json
+handoff/ROADMAP.md
+handoff/KNOWN-ISSUES.md
+handoff/tasks/T-015b/brief.md
+handoff/tasks/T-015b/files.txt

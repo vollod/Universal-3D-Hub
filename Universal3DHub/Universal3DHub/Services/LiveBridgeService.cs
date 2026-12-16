@@ -291,6 +291,50 @@ public sealed partial class LiveBridgeService
         return SendDazBridgePayloadAsync(payload, settings, timeoutSeconds, ct);
     }
 
+    public static Dictionary<string, object?> BuildDazMaterialSwapPayload(
+        IReadOnlyDictionary<string, object?>? parameters = null)
+    {
+        var payload = parameters is null
+            ? new Dictionary<string, object?>(StringComparer.OrdinalIgnoreCase)
+            : new Dictionary<string, object?>(parameters, StringComparer.OrdinalIgnoreCase);
+
+        payload.Remove("tool");
+        payload["action"] = "set_surface_material";
+        return payload;
+    }
+
+    public Task<LiveExecutionResult> ExecuteDazMaterialSwapAsync(
+        AppSettings settings,
+        IReadOnlyDictionary<string, object?>? parameters = null,
+        CancellationToken ct = default,
+        int timeoutSeconds = 60)
+    {
+        var payload = BuildDazMaterialSwapPayload(parameters);
+        return SendDazBridgePayloadAsync(payload, settings, timeoutSeconds, ct);
+    }
+
+    public static Dictionary<string, object?> BuildDazPoseAnimatePayload(
+        IReadOnlyDictionary<string, object?>? parameters = null)
+    {
+        var payload = parameters is null
+            ? new Dictionary<string, object?>(StringComparer.OrdinalIgnoreCase)
+            : new Dictionary<string, object?>(parameters, StringComparer.OrdinalIgnoreCase);
+
+        payload.Remove("tool");
+        payload["action"] = "pose_to_pose_animate";
+        return payload;
+    }
+
+    public Task<LiveExecutionResult> ExecuteDazPoseAnimateAsync(
+        AppSettings settings,
+        IReadOnlyDictionary<string, object?>? parameters = null,
+        CancellationToken ct = default,
+        int timeoutSeconds = 60)
+    {
+        var payload = BuildDazPoseAnimatePayload(parameters);
+        return SendDazBridgePayloadAsync(payload, settings, timeoutSeconds, ct);
+    }
+
     public static Dictionary<string, object?> BuildBlenderFitLayersPayload(
         IReadOnlyDictionary<string, object?>? parameters = null)
     {
@@ -347,6 +391,61 @@ public sealed partial class LiveBridgeService
         return ExecuteBlenderStructuredActionAsync(payload, settings, ct, timeoutMs, headlessContext);
     }
 
+    public static Dictionary<string, object?> BuildConvertGenesisPayload(
+        IReadOnlyDictionary<string, object?>? parameters = null,
+        string? boneMappingPath = null)
+    {
+        var payload = parameters is null
+            ? new Dictionary<string, object?>(StringComparer.OrdinalIgnoreCase)
+            : new Dictionary<string, object?>(parameters, StringComparer.OrdinalIgnoreCase);
+
+        payload.Remove("tool");
+        payload.Remove("station");
+        payload["action"] = "convert_genesis";
+
+        if (!string.IsNullOrWhiteSpace(boneMappingPath)
+            && !payload.ContainsKey("boneMappingPath"))
+        {
+            payload["boneMappingPath"] = boneMappingPath.Trim();
+        }
+
+        return payload;
+    }
+
+    public Task<LiveExecutionResult> ExecuteBlenderConvertGenesisAsync(
+        AppSettings settings,
+        IReadOnlyDictionary<string, object?>? parameters = null,
+        CancellationToken ct = default,
+        int timeoutMs = 120000,
+        BlenderHeadlessContext? headlessContext = null)
+    {
+        var payload = BuildConvertGenesisPayload(parameters, settings.BoneMappingFilePath);
+        return ExecuteBlenderStructuredActionAsync(payload, settings, ct, timeoutMs, headlessContext);
+    }
+
+    public static Dictionary<string, object?> BuildAssembleHybridCreaturePayload(
+        IReadOnlyDictionary<string, object?>? parameters = null)
+    {
+        var raw = parameters is null
+            ? new Dictionary<string, object?>(StringComparer.OrdinalIgnoreCase)
+            : new Dictionary<string, object?>(parameters, StringComparer.OrdinalIgnoreCase);
+
+        var archetypeQuery = raw.GetValueOrDefault("archetype")?.ToString()
+            ?? raw.GetValueOrDefault("species")?.ToString()
+            ?? raw.GetValueOrDefault("hybridType")?.ToString();
+
+        if (!string.IsNullOrWhiteSpace(archetypeQuery)
+            && HybridCreatureSpecService.TryResolveSpec(archetypeQuery, null, out var spec))
+        {
+            return HybridCreatureSpecService.BuildAssembleHybridPayload(spec, raw);
+        }
+
+        raw.Remove("tool");
+        raw.Remove("station");
+        raw["action"] = "assemble_hybrid_creature";
+        return raw;
+    }
+
     public static Dictionary<string, object?> BuildBlenderMaterialSwapPayload(
         IReadOnlyDictionary<string, object?>? parameters = null,
         string? jobDir = null)
@@ -379,6 +478,97 @@ public sealed partial class LiveBridgeService
     {
         var payload = BuildBlenderMaterialSwapPayload(parameters, jobDir);
         return ExecuteBlenderStructuredActionAsync(payload, settings, ct, timeoutMs, headlessContext);
+    }
+
+    public static Dictionary<string, object?> BuildBlenderPoseAnimatePayload(
+        IReadOnlyDictionary<string, object?>? parameters = null)
+    {
+        var payload = parameters is null
+            ? new Dictionary<string, object?>(StringComparer.OrdinalIgnoreCase)
+            : new Dictionary<string, object?>(parameters, StringComparer.OrdinalIgnoreCase);
+
+        payload.Remove("tool");
+        payload["action"] = "pose_to_pose_animate";
+        return payload;
+    }
+
+    public Task<LiveExecutionResult> ExecuteBlenderPoseAnimateAsync(
+        AppSettings settings,
+        IReadOnlyDictionary<string, object?>? parameters = null,
+        CancellationToken ct = default,
+        int timeoutMs = 120000,
+        BlenderHeadlessContext? headlessContext = null)
+    {
+        var payload = BuildBlenderPoseAnimatePayload(parameters);
+        return ExecuteBlenderStructuredActionAsync(payload, settings, ct, timeoutMs, headlessContext);
+    }
+
+    public static Dictionary<string, object?> BuildInspectSceneSpatialPayload(
+        IReadOnlyDictionary<string, object?>? parameters = null)
+    {
+        var payload = parameters is null
+            ? new Dictionary<string, object?>(StringComparer.OrdinalIgnoreCase)
+            : new Dictionary<string, object?>(parameters, StringComparer.OrdinalIgnoreCase);
+
+        payload.Remove("tool");
+        payload.Remove("station");
+        payload["action"] = "inspect_scene_spatial";
+        return payload;
+    }
+
+    public static Dictionary<string, object?> BuildFitPoseToSurfacePayload(
+        IReadOnlyDictionary<string, object?>? parameters = null)
+    {
+        var payload = parameters is null
+            ? new Dictionary<string, object?>(StringComparer.OrdinalIgnoreCase)
+            : new Dictionary<string, object?>(parameters, StringComparer.OrdinalIgnoreCase);
+
+        payload.Remove("tool");
+        payload.Remove("station");
+        payload["action"] = "fit_pose_to_surface";
+        return payload;
+    }
+
+    public Task<LiveExecutionResult> InspectBlenderSceneSpatialAsync(
+        AppSettings settings,
+        IReadOnlyDictionary<string, object?>? parameters = null,
+        CancellationToken ct = default,
+        int timeoutMs = 30000,
+        BlenderHeadlessContext? headlessContext = null)
+    {
+        var payload = BuildInspectSceneSpatialPayload(parameters);
+        return ExecuteBlenderStructuredActionAsync(payload, settings, ct, timeoutMs, headlessContext);
+    }
+
+    public Task<LiveExecutionResult> InspectDazSceneSpatialAsync(
+        AppSettings settings,
+        IReadOnlyDictionary<string, object?>? parameters = null,
+        CancellationToken ct = default,
+        int timeoutSeconds = 30)
+    {
+        var payload = BuildInspectSceneSpatialPayload(parameters);
+        return SendDazBridgePayloadAsync(payload, settings, timeoutSeconds, ct);
+    }
+
+    public Task<LiveExecutionResult> ExecuteBlenderFitPoseToSurfaceAsync(
+        AppSettings settings,
+        IReadOnlyDictionary<string, object?>? parameters = null,
+        CancellationToken ct = default,
+        int timeoutMs = 90000,
+        BlenderHeadlessContext? headlessContext = null)
+    {
+        var payload = BuildFitPoseToSurfacePayload(parameters);
+        return ExecuteBlenderStructuredActionAsync(payload, settings, ct, timeoutMs, headlessContext);
+    }
+
+    public Task<LiveExecutionResult> ExecuteDazFitPoseToSurfaceAsync(
+        AppSettings settings,
+        IReadOnlyDictionary<string, object?>? parameters = null,
+        CancellationToken ct = default,
+        int timeoutSeconds = 60)
+    {
+        var payload = BuildFitPoseToSurfacePayload(parameters);
+        return SendDazBridgePayloadAsync(payload, settings, timeoutSeconds, ct);
     }
 
     public Task<LiveExecutionResult> InspectBlenderSceneAsync(

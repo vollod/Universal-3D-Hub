@@ -1382,6 +1382,16 @@ public sealed partial class AiCopilotViewModel : ObservableObject
                         ["jobDir"] = activeJobDir
                     };
                 }
+                else if (recipeStep.TargetStation == NodeType.Blender
+                    && recipeStep.Action == "convert_genesis"
+                    && !string.IsNullOrWhiteSpace(settings.BoneMappingFilePath)
+                    && !stepPayload.ContainsKey("boneMappingPath"))
+                {
+                    stepPayload = new Dictionary<string, object?>(stepPayload, StringComparer.OrdinalIgnoreCase)
+                    {
+                        ["boneMappingPath"] = settings.BoneMappingFilePath.Trim()
+                    };
+                }
 
                 var stepRes = recipeStep.TargetStation == NodeType.Blender
                     ? await _liveBridge.ExecuteBlenderStructuredActionAsync(
@@ -1633,6 +1643,172 @@ public sealed partial class AiCopilotViewModel : ObservableObject
             return ($"[ОШИБКА {toolLower}]: {res.Error}\nЛог: {res.Output}", false);
         }
 
+        if (toolLower is "pose_to_pose_animate" or "animate_pose_to_pose" or "pose_to_pose_animation")
+        {
+            var rawDict = JsonSerializer.Deserialize<Dictionary<string, object?>>(req.RawJson) ?? [];
+            var requestedStation = rawDict.GetValueOrDefault("station")?.ToString()?.Trim();
+            var targetIsDaz = string.Equals(requestedStation, "daz", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(requestedStation, "dazstudio", StringComparison.OrdinalIgnoreCase)
+                || (string.IsNullOrWhiteSpace(requestedStation) && station == CopilotContext.DAZ);
+            var targetIsBlender = string.Equals(requestedStation, "blender", StringComparison.OrdinalIgnoreCase)
+                || (string.IsNullOrWhiteSpace(requestedStation) && station == CopilotContext.Blender);
+
+            if (!targetIsDaz && !targetIsBlender)
+            {
+                return ($"[ОШИБКА {toolLower}]: Анимация pose_to_pose_animate поддерживается в Blender и DAZ Studio (текущая станция: {station}). Укажите `station: \"blender\"` / `\"daz\"` или передайте эстафету через `request_hub_handoff`.", false);
+            }
+
+            if (targetIsDaz)
+            {
+                var dazPayload = LiveBridgeService.BuildDazPoseAnimatePayload(rawDict);
+                _appendMainLog($"[DAZ Agent {step}/{maxSteps}] Анимация pose_to_pose_animate (30 FPS + Undo)...");
+                var res = await _liveBridge.ExecuteDazStructuredActionAsync(dazPayload, settings, CancellationToken.None);
+                if (res.Ok)
+                {
+                    RecordCreativeToolSuccess(CopilotContext.DAZ, "pose_to_pose_animate", res.Output);
+                    AddSystemNote($"[DAZ Agent {step}/{maxSteps}] {res.Output}", CopilotContext.DAZ);
+                    YieldFocusIfEnabled();
+                    var dataNote = string.IsNullOrWhiteSpace(res.DataJson) ? string.Empty : $"\nData:\n{TruncateForContext(res.DataJson, 3500)}";
+                    return ($"[РЕЗУЛЬТАТ pose_to_pose_animate OK]: {res.Output}{dataNote}", false);
+                }
+
+                LastCopilotError = $"[DAZ Agent/pose_to_pose_animate] {res.Error}";
+                _reportCliError(LastCopilotError);
+                AddSystemNote($"[DAZ Agent {step}/{maxSteps}] Ошибка pose_to_pose_animate: {res.Error}", CopilotContext.DAZ);
+                return ($"[ОШИБКА pose_to_pose_animate]: {res.Error}\nЛог: {res.Output}", false);
+            }
+
+            var blenderPayload = LiveBridgeService.BuildBlenderPoseAnimatePayload(rawDict);
+            _appendMainLog($"[Blender Agent {step}/{maxSteps}] Анимация pose_to_pose_animate (Slotted Actions / IK)...");
+            var bRes = await _liveBridge.ExecuteBlenderStructuredActionAsync(
+                blenderPayload,
+                settings,
+                CancellationToken.None,
+                headlessContext: BuildBlenderHeadlessContext(settings));
+            if (bRes.Ok)
+            {
+                RecordCreativeToolSuccess(CopilotContext.Blender, "pose_to_pose_animate", bRes.Output);
+                AddSystemNote($"[Blender Agent {step}/{maxSteps}] {bRes.Output}", CopilotContext.Blender);
+                YieldFocusIfEnabled();
+                var dataNote = string.IsNullOrWhiteSpace(bRes.DataJson) ? string.Empty : $"\nData:\n{TruncateForContext(bRes.DataJson, 3500)}";
+                return ($"[РЕЗУЛЬТАТ pose_to_pose_animate OK]: {bRes.Output}{dataNote}", false);
+            }
+
+            LastCopilotError = $"[Blender Agent/pose_to_pose_animate] {bRes.Error}";
+            _reportCliError(LastCopilotError);
+            AddSystemNote($"[Blender Agent {step}/{maxSteps}] Ошибка pose_to_pose_animate: {bRes.Error}", CopilotContext.Blender);
+            return ($"[ОШИБКА pose_to_pose_animate]: {bRes.Error}", false);
+        }
+
+        if (toolLower is "inspect_scene_spatial" or "spatial_inspect" or "inspect_spatial")
+        {
+            var rawDict = JsonSerializer.Deserialize<Dictionary<string, object?>>(req.RawJson) ?? [];
+            var requestedStation = rawDict.GetValueOrDefault("station")?.ToString()?.Trim();
+            var targetIsDaz = string.Equals(requestedStation, "daz", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(requestedStation, "dazstudio", StringComparison.OrdinalIgnoreCase)
+                || (string.IsNullOrWhiteSpace(requestedStation) && station == CopilotContext.DAZ);
+            var targetIsBlender = string.Equals(requestedStation, "blender", StringComparison.OrdinalIgnoreCase)
+                || (string.IsNullOrWhiteSpace(requestedStation) && station == CopilotContext.Blender);
+
+            if (!targetIsDaz && !targetIsBlender)
+            {
+                return ($"[ОШИБКА {toolLower}]: Пространственный анализ `inspect_scene_spatial` поддерживается в Blender и DAZ Studio (текущая станция: {station}).", false);
+            }
+
+            if (targetIsDaz)
+            {
+                _appendMainLog($"[DAZ Agent {step}/{maxSteps}] Пространственный анализ сцены (world_bbox)...");
+                var res = await _liveBridge.InspectDazSceneSpatialAsync(settings, rawDict, CancellationToken.None);
+                if (res.Ok)
+                {
+                    AddSystemNote($"[DAZ Agent {step}/{maxSteps}] {res.Output}", CopilotContext.DAZ);
+                    return ($"[РЕЗУЛЬТАТ inspect_scene_spatial (DAZ)]:\n{TruncateForContext(res.DataJson ?? res.Output, 5500)}", false);
+                }
+
+                AddSystemNote($"[DAZ Agent {step}/{maxSteps}] Ошибка inspect_scene_spatial: {res.Error}", CopilotContext.DAZ);
+                return ($"[ОШИБКА inspect_scene_spatial]: {res.Error}", false);
+            }
+
+            _appendMainLog($"[Blender Agent {step}/{maxSteps}] Пространственный анализ сцены (world_bbox)...");
+            var bRes = await _liveBridge.InspectBlenderSceneSpatialAsync(
+                settings,
+                rawDict,
+                CancellationToken.None,
+                headlessContext: BuildBlenderHeadlessContext(settings));
+            if (bRes.Ok)
+            {
+                AddSystemNote($"[Blender Agent {step}/{maxSteps}] {bRes.Output}", CopilotContext.Blender);
+                return ($"[РЕЗУЛЬТАТ inspect_scene_spatial (Blender)]:\n{TruncateForContext(bRes.DataJson ?? bRes.Output, 5500)}", false);
+            }
+
+            AddSystemNote($"[Blender Agent {step}/{maxSteps}] Ошибка inspect_scene_spatial: {bRes.Error}", CopilotContext.Blender);
+            return ($"[ОШИБКА inspect_scene_spatial]: {bRes.Error}", false);
+        }
+
+        if (toolLower is "fit_pose_to_surface" or "semantic_pose_in_scene" or "semantic_pose")
+        {
+            var rawDict = JsonSerializer.Deserialize<Dictionary<string, object?>>(req.RawJson) ?? [];
+            var requestedStation = rawDict.GetValueOrDefault("station")?.ToString()?.Trim();
+            var targetIsDaz = string.Equals(requestedStation, "daz", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(requestedStation, "dazstudio", StringComparison.OrdinalIgnoreCase)
+                || (string.IsNullOrWhiteSpace(requestedStation) && station == CopilotContext.DAZ);
+            var targetIsBlender = string.Equals(requestedStation, "blender", StringComparison.OrdinalIgnoreCase)
+                || (string.IsNullOrWhiteSpace(requestedStation) && station == CopilotContext.Blender);
+
+            if (!targetIsDaz && !targetIsBlender)
+            {
+                return ($"[ОШИБКА {toolLower}]: Смысловое позирование `fit_pose_to_surface` поддерживается в Blender и DAZ Studio (текущая станция: {station}).", false);
+            }
+
+            var targetStationCtx = targetIsDaz ? CopilotContext.DAZ : CopilotContext.Blender;
+            var labelPrefix = targetIsDaz ? "DAZ Agent" : "Blender Agent";
+            _appendMainLog($"[{labelPrefix} {step}/{maxSteps}] Смысловое позирование fit_pose_to_surface...");
+
+            var res = targetIsDaz
+                ? await _liveBridge.ExecuteDazFitPoseToSurfaceAsync(settings, rawDict, CancellationToken.None)
+                : await _liveBridge.ExecuteBlenderFitPoseToSurfaceAsync(
+                    settings,
+                    rawDict,
+                    CancellationToken.None,
+                    headlessContext: BuildBlenderHeadlessContext(settings));
+
+            if (res.Ok)
+            {
+                RecordCreativeToolSuccess(targetStationCtx, "fit_pose_to_surface", res.Output);
+                AddSystemNote($"[{labelPrefix} {step}/{maxSteps}] {res.Output}", targetStationCtx);
+                YieldFocusIfEnabled();
+
+                var qaNote = string.Empty;
+                if (!string.IsNullOrWhiteSpace(res.DataJson))
+                {
+                    try
+                    {
+                        using var doc = JsonDocument.Parse(res.DataJson);
+                        if (doc.RootElement.TryGetProperty("qaReport", out var qaProp) && qaProp.ValueKind == JsonValueKind.Object)
+                        {
+                            var qaReport = LiveBridgeService.ParseSceneQaReport(qaProp.GetRawText());
+                            if (qaReport is not null)
+                            {
+                                qaNote = $"\nQA:\n{LiveBridgeService.FormatSceneQaSummary(qaReport)}";
+                            }
+                        }
+                    }
+                    catch
+                    {
+                        // Необязательный разбор вложенного qaReport
+                    }
+                }
+
+                var dataNote = string.IsNullOrWhiteSpace(res.DataJson) ? string.Empty : $"\nData:\n{TruncateForContext(res.DataJson, 3500)}";
+                return ($"[РЕЗУЛЬТАТ fit_pose_to_surface OK]: {res.Output}{qaNote}{dataNote}", false);
+            }
+
+            LastCopilotError = $"[{labelPrefix}/fit_pose_to_surface] {res.Error}";
+            _reportCliError(LastCopilotError);
+            AddSystemNote($"[{labelPrefix} {step}/{maxSteps}] Ошибка fit_pose_to_surface: {res.Error}", targetStationCtx);
+            return ($"[ОШИБКА fit_pose_to_surface]: {res.Error}", false);
+        }
+
         if (toolLower is "wardrobe_action" or "daz_wardrobe" or "list_attached_items" or "remove_or_hide_items" or "equip_and_fit")
         {
             if (station == CopilotContext.Blender)
@@ -1732,13 +1908,108 @@ public sealed partial class AiCopilotViewModel : ObservableObject
             return ($"[ОШИБКА {actName}]: {res.Error}", false);
         }
 
-        if (toolLower is "material_texture_swap" or "swap_material" or "set_material_pbr")
+        if (toolLower is "convert_genesis" or "genesis_convert" or "convert_daz_generation")
         {
-            if (station == CopilotContext.DAZ)
+            var rawDict = JsonSerializer.Deserialize<Dictionary<string, object?>>(req.RawJson) ?? [];
+            var requestedStation = rawDict.GetValueOrDefault("station")?.ToString()?.Trim();
+            var explicitBlender = string.Equals(requestedStation, "blender", StringComparison.OrdinalIgnoreCase);
+
+            if (station == CopilotContext.DAZ && !explicitBlender)
             {
-                return ($"[ОШИБКА {toolLower}]: Прямая замена PBR-материалов и карт '{toolLower}' сейчас выполняется в Blender. Используйте `exec_daz` или передайте эстафету через `request_hub_handoff` -> `Blender`.", false);
+                return ($"[ОШИБКА {toolLower}]: Конвертация поколений DAZ Genesis <-> Genesis (T/A-Pose, Apply Pose as Rest Pose и ремаппинг костей) выполняется в Blender. Укажите `\"station\": \"blender\"` или передайте эстафету через `request_hub_handoff` -> `Blender`.", false);
             }
 
+            if (station != CopilotContext.Blender && !explicitBlender)
+            {
+                return ($"[ОШИБКА {toolLower}]: Инструмент `{toolLower}` выполняется в Blender (текущая станция: {station}). Укажите `\"station\": \"blender\"` или передайте эстафету в Blender.", false);
+            }
+
+            var payload = LiveBridgeService.BuildConvertGenesisPayload(rawDict, settings.BoneMappingFilePath);
+            _appendMainLog($"[Blender Agent {step}/{maxSteps}] Конвертация Genesis <-> Genesis (convert_genesis)...");
+            var res = await _liveBridge.ExecuteBlenderStructuredActionAsync(
+                payload,
+                settings,
+                CancellationToken.None,
+                timeoutMs: 120000,
+                headlessContext: BuildBlenderHeadlessContext(settings));
+
+            if (res.Ok)
+            {
+                RecordCreativeToolSuccess(CopilotContext.Blender, "convert_genesis", res.Output);
+                AddSystemNote($"[Blender Agent {step}/{maxSteps}] {res.Output}", CopilotContext.Blender);
+                YieldFocusIfEnabled();
+
+                var qaNote = string.Empty;
+                if (!string.IsNullOrWhiteSpace(res.DataJson))
+                {
+                    try
+                    {
+                        using var doc = JsonDocument.Parse(res.DataJson);
+                        if (doc.RootElement.TryGetProperty("qaReport", out var qaProp) && qaProp.ValueKind == JsonValueKind.Object)
+                        {
+                            var qaReport = LiveBridgeService.ParseSceneQaReport(qaProp.GetRawText());
+                            if (qaReport is not null)
+                            {
+                                qaNote = $"\nQA:\n{LiveBridgeService.FormatSceneQaSummary(qaReport)}";
+                            }
+                        }
+                    }
+                    catch
+                    {
+                        // Необязательный разбор вложенного qaReport
+                    }
+                }
+
+                var dataNote = string.IsNullOrWhiteSpace(res.DataJson) ? string.Empty : $"\nData:\n{TruncateForContext(res.DataJson, 3500)}";
+                return ($"[РЕЗУЛЬТАТ convert_genesis OK]: {res.Output}{qaNote}{dataNote}", false);
+            }
+
+            LastCopilotError = $"[Blender Agent/convert_genesis] {res.Error}";
+            _reportCliError(LastCopilotError);
+            AddSystemNote($"[Blender Agent {step}/{maxSteps}] Ошибка convert_genesis: {res.Error}", CopilotContext.Blender);
+            return ($"[ОШИБКА convert_genesis]: {res.Error}", false);
+        }
+
+        if (toolLower is "set_surface_material" or "daz_material_swap" or "list_surfaces"
+            || (station == CopilotContext.DAZ && toolLower is "material_texture_swap" or "swap_material" or "set_material_pbr"))
+        {
+            if (station == CopilotContext.Blender)
+            {
+                return ($"[ОШИБКА {toolLower}]: Инструмент '{toolLower}' управляет Iray/PBR-поверхностями в DAZ Studio. Для Blender используйте `material_texture_swap` или передайте эстафету через `request_hub_handoff` -> `DAZ`.", false);
+            }
+
+            var rawDict = JsonSerializer.Deserialize<Dictionary<string, object?>>(req.RawJson) ?? [];
+            if (toolLower == "list_surfaces" && !rawDict.ContainsKey("subAction"))
+            {
+                rawDict["subAction"] = "list_surfaces";
+            }
+
+            var payload = LiveBridgeService.BuildDazMaterialSwapPayload(rawDict);
+            var isReadOnly = string.Equals(payload.GetValueOrDefault("subAction")?.ToString(), "list_surfaces", StringComparison.OrdinalIgnoreCase);
+
+            _appendMainLog($"[DAZ Agent {step}/{maxSteps}] Выполнение set_surface_material...");
+            var res = await _liveBridge.ExecuteDazStructuredActionAsync(payload, settings, CancellationToken.None);
+            if (res.Ok)
+            {
+                if (!isReadOnly)
+                {
+                    RecordCreativeToolSuccess(CopilotContext.DAZ, "set_surface_material", res.Output);
+                    YieldFocusIfEnabled();
+                }
+
+                AddSystemNote($"[DAZ Agent {step}/{maxSteps}] {res.Output}", CopilotContext.DAZ);
+                var dataNote = string.IsNullOrWhiteSpace(res.DataJson) ? string.Empty : $"\nData:\n{TruncateForContext(res.DataJson, 3500)}";
+                return ($"[РЕЗУЛЬТАТ set_surface_material OK]: {res.Output}{dataNote}", false);
+            }
+
+            LastCopilotError = $"[DAZ Agent/set_surface_material] {res.Error}";
+            _reportCliError(LastCopilotError);
+            AddSystemNote($"[DAZ Agent {step}/{maxSteps}] Ошибка set_surface_material: {res.Error}", CopilotContext.DAZ);
+            return ($"[ОШИБКА set_surface_material]: {res.Error}\nЛог: {res.Output}", false);
+        }
+
+        if (toolLower is "material_texture_swap" or "swap_material" or "set_material_pbr")
+        {
             var rawDict = JsonSerializer.Deserialize<Dictionary<string, object?>>(req.RawJson) ?? [];
             var headlessCtx = BuildBlenderHeadlessContext(settings);
             var jobDir = !string.IsNullOrWhiteSpace(headlessCtx.SceneBlendPath)

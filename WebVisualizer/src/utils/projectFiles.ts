@@ -34,7 +34,7 @@ const rawTextGlobs = import.meta.glob<string>(
     '/package.json',
     '/tsconfig.json',
     '/vite.config.ts',
-    '/Docs/**/*.{md,txt}',
+    '/Docs/**/*.{md,txt,json}',
     '/Scripts/**/*.{py,dsa,cs}',
     '/Universal3DHub/**/*.{cs,xaml,csproj,sln,md}',
     '/handoff/**/*.{md,json,txt}',

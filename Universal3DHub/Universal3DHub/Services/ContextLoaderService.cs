@@ -190,14 +190,16 @@ public sealed class ContextLoaderService
                 sb.AppendLine("     * Инвентаризация: ```agent_tool\n{\"tool\":\"wardrobe_action\",\"subAction\":\"list_attached_items\",\"target\":\"Genesis8Female\"}\n```");
                 sb.AppendLine("     * Снять/скрыть слой (`underwear`/`clothing`/`shoes`/`accessories`/`jewelry`/`all_clothing`): ```agent_tool\n{\"tool\":\"wardrobe_action\",\"subAction\":\"remove_or_hide_items\",\"category\":\"shoes\",\"remove\":false}\n```");
                 sb.AppendLine("     * Надеть с подгонкой и компенсацией высоты каблука: ```agent_tool\n{\"tool\":\"wardrobe_action\",\"subAction\":\"equip_and_fit\",\"path\":\"...\",\"target\":\"Genesis8Female\",\"replaceSameCategory\":true,\"compensateHeelHeight\":true}\n```");
-                sb.AppendLine("6) Поза и ключевые кадры (30 fps): ```agent_tool\n{\"tool\":\"pose_and_keyframe\",\"target\":\"Genesis8Female\",\"keyframes\":[{\"frame\":0,\"bone\":\"lForearmBend\",\"YRotate\":-45}]}\n```");
-                sb.AppendLine("7) Импорт .fbx / .bvh (Mixamo) / .obj: ```agent_tool\n{\"tool\":\"import_3d_file\",\"path\":\"D:/anim.bvh\"}\n```");
-                sb.AppendLine("8) Визуальная QA-проверка 4 ракурсов (OpenGL Viewport + VLM): ```agent_tool\n{\"tool\":\"render_qa_check\",\"focus\":\"проверь посадку и позу\"}\n```");
-                sb.AppendLine("9) Геометрическая QA-валидация (полы, NaN, материалы, кости): ```agent_tool\n{\"tool\":\"validate_scene_qa\"}\n```");
-                sb.AppendLine("10) Детерминированный JSON-рецепт (`pose_to_pose`, `fit_clothing`, `morph_by_condition`, `convert_model` с авто-QA — предпочитай его произвольному коду!): ```agent_tool\n{\"tool\":\"run_recipe\",\"recipe\":\"pose_to_pose\",\"target\":\"Genesis8Female\",\"keyframes\":[{\"frame\":0,\"bone\":\"lForearmBend\",\"YRotate\":-25},{\"frame\":30,\"bone\":\"lForearmBend\",\"YRotate\":-55}]}\n```");
-                sb.AppendLine("11) Произвольный ES5-код (только короткие бездиалоговые операции сцены/света/плагинов — БЕЗ dForce UI-диалогов!): ```agent_tool\n{\"tool\":\"exec_daz\",\"code\":\"...\"}\n```");
-                sb.AppendLine("12) Передать эстафету (Blender headless / Max3ds / ModKit / Unreal / Unity): ```agent_tool\n{\"tool\":\"request_hub_handoff\",\"to\":\"Blender\",\"reason\":\"...\"}\n```");
-                sb.AppendLine("Правила: DAZ Script UI-зависим (dForce и тяжёлые модальные диалоги зависают). Используй DAZ для поиска ассетов (`search_library`/`search_morphs`), загрузки `.duf`, базовых морфов и экспорта FBX; тяжёлую геометрию, посадку/симуляцию одежды, веса, материалы и QA передавай в Blender headless через `request_hub_handoff` -> `Blender`. Для типовых операций предпочитай `run_recipe` или структурированные инструменты.");
+                sb.AppendLine("6) Поза и полная покадровая анимация (30 fps, `poses`/`frames`, `clearRange`, `interpolation`=`TCB`/`Linear`/`Constant`, `keepFeetOnFloor` для `Y=0`): ```agent_tool\n{\"tool\":\"pose_to_pose_animate\",\"target\":\"Genesis8Female\",\"fps\":30,\"interpolation\":\"TCB\",\"clearRange\":true,\"keepFeetOnFloor\":true,\"poses\":[{\"frame\":0,\"bones\":{\"lForearmBend\":[0,-15,0]}},{\"frame\":30,\"bones\":{\"lForearmBend\":[0,-55,0]}}]}\n``` (или простой `pose_and_keyframe`)");
+                sb.AppendLine("   - Смысловое позирование в сцене (ступ/диван/кровать/мостик без угадывания координат): сначала ```agent_tool\n{\"tool\":\"inspect_scene_spatial\"}\n``` (`world_bbox`, `seatTopYCm`, `contactZones`), затем ```agent_tool\n{\"tool\":\"fit_pose_to_surface\",\"mode\":\"sit_on_object\",\"targetObject\":\"Chair\"}\n``` (`sit_on_object` / `lie_on_object` / `bridge_on_floor` / `stand_on_surface`)");
+                sb.AppendLine("7) Смена материалов Iray/PBR, цвета, прозрачности, карт текстур и пресетов `.duf` (`set_surface_material`, с Undo): фильтр `target`/`targetCategory`/`slotPattern`, параметры `preset`/`baseColor`/`roughness`/`metallic`/`cutoutOpacity`, карты `diffusePath`/`roughnessPath`/`normalPath`/`opacityPath`, `.duf` `presetPath` или `subAction:\"list_surfaces\"`: ```agent_tool\n{\"tool\":\"set_surface_material\",\"targetCategory\":\"clothing\",\"slotPattern\":\"*dress*\",\"preset\":\"silk\",\"baseColor\":\"#8B1E3F\",\"cutoutOpacity\":0.95}\n```");
+                sb.AppendLine("8) Импорт .fbx / .bvh (Mixamo) / .obj: ```agent_tool\n{\"tool\":\"import_3d_file\",\"path\":\"D:/anim.bvh\"}\n```");
+                sb.AppendLine("9) Визуальная QA-проверка 4 ракурсов (OpenGL Viewport + VLM): ```agent_tool\n{\"tool\":\"render_qa_check\",\"focus\":\"проверь посадку и позу\"}\n```");
+                sb.AppendLine("10) Геометрическая QA-валидация (полы, NaN, материалы, кости): ```agent_tool\n{\"tool\":\"validate_scene_qa\"}\n```");
+                sb.AppendLine("11) Детерминированный JSON-рецепт (`pose_to_pose`, `fit_clothing`, `morph_by_condition`, `material_swap`, `convert_model` с авто-QA — предпочитай его произвольному коду!): ```agent_tool\n{\"tool\":\"run_recipe\",\"recipe\":\"pose_to_pose\",\"target\":\"Genesis8Female\",\"fps\":30,\"interpolation\":\"TCB\",\"clearRange\":true,\"keepFeetOnFloor\":true,\"poses\":[{\"frame\":0,\"bones\":{\"lForearmBend\":[0,-25,0]}},{\"frame\":30,\"bones\":{\"lForearmBend\":[0,-55,0]}}]}\n```");
+                sb.AppendLine("12) Произвольный ES5-код (только короткие бездиалоговые операции сцены/света/плагинов — БЕЗ dForce UI-диалогов!): ```agent_tool\n{\"tool\":\"exec_daz\",\"code\":\"...\"}\n```");
+                sb.AppendLine("13) Передать эстафету (Blender headless / Max3ds / ModKit / Unreal / Unity): ```agent_tool\n{\"tool\":\"request_hub_handoff\",\"to\":\"Blender\",\"reason\":\"...\"}\n```");
+                sb.AppendLine("Правила: DAZ Script UI-зависим (dForce и тяжёлые модальные диалоги зависают). Используй DAZ для поиска ассетов (`search_library`/`search_morphs`), загрузки `.duf`, базовых морфов, точечной настройки поверхностей (`set_surface_material`) и экспорта FBX; тяжёлую геометрию, посадку/симуляцию одежды, веса и QA передавай в Blender headless через `request_hub_handoff` -> `Blender`. Для типовых операций предпочитай `run_recipe` или структурированные инструменты.");
                 break;
 
             case CopilotContext.Blender:
@@ -207,20 +209,22 @@ public sealed class ContextLoaderService
                 sb.AppendLine($"=== АВТО-ЦИКЛ АГЕНТА BLENDER 4.2–5.2 ({blenderModeNote}) ===");
                 sb.AppendLine("Выводи РОВНО ОДИН блок ```agent_tool за шаг, пока задача не решена:");
                 sb.AppendLine("1) Снимок сцены (меши, Shape Keys, аддоны, материалы, экшены, весовые группы): ```agent_tool\n{\"tool\":\"inspect_scene\"}\n```");
-                sb.AppendLine("2) Детерминированный JSON-рецепт (`pose_to_pose` с `footContacts`/`pinFeet`, `fit_clothing` с `crossGen`, `morph_by_condition`, `material_swap`, `convert_model` с авто `validate_scene_qa` — предпочитай его длинному `exec_blender`!): ```agent_tool\n{\"tool\":\"run_recipe\",\"recipe\":\"pose_to_pose\",\"target\":\"root\",\"footContacts\":\"both\",\"pinMode\":\"hybrid\",\"keyframes\":[{\"bone\":\"spine_01\",\"frame\":0,\"rotationDeg\":[0,0,0]},{\"bone\":\"spine_01\",\"frame\":30,\"rotationDeg\":[15,0,0]}]}\n```");
+                sb.AppendLine("2) Детерминированный JSON-рецепт (`pose_to_pose` с `poses` / `fps: 30` / `interpolation: \"BEZIER\"` / `handleType: \"AUTO_CLAMPED\"` / `clearRange` / `keepFeetOnFloor` / `footContacts` / `handContacts`, `fit_clothing` с `crossGen`, `morph_by_condition`, `material_swap`, `convert_model`, `transform_species_hybrid` с авто `validate_scene_qa` — предпочитай его длинному `exec_blender`!): ```agent_tool\n{\"tool\":\"run_recipe\",\"recipe\":\"pose_to_pose\",\"target\":\"root\",\"fps\":30,\"interpolation\":\"BEZIER\",\"handleType\":\"AUTO_CLAMPED\",\"clearRange\":true,\"keepFeetOnFloor\":true,\"footContacts\":\"both\",\"pinMode\":\"hybrid\",\"poses\":[{\"frame\":0,\"bones\":{\"spine_01\":[0,0,0]}},{\"frame\":15,\"bones\":{\"spine_01\":[8,0,0]}},{\"frame\":30,\"bones\":{\"spine_01\":[15,0,0]}}]}\n```");
                 sb.AppendLine("3) Творческие и риг-действия Blender:");
                 sb.AppendLine("   - Поиск/аудит Shape Keys (`search_shape_keys` / `get_active_shape_keys`, поддерживаются `category`=`expressions`/`shapes`/`pose_controls` и `get_active_morphs`): ```agent_tool\n{\"tool\":\"blender_action\",\"action\":\"search_shape_keys\",\"query\":\"smile\",\"category\":\"expressions\"}\n```");
                 sb.AppendLine("   - Изменить/анимировать Shape Keys (подстроки/синонимы, `clampToLimits: true`, `resetOthers`, `frame`): ```agent_tool\n{\"tool\":\"blender_action\",\"action\":\"set_shape_keys\",\"target\":\"Mesh\",\"clampToLimits\":true,\"shapes\":{\"Smile\":1.0},\"frame\":15}\n```");
-                sb.AppendLine("   - Поза и ключ кости: ```agent_tool\n{\"tool\":\"blender_action\",\"action\":\"pose_bone_keyframe\",\"keyframes\":[{\"bone\":\"lowerarm_l\",\"frame\":10,\"rotationDeg\":[35,0,0]}]}\n```");
+                sb.AppendLine("   - Полная анимация от позы к позе с Slotted Actions (Blender 4.4–5.2), `AUTO_CLAMPED`, пиннингом рук `handContacts` и стоп `keepFeetOnFloor`/`footContacts`: ```agent_tool\n{\"tool\":\"pose_to_pose_animate\",\"target\":\"Armature\",\"fps\":30,\"interpolation\":\"BEZIER\",\"handleType\":\"AUTO_CLAMPED\",\"clearRange\":true,\"keepFeetOnFloor\":true,\"poses\":[{\"frame\":0,\"bones\":{\"spine_01\":[0,0,0]}},{\"frame\":30,\"bones\":{\"spine_01\":[15,0,0]}}]}\n``` (или точечные ключи `pose_bone_keyframe`)");
                 sb.AppendLine("   - IK и фиксация стоп на полу (против скольжения при смене позы/анимации): ```agent_tool\n{\"tool\":\"blender_action\",\"action\":\"apply_foot_ik_contacts\",\"feet\":\"both\",\"pinMode\":\"hybrid\",\"floorZ\":0.0,\"bakeToKeyframes\":true}\n```");
+                sb.AppendLine("   - Смысловое позирование в сцене (стул, диван, кровать, мостик без проваливания и левитации): сначала запроси `world_bbox` (`seatTopZ`) и `contactZones` через ```agent_tool\n{\"tool\":\"inspect_scene_spatial\"}\n```, затем примени ```agent_tool\n{\"tool\":\"fit_pose_to_surface\",\"mode\":\"sit_on_object\",\"targetObject\":\"Chair\"}\n``` (`mode`: `sit_on_object` / `lie_on_object` / `bridge_on_floor` / `stand_on_surface` с `BVHTree` анти-клиппингом и авто-`validate_scene_qa`)");
                 sb.AppendLine("   - Кросс-поколенческая посадка одежды (Shrinkwrap + перенос весов + Corrective Smooth, G8↔G9 без Auto-Fit): ```agent_tool\n{\"tool\":\"blender_action\",\"action\":\"fit_clothing_cross_gen\",\"bodyTarget\":\"Genesis9_Body\",\"itemName\":\"G8_Jacket\",\"shrinkwrap\":true,\"transferWeights\":true,\"correctiveSmooth\":true}\n``` (или через `run_recipe` `fit_clothing` с `\"crossGen\": true`)");
+                sb.AppendLine("   - Прямая конвертация поколений Genesis ↔ Genesis (`G1–G9`: T/A-Pose с защитой Shape Keys + ремаппинг костей через `bone_mapping.json` + опциональный FBX экспорт для DAZ): ```agent_tool\n{\"tool\":\"convert_genesis\",\"target\":\"Genesis8Female\",\"sourceGeneration\":\"G8F\",\"targetGeneration\":\"G9\",\"convertPose\":true,\"remapBones\":true,\"exportPath\":\"D:/Out/Converted_G9.fbx\"}\n``` (или `run_recipe` `convert_model` с `\"targetGeneration\": \"G9\"`)");
                 sb.AppendLine("   - Послойная подгонка стека `body → underwear → clothing → armor → shoes → jewelry` (`fit_clothing_layers` с Shrinkwrap `0.002–0.006` м + Data Transfer весов + Corrective Smooth + авто-QA клиппинга; украшения и очки автоматически крепятся жёстко без Shrinkwrap): ```agent_tool\n{\"tool\":\"fit_clothing_layers\",\"bodyTarget\":\"ZoiFemale_Body\",\"layers\":[{\"name\":\"Bra_Mesh\",\"layer\":\"underwear\",\"offset\":0.002},{\"name\":\"Dress_Mesh\",\"layer\":\"clothing\",\"offset\":0.005},{\"name\":\"Earrings_Mesh\",\"layer\":\"jewelry\",\"bone\":\"head\"}]}\n```");
                 sb.AppendLine("   - Жёсткое крепление украшения/аксессуара/очков/серёг к кости БЕЗ деформации Shrinkwrap (`rigid_bone_attach`): ```agent_tool\n{\"tool\":\"rigid_bone_attach\",\"object\":\"Glasses_Mesh\",\"bone\":\"head\",\"attachMode\":\"bone_parent\"}\n```");
                 sb.AppendLine("   - Параметрическое моделирование ИИ (`create_primitive_part`, `edit_mesh_bmesh`, `add_or_apply_modifier` с защитой Shape Keys): ```agent_tool\n{\"tool\":\"blender_action\",\"action\":\"create_primitive_part\",\"primitive\":\"torus\",\"name\":\"Waist_Belt\",\"location\":[0,0,0.95],\"dimensions\":[0.34,0.24,0.06],\"parent\":\"root\",\"bone\":\"spine_01\"}\n``` | правка `edit_mesh_bmesh` (`operation`: `translate`/`scale`/`extrude`/`smooth`/`bisect`/`inset`/`bevel`) | стек `add_or_apply_modifier` (`type`: `SUBSURF`/`SOLIDIFY`/`MIRROR`/`BEVEL`/`SHRINKWRAP`/`BOOLEAN`/`DISPLACE`/`LATTICE`/`DATA_TRANSFER`, `mode`: `add`/`apply`)");
                 sb.AppendLine("   - Смена цвета, материала и PBR-текстур (`material_texture_swap` / `assign_pbr_material`: фильтр `target`/`targetCategory`/`slotPattern` например `*skin*`/`*leather*`/`*sofa*`, `preset`=`skin`/`silk`/`denim`/`gold`/`silver`/`wood`/`fabric`/`glass`, `#RRGGBB`, карты `diffusePath`/`roughnessPath`/`metallicPath`/`normalPath` с авто-Non-Color и обновлением `materials_spec.json`): ```agent_tool\n{\"tool\":\"material_texture_swap\",\"targetCategory\":\"clothing\",\"slotPattern\":\"*dress*\",\"preset\":\"silk\",\"baseColor\":\"#8B1E3F\"}\n```");
                 sb.AppendLine("   - Лимит весов + нормализация: ```agent_tool\n{\"tool\":\"blender_action\",\"action\":\"limit_weights_and_normalize\",\"limit\":4}\n```");
                 sb.AppendLine("   - Очистка суффиксов .001+ / UV1: action=`cleanup_bone_suffixes` или `ensure_uv1_lightmap`");
-                sb.AppendLine("   - Экспорт FBX: action=`export_modkit_fbx`, `export_ue5_fbx` или `export_unity_fbx` с `path`");
+                sb.AppendLine("   - Экспорт FBX: action=`export_modkit_fbx`, `export_ue5_fbx`, `export_unity_fbx` или `export_daz_fbx` с `path`");
                 sb.AppendLine("4) Быстрый авто-рендер 4 ракурсов + VLM-проверка (Workbench): ```agent_tool\n{\"tool\":\"render_qa_check\",\"focus\":\"проверь геометрию, одежду и позу\"}\n```");
                 sb.AppendLine("5) Геометрический QA-аудит (`unmappedBones`, NaN матриц, материалы, `BVHTree` клиппинг, стопы на полу): ```agent_tool\n{\"tool\":\"validate_scene_qa\"}\n```");
                 sb.AppendLine("6) Произвольный bpy-скрипт (аддоны, анимация, модификаторы, HDRI, VSE звук): ```agent_tool\n{\"tool\":\"exec_blender\",\"code\":\"import bpy\\n...\"}\n```");
@@ -287,23 +291,23 @@ public sealed class ContextLoaderService
         string? latestUserPrompt)
     {
         var promptLower = (latestUserPrompt ?? string.Empty).ToLowerInvariant();
-        var wantsAnim = ContainsAny(promptLower, "аним", "ключ", "кадр", "bvh", "mixamo", "mocap", "таймлайн", "anim", "frame");
-        var wantsPose = ContainsAny(promptLower, "поз", "зеркал", "pose", "mirror", "rest");
+        var wantsAnim = ContainsAny(promptLower, "аним", "ключ", "кадр", "bvh", "mixamo", "mocap", "таймлайн", "брейкдаун", "плавн", "fps", "anim", "frame", "pose_to_pose", "pose_to_pose_animate", "keepfeetonfloor", "handcontacts", "slotted", "bezier", "auto_clamped", "clearrange", "tcb");
+        var wantsPose = ContainsAny(promptLower, "поз", "зеркал", "pose", "mirror", "rest", "pose_to_pose", "handcontacts", "footcontacts", "стул", "диван", "кресл", "кроват", "мостик", "посад", "сяд", "сид", "ляг", "леж", "поверхност", "опор", "sit", "chair", "sofa", "couch", "bed", "lie", "bridge", "semantic_pose", "inspect_scene_spatial", "fit_pose_to_surface");
         var wantsMorph = ContainsAny(promptLower, "морф", "уш", "карлик", "гигант", "рост", "лиц", "эмоц", "клык", "вампир", "фигур", "пропорц", "атлет", "худе", "толст", "возраст", "мышеч", "shapekey", "shape key", "blendshape", "morph", "morph_by_condition", "ear", "dwarf", "scale", "face");
-        var wantsMat = ContainsAny(promptLower, "материал", "шейдер", "текстур", "pbr", "node", "emission", "iray", "rough", "normal", "maskmap", "orm", "цвет", "перекрас", "золот", "серебр", "шелк", "шёлк", "джинс", "стекл", "дерев", "color", "tint", "silk", "leather", "gold", "silver", "denim", "wood", "glass", "material_texture_swap", "material_swap");
+        var wantsMat = ContainsAny(promptLower, "материал", "шейдер", "текстур", "поверхност", "прозрач", "pbr", "node", "emission", "iray", "rough", "normal", "maskmap", "orm", "цвет", "перекрас", "золот", "серебр", "шелк", "шёлк", "джинс", "стекл", "дерев", "color", "tint", "silk", "leather", "gold", "silver", "denim", "wood", "glass", "surface", "cutout", "opacity", "material_texture_swap", "material_swap", "set_surface_material", "daz_material_swap");
         var wantsLight = ContainsAny(promptLower, "свет", "hdri", "ламп", "освещ", "light", "world", "render");
         var wantsAudio = ContainsAny(promptLower, "звук", "аудио", "wav", "голос", "липсинк", "lipsync", "sound", "audio");
-        var wantsClothing = ContainsAny(promptLower, "одежд", "волос", "генит", "фит", "надет", "одет", "одень", "раздет", "разден", "снят", "сним", "гардероб", "бель", "туфл", "сапог", "ботин", "обув", "каблук", "украшен", "кольц", "серьг", "очк", "подгон", "cloth", "hair", "genital", "fit", "duf", "transfer", "переслать", "блендер", "wardrobe", "undress", "dress", "underwear", "lingerie", "shoes", "heels", "jewelry", "accessories");
+        var wantsClothing = ContainsAny(promptLower, "одежд", "волос", "генит", "фит", "надет", "одет", "одень", "раздет", "разден", "снят", "сним", "гардероб", "бель", "туфл", "сапог", "ботин", "обув", "каблук", "украшен", "кольц", "серьг", "очк", "подгон", "cloth", "hair", "genital", "fit", "duf", "transfer", "переслать", "блендер", "wardrobe", "undress", "dress", "underwear", "lingerie", "shoes", "heels", "jewelry", "accessories", "genesis", "convert_genesis", "поколен", "конверт", "t-pose", "a-pose");
         var wantsModeling = ContainsAny(promptLower, "модел", "пропс", "примитив", "экструд", "выдав", "ремень", "пояс", "кольц", "рог", "крыл", "мебел", "стул", "диван", "аксессуар", "украшен", "bmesh", "subsurf", "solidify", "bevel", "boolean", "mirror", "lattice", "primitive", "modeling", "sculpt", "prop");
 
         // Творческие скиллы подгружаем точечно по намерению пользователя (экономия токенов под 8 ГБ VRAM)
-        if (wantsAnim) AppendDocSection(sb, "skills/creative_animation_timeline.md", 2000);
-        if (wantsPose) AppendDocSection(sb, "skills/creative_posing_mirror.md", 2000);
-        if (wantsMorph)
+        if (wantsAnim) AppendDocSection(sb, "skills/creative_animation_timeline.md", 3500);
+        if (wantsPose) AppendDocSection(sb, "skills/creative_posing_mirror.md", 3400);
+        if (wantsMorph || ContainsAny(promptLower, "кентавр", "фея", "гарпия", "нага", "ламия", "гибрид", "крыль", "хвост", "centaur", "fairy", "harpy", "naga", "lamia", "hybrid", "transform_species_hybrid", "assemble_hybrid_creature"))
         {
-            AppendDocSection(sb, "skills/creative_morphs_shapekeys.md", 1900);
-            if (ContainsAny(promptLower, "карлик", "гигант", "уш", "клык", "вампир", "рост", "dwarf", "ear"))
-                AppendDocSection(sb, "skills/creative_proportions_fantasy.md", 2200);
+            if (wantsMorph) AppendDocSection(sb, "skills/creative_morphs_shapekeys.md", 1900);
+            if (ContainsAny(promptLower, "карлик", "гигант", "уш", "клык", "вампир", "рост", "dwarf", "ear", "кентавр", "фея", "гарпия", "нага", "ламия", "гибрид", "крыль", "хвост", "centaur", "fairy", "harpy", "naga", "lamia", "hybrid", "transform_species_hybrid", "assemble_hybrid_creature"))
+                AppendDocSection(sb, "skills/creative_proportions_fantasy.md", 5500);
         }
         if (wantsMat) AppendDocSection(sb, "skills/creative_materials_nodes.md", 1900);
         if (wantsLight) AppendDocSection(sb, "skills/creative_lighting_hdri.md", 1800);
@@ -314,11 +318,11 @@ public sealed class ContextLoaderService
         {
             var anySpecific = wantsAnim || wantsMorph || wantsClothing || wantsPose || wantsMat || wantsLight || wantsAudio;
             if (!anySpecific || wantsClothing)
-                AppendDocSection(sb, "skills/daz_cross_gen_clothing.md", 2000);
+                AppendDocSection(sb, "skills/daz_cross_gen_clothing.md", 4800);
             if (!anySpecific || wantsMorph)
                 AppendDocSection(sb, "skills/daz_morphs_and_faces.md", 2000);
             if (!anySpecific || wantsAnim)
-                AppendDocSection(sb, "skills/daz_animation_and_mocap.md", 2000);
+                AppendDocSection(sb, "skills/daz_animation_and_mocap.md", 2600);
 
             if (!isAgentLoopEnabled || ContainsAny(promptLower, "скрипт", "код", "dsa", "exec_daz"))
                 AppendDocSection(sb, "daz_agent_api_ref.txt", 2400);
@@ -329,7 +333,7 @@ public sealed class ContextLoaderService
         {
             AppendDocSection(sb, "skills/blender_modkit_rigging.md", 2200);
             if (wantsClothing)
-                AppendDocSection(sb, "skills/daz_cross_gen_clothing.md", 2100);
+                AppendDocSection(sb, "skills/daz_cross_gen_clothing.md", 4800);
             if (!wantsMat && !wantsAnim && !wantsMorph && !wantsPose && !wantsModeling)
                 AppendDocSection(sb, "skills/modkit_qa_and_textures.md", 1600);
             if (!isAgentLoopEnabled || ContainsAny(promptLower, "скрипт", "код", "bpy", "exec"))

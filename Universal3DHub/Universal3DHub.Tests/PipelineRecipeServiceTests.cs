@@ -170,9 +170,14 @@ public sealed class PipelineRecipeServiceTests
         Assert.InRange(rgba[2], 0.59, 0.61);
         Assert.Equal(1.0, rgba[3]);
 
-        var dazRejected = PipelineRecipeService.CompileFromJson(json, CopilotContext.DAZ);
-        Assert.False(dazRejected.IsValid);
-        Assert.Contains(dazRejected.Errors, e => e.Contains("Blender", StringComparison.OrdinalIgnoreCase));
+        var dazPlan = PipelineRecipeService.CompileFromJson(json, CopilotContext.DAZ);
+        Assert.True(dazPlan.IsValid);
+        Assert.Single(dazPlan.Steps);
+        Assert.Equal("set_surface_material", dazPlan.Steps[0].Action);
+
+        var maxRejected = PipelineRecipeService.CompileFromJson(json, CopilotContext.Max3ds);
+        Assert.False(maxRejected.IsValid);
+        Assert.Contains(maxRejected.Errors, e => e.Contains("Blender", StringComparison.OrdinalIgnoreCase));
     }
 
     [Fact]

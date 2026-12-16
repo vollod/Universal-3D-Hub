@@ -10,6 +10,9 @@
 //     * "set_morphs" — устанавливает морфы/свойства с clampToLimits, resetOthers и ключеванием по кадрам (frame)
 //     * "search_library" — ищет .duf/.dsa файлы в указанных личных библиотеках DAZ (priorityDirs) или ContentMgr
 //     * "load_and_fit" / "wardrobe_action" — инвентаризация слоёв (list_attached_items), снятие/скрытие (remove_or_hide_items), надевание и подгонка .duf с компенсацией высоты каблука (equip_and_fit)
+//     * "pose_and_keyframe" / "pose_to_pose_animate" — анимация по кадрам/позам (30 FPS, clearRange, интерполяция TCB/Linear, выравнивание стоп по Y=0 при keepFeetOnFloor)
+//     * "inspect_scene_spatial" / "fit_pose_to_surface" — пространственный world_bbox анализ и смысловое позирование в сцене (sit_on_object, lie_on_object, bridge_on_floor, stand_on_surface)
+//     * "set_surface_material" / "daz_material_swap" — точечная смена материалов Iray/PBR, цвета, прозрачности, карт текстур (DzImageMgr) и material-пресетов .duf (с beginUndo/acceptUndo)
 //     * "capture_qa_views" — быстрый OpenGL capture 4 ракурсов (front, side_r, back, top_3q) без нагрузки на Iray/VRAM
 //     * "validate_scene_qa" — быстрая проверка сцены DAZ (границы пола, материалы, NaN, кости)
 // - Записывает результат (id, ok, output, error, data) в daz_result.json
@@ -757,27 +760,196 @@
         };
     }
 
+    function clearControlKeysInRange(oCtrl, nStartTicks, nEndTicks) {
+        if (!oCtrl || typeof oCtrl.getNumKeys !== "function" || typeof oCtrl.getKeyTime !== "function") {
+            return 0;
+        }
+        var nRemoved = 0;
+        var nTotalKeys = oCtrl.getNumKeys();
+        for (var k = nTotalKeys - 1; k >= 0; k--) {
+            var nT = oCtrl.getKeyTime(k);
+            if (nT >= nStartTicks - 1 && nT <= nEndTicks + 1) {
+                if (typeof oCtrl.deleteKeys === "function") {
+                    oCtrl.deleteKeys(k, k);
+                    nRemoved++;
+                } else if (typeof oCtrl.removeKey === "function") {
+                    oCtrl.removeKey(k);
+                    nRemoved++;
+                }
+            }
+        }
+        return nRemoved;
+    }
+
+    function applyDazControlInterpolation(oCtrl, nTime, sInterp) {
+        if (!oCtrl || !sInterp) return false;
+        if (typeof oCtrl.getKeyIndex !== "function" || typeof oCtrl.setKeyInterpolation !== "function") {
+            return false;
+        }
+        var nIdx = oCtrl.getKeyIndex(nTime);
+        if (nIdx < 0) return false;
+
+        var sMode = String(sInterp).toLowerCase();
+        var vInterp = null;
+        if (typeof DzFloatProperty !== "undefined") {
+            if (sMode === "linear" && DzFloatProperty.LINEAR_INTERP !== undefined) vInterp = DzFloatProperty.LINEAR_INTERP;
+            else if (sMode === "constant" && DzFloatProperty.CONSTANT_INTERP !== undefined) vInterp = DzFloatProperty.CONSTANT_INTERP;
+            else if (DzFloatProperty.TCB_INTERP !== undefined) vInterp = DzFloatProperty.TCB_INTERP;
+        }
+        if (vInterp === null) {
+            vInterp = (sMode === "linear") ? 1 : ((sMode === "constant") ? 2 : 0);
+        }
+        oCtrl.setKeyInterpolation(nIdx, vInterp);
+        return true;
+    }
+
+    function applyDazBoneAxisValue(oNode, sAxisProp, nTime, nVal, sInterp, aAppliedList) {
+        var oCtrl = findPropertyOnNode(oNode, sAxisProp);
+        if (!oCtrl || typeof oCtrl.setValue !== "function") return false;
+        oCtrl.setValue(nTime, nVal);
+        if (sInterp) {
+            applyDazControlInterpolation(oCtrl, nTime, sInterp);
+        }
+        aAppliedList.push(oCtrl);
+        return true;
+    }
+
     function runPoseAndKeyframeAction(oPayload, hubPrint) {
         var oTarget = findTargetNode(oPayload.target || "");
         if (!oTarget) {
             throw new Error("Не найден целевой персонаж или узел для позирования/анимации.");
         }
 
+        var nFps = (oPayload.fps !== undefined && isFinite(Number(oPayload.fps)) && Number(oPayload.fps) > 0)
+            ? Number(oPayload.fps)
+            : 30;
+        if (oPayload.fps !== undefined && typeof Scene.setTimeStep === "function") {
+            Scene.setTimeStep(Math.round(TICKS_PER_SECOND / nFps));
+        }
+
+        var nStep = (typeof Scene.getTimeStep === "function") ? Scene.getTimeStep() : Math.round(TICKS_PER_SECOND / nFps);
+        if (nStep <= 0) nStep = 160;
+
+        var sInterp = String(oPayload.interpolation || "").trim();
+        var bClearRange = (oPayload.clearRange === true || oPayload.resetRange === true);
+        var bKeepFeetOnFloor = (oPayload.keepFeetOnFloor === true);
+        var nFloorYCm = (typeof oPayload.floorZ === "number" && isFinite(oPayload.floorZ))
+            ? (oPayload.floorZ * 100.0)
+            : ((typeof oPayload.floorYCm === "number" && isFinite(oPayload.floorYCm)) ? oPayload.floorYCm : 0.0);
+
+        // Собираем список записей (поддержка keyframes[], frames[], poses[], startPose/endPose или плоского объекта)
         var aKeys = [];
-        if (oPayload.keyframes instanceof Array) {
+        var aRawSeq = null;
+        if (oPayload.poses instanceof Array && oPayload.poses.length > 0) {
+            aRawSeq = oPayload.poses;
+        } else if (oPayload.frames instanceof Array && oPayload.frames.length > 0) {
+            aRawSeq = oPayload.frames;
+        } else if ((oPayload.startPose && typeof oPayload.startPose === "object") || (oPayload.endPose && typeof oPayload.endPose === "object")) {
+            aRawSeq = [];
+            if (oPayload.startPose && typeof oPayload.startPose === "object") {
+                var oStartClone = { frame: oPayload.startPose.frame !== undefined ? oPayload.startPose.frame : 0 };
+                for (var sSk in oPayload.startPose) {
+                    if (oPayload.startPose.hasOwnProperty(sSk) && sSk !== "frame") oStartClone[sSk] = oPayload.startPose[sSk];
+                }
+                aRawSeq.push(oStartClone);
+            }
+            if (oPayload.endPose && typeof oPayload.endPose === "object") {
+                var oEndClone = { frame: oPayload.endPose.frame !== undefined ? oPayload.endPose.frame : 30 };
+                for (var sEk in oPayload.endPose) {
+                    if (oPayload.endPose.hasOwnProperty(sEk) && sEk !== "frame") oEndClone[sEk] = oPayload.endPose[sEk];
+                }
+                aRawSeq.push(oEndClone);
+            }
+        }
+
+        if (aRawSeq !== null) {
+            for (var p = 0; p < aRawSeq.length; p++) {
+                var oPoseItem = aRawSeq[p];
+                if (!oPoseItem || typeof oPoseItem !== "object") continue;
+                var nPoseFrame = Number(oPoseItem.frame !== undefined ? oPoseItem.frame : (p * 15));
+
+                if (oPoseItem.rootLocation instanceof Array && oPoseItem.rootLocation.length === 3) {
+                    aKeys.push({
+                        frame: nPoseFrame,
+                        properties: {
+                            XTranslate: Number(oPoseItem.rootLocation[0]),
+                            YTranslate: Number(oPoseItem.rootLocation[1]),
+                            ZTranslate: Number(oPoseItem.rootLocation[2])
+                        }
+                    });
+                }
+
+                if (oPoseItem.bones instanceof Array) {
+                    for (var bi = 0; bi < oPoseItem.bones.length; bi++) {
+                        var oBoneArrItem = oPoseItem.bones[bi];
+                        if (!oBoneArrItem || typeof oBoneArrItem !== "object" || !oBoneArrItem.bone) continue;
+                        var oArrCopy = { frame: oBoneArrItem.frame !== undefined ? oBoneArrItem.frame : nPoseFrame, bone: oBoneArrItem.bone };
+                        if (oBoneArrItem.rotationDeg instanceof Array && oBoneArrItem.rotationDeg.length === 3) {
+                            oArrCopy.XRotate = Number(oBoneArrItem.rotationDeg[0]);
+                            oArrCopy.YRotate = Number(oBoneArrItem.rotationDeg[1]);
+                            oArrCopy.ZRotate = Number(oBoneArrItem.rotationDeg[2]);
+                        }
+                        for (var sBak in oBoneArrItem) {
+                            if (oBoneArrItem.hasOwnProperty(sBak) && sBak !== "rotationDeg" && sBak !== "frame" && sBak !== "bone") {
+                                oArrCopy[sBak] = oBoneArrItem[sBak];
+                            }
+                        }
+                        aKeys.push(oArrCopy);
+                    }
+                } else if (oPoseItem.bones && typeof oPoseItem.bones === "object") {
+                    for (var sBoneKey in oPoseItem.bones) {
+                        if (!oPoseItem.bones.hasOwnProperty(sBoneKey)) continue;
+                        var vBoneSpec = oPoseItem.bones[sBoneKey];
+                        if (vBoneSpec instanceof Array && vBoneSpec.length === 3) {
+                            aKeys.push({
+                                frame: nPoseFrame,
+                                bone: sBoneKey,
+                                XRotate: Number(vBoneSpec[0]),
+                                YRotate: Number(vBoneSpec[1]),
+                                ZRotate: Number(vBoneSpec[2])
+                            });
+                        } else if (vBoneSpec && typeof vBoneSpec === "object") {
+                            var oCopy = { frame: nPoseFrame, bone: sBoneKey };
+                            if (vBoneSpec.rotationDeg instanceof Array && vBoneSpec.rotationDeg.length === 3) {
+                                oCopy.XRotate = Number(vBoneSpec.rotationDeg[0]);
+                                oCopy.YRotate = Number(vBoneSpec.rotationDeg[1]);
+                                oCopy.ZRotate = Number(vBoneSpec.rotationDeg[2]);
+                            }
+                            for (var sBk in vBoneSpec) {
+                                if (vBoneSpec.hasOwnProperty(sBk) && sBk !== "rotationDeg") {
+                                    oCopy[sBk] = vBoneSpec[sBk];
+                                }
+                            }
+                            aKeys.push(oCopy);
+                        }
+                    }
+                } else {
+                    aKeys.push(oPoseItem);
+                }
+            }
+        } else if (oPayload.keyframes instanceof Array) {
             aKeys = oPayload.keyframes;
         } else {
             aKeys = [oPayload];
         }
 
-        var nStep = (typeof Scene.getTimeStep === "function") ? Scene.getTimeStep() : 160;
-        if (nStep <= 0) nStep = 160;
-
+        var nMinFrame = null;
         var nMaxFrame = 0;
+        var oDistinctFramesMap = {};
+        var aDistinctFrames = [];
+
         for (var k = 0; k < aKeys.length; k++) {
             var nF = Number(aKeys[k].frame || 0);
+            if (!isFinite(nF)) nF = 0;
+            if (nMinFrame === null || nF < nMinFrame) nMinFrame = nF;
             if (nF > nMaxFrame) nMaxFrame = nF;
+            if (!oDistinctFramesMap[nF]) {
+                oDistinctFramesMap[nF] = true;
+                aDistinctFrames.push(nF);
+            }
         }
+        if (nMinFrame === null) nMinFrame = 0;
+        aDistinctFrames.sort(function (a, b) { return a - b; });
 
         if (nMaxFrame > 0 && typeof Scene.getAnimRange === "function" && typeof Scene.setAnimRange === "function") {
             var oRange = Scene.getAnimRange();
@@ -788,9 +960,35 @@
             }
         }
 
-        var aSkipKeys = { target: true, frame: true, bone: true, action: true, id: true, tool: true, properties: true };
+        if (bClearRange) {
+            var nStartTicks = Math.round(nMinFrame * nStep);
+            var nEndTicks = Math.round(nMaxFrame * nStep);
+            var nRemoved = 0;
+            var aClearedNodes = {};
+            for (var c = 0; c < aKeys.length; c++) {
+                var oClearTarget = oTarget;
+                if (aKeys[c] && aKeys[c].bone) {
+                    var oCb = (typeof oTarget.findBone === "function") ? oTarget.findBone(String(aKeys[c].bone)) : null;
+                    if (oCb) oClearTarget = oCb;
+                }
+                var sCk = String(oClearTarget.getName() || "");
+                if (aClearedNodes[sCk]) continue;
+                aClearedNodes[sCk] = true;
+                var aRotNames = ["XRotate", "YRotate", "ZRotate", "XTranslate", "YTranslate", "ZTranslate"];
+                for (var rn = 0; rn < aRotNames.length; rn++) {
+                    var oClearCtrl = findPropertyOnNode(oClearTarget, aRotNames[rn]);
+                    if (oClearCtrl) nRemoved += clearControlKeysInRange(oClearCtrl, nStartTicks, nEndTicks);
+                }
+            }
+            if (nRemoved > 0 && hubPrint) {
+                hubPrint("Очищено старых ключей в диапазоне " + nMinFrame + ".." + nMaxFrame + ": " + nRemoved);
+            }
+        }
+
+        var aSkipKeys = { target: true, frame: true, bone: true, action: true, id: true, tool: true, properties: true, label: true, fps: true, interpolation: true, clearRange: true, resetRange: true, keepFeetOnFloor: true, floorZ: true, floorYCm: true };
         var nAppliedCount = 0;
         var aErrors = [];
+        var aTouchedControls = [];
 
         for (var i = 0; i < aKeys.length; i++) {
             var oEntry = aKeys[i];
@@ -812,9 +1010,18 @@
                 }
             }
 
+            if (oEntry.rotationDeg instanceof Array && oEntry.rotationDeg.length === 3) {
+                var aAxes = ["XRotate", "YRotate", "ZRotate"];
+                for (var ax = 0; ax < 3; ax++) {
+                    if (applyDazBoneAxisValue(oNode, aAxes[ax], nTime, Number(oEntry.rotationDeg[ax]), sInterp, aTouchedControls)) {
+                        nAppliedCount++;
+                    }
+                }
+            }
+
             var oPropsMap = (oEntry.properties && typeof oEntry.properties === "object") ? oEntry.properties : oEntry;
             for (var sProp in oPropsMap) {
-                if (!oPropsMap.hasOwnProperty(sProp) || aSkipKeys[sProp]) continue;
+                if (!oPropsMap.hasOwnProperty(sProp) || aSkipKeys[sProp] || sProp === "rotationDeg") continue;
                 var vRaw = oPropsMap[sProp];
                 if (typeof vRaw !== "number") continue;
 
@@ -824,12 +1031,435 @@
                     continue;
                 }
                 oCtrl.setValue(nTime, Number(vRaw));
+                if (sInterp) {
+                    applyDazControlInterpolation(oCtrl, nTime, sInterp);
+                }
+                aTouchedControls.push(oCtrl);
                 nAppliedCount++;
             }
         }
 
-        hubPrint("Установлено значений/ключей: " + nAppliedCount + (aErrors.length ? " (пропущено: " + aErrors.length + ")" : ""));
-        return { appliedCount: nAppliedCount, missing: aErrors };
+        var aFloorAdjustments = [];
+        if (bKeepFeetOnFloor) {
+            var aCheckNodes = [oTarget];
+            var aShoes = collectAttachedWardrobeItems(oTarget, "shoes");
+            for (var sh = 0; sh < aShoes.length; sh++) {
+                if (aShoes[sh].visible) aCheckNodes.push(aShoes[sh].nodeRef);
+            }
+            var oYCtrl = (typeof oTarget.getYPosControl === "function") ? oTarget.getYPosControl() : findPropertyOnNode(oTarget, "YTranslate");
+            var nPrevTime = (typeof Scene.getTime === "function") ? Scene.getTime() : 0;
+            for (var df = 0; df < aDistinctFrames.length; df++) {
+                var nFr = aDistinctFrames[df];
+                var nFrTime = Math.round(nFr * nStep);
+                if (typeof Scene.setTime === "function") {
+                    Scene.setTime(nFrTime);
+                }
+                if (typeof processEvents === "function") {
+                    processEvents();
+                }
+                var nMinY = measureMinWorldYCm(aCheckNodes);
+                if (nMinY !== null && Math.abs(nMinY - nFloorYCm) > 0.1 && oYCtrl && typeof oYCtrl.getValue === "function" && typeof oYCtrl.setValue === "function") {
+                    var nDelta = nFloorYCm - nMinY;
+                    var nCurY = oYCtrl.getValue(nFrTime);
+                    oYCtrl.setValue(nFrTime, nCurY + nDelta);
+                    if (sInterp) {
+                        applyDazControlInterpolation(oYCtrl, nFrTime, sInterp);
+                    }
+                    aFloorAdjustments.push({ frame: nFr, deltaCm: Math.round(nDelta * 100) / 100 });
+                }
+            }
+            if (typeof Scene.setTime === "function") {
+                Scene.setTime(nPrevTime);
+            }
+        }
+
+        hubPrint("Установлено значений/ключей: " + nAppliedCount + " (" + nFps + " FPS" + (sInterp ? (", interp=" + sInterp) : "") + ")" + (aErrors.length ? " (пропущено: " + aErrors.length + ")" : ""));
+        return {
+            fps: nFps,
+            frames: aDistinctFrames,
+            interpolation: sInterp || "TCB",
+            keepFeetOnFloor: bKeepFeetOnFloor,
+            floorAdjustments: aFloorAdjustments,
+            appliedCount: nAppliedCount,
+            missing: aErrors
+        };
+    }
+
+    function computeNodeWorldBBoxCm(oNode) {
+        if (!oNode || typeof oNode.getWSBoundingBox !== "function") {
+            return null;
+        }
+        var oBox = oNode.getWSBoundingBox();
+        if (!oBox || (typeof oBox.isValid === "function" && !oBox.isValid())) {
+            var oPos = (typeof oNode.getWSPos === "function") ? oNode.getWSPos() : null;
+            var px = oPos ? Math.round(oPos.x * 100) / 100 : 0;
+            var py = oPos ? Math.round(oPos.y * 100) / 100 : 0;
+            var pz = oPos ? Math.round(oPos.z * 100) / 100 : 0;
+            return {
+                min: [px, py, pz],
+                max: [px, py, pz],
+                center: [px, py, pz],
+                dimensions: [0, 0, 0],
+                bottomYCm: py,
+                topYCm: py,
+                seatTopYCm: py,
+                seatCenter: [px, py, pz]
+            };
+        }
+
+        var minX = Math.round(Number(oBox.minX) * 100) / 100;
+        var minY = Math.round(Number(oBox.minY) * 100) / 100;
+        var minZ = Math.round(Number(oBox.minZ) * 100) / 100;
+        var maxX = Math.round(Number(oBox.maxX) * 100) / 100;
+        var maxY = Math.round(Number(oBox.maxY) * 100) / 100;
+        var maxZ = Math.round(Number(oBox.maxZ) * 100) / 100;
+
+        var dx = Math.round((maxX - minX) * 100) / 100;
+        var dy = Math.round((maxY - minY) * 100) / 100;
+        var dz = Math.round((maxZ - minZ) * 100) / 100;
+        var cx = Math.round(((minX + maxX) * 0.5) * 100) / 100;
+        var cy = Math.round(((minY + maxY) * 0.5) * 100) / 100;
+        var cz = Math.round(((minZ + maxZ) * 0.5) * 100) / 100;
+        var seatTopYCm = dy > 65 ? Math.round((minY + dy * 0.48) * 100) / 100 : maxY;
+
+        return {
+            min: [minX, minY, minZ],
+            max: [maxX, maxY, maxZ],
+            center: [cx, cy, cz],
+            dimensions: [dx, dy, dz],
+            bottomYCm: minY,
+            topYCm: maxY,
+            seatTopYCm: seatTopYCm,
+            seatCenter: [cx, seatTopYCm, cz]
+        };
+    }
+
+    function classifyDazSpatialRole(oNode) {
+        if (!oNode) return "prop";
+        var sCombined = (String(oNode.getName() || "") + " " + String(oNode.getLabel() || "")).toLowerCase();
+        var aFloorKw = ["floor", "ground", "terrain", "stage", "plane", "пол"];
+        for (var i = 0; i < aFloorKw.length; i++) {
+            if (sCombined.indexOf(aFloorKw[i]) !== -1) return "floor";
+        }
+        var aFurnKw = ["chair", "sofa", "couch", "bed", "table", "desk", "bench", "stool", "throne", "armchair", "ottoman", "lounger", "mattress", "furniture", "стул", "диван", "кресл", "кроват", "скам"];
+        for (var j = 0; j < aFurnKw.length; j++) {
+            if (sCombined.indexOf(aFurnKw[j]) !== -1) return "furniture";
+        }
+        if (typeof oNode.inherits === "function" && oNode.inherits("DzFigure")) {
+            return "character";
+        }
+        return "prop";
+    }
+
+    function findDazBoneByCandidates(oFigure, aCandidates) {
+        if (!oFigure || typeof oFigure.findBone !== "function") return null;
+        for (var i = 0; i < aCandidates.length; i++) {
+            var oBone = oFigure.findBone(aCandidates[i]);
+            if (oBone) return oBone;
+        }
+        return null;
+    }
+
+    function collectDazBodyContactZones(oFigure) {
+        if (!oFigure) return {};
+        function readZone(aCandidates) {
+            var oBone = findDazBoneByCandidates(oFigure, aCandidates);
+            if (!oBone || typeof oBone.getWSPos !== "function") return null;
+            var oPos = oBone.getWSPos();
+            return [Math.round(oPos.x * 100) / 100, Math.round(oPos.y * 100) / 100, Math.round(oPos.z * 100) / 100];
+        }
+
+        var oZones = {
+            pelvis: readZone(["pelvis", "hip"]),
+            leftHeel: readZone(["lFoot", "l_foot", "LeftFoot"]),
+            rightHeel: readZone(["rFoot", "r_foot", "RightFoot"]),
+            scapulae: readZone(["chestUpper", "chest", "chestLower", "spine3", "Spine2"]),
+            leftPalm: readZone(["lHand", "l_hand", "LeftHand"]),
+            rightPalm: readZone(["rHand", "r_hand", "RightHand"]),
+            head: readZone(["head", "Head"])
+        };
+
+        var oClean = {};
+        for (var sK in oZones) {
+            if (oZones.hasOwnProperty(sK) && oZones[sK] !== null) {
+                oClean[sK] = oZones[sK];
+            }
+        }
+        return oClean;
+    }
+
+    function runInspectSceneSpatialAction(oPayload) {
+        var sTargetArg = String(oPayload.target || "").trim();
+        var sQuery = String(oPayload.query || oPayload.targetObject || "").trim().toLowerCase();
+        var oTarget = sTargetArg ? findTargetNode(sTargetArg) : null;
+        if (!oTarget) {
+            var aAllNodes = Scene.getNodeList();
+            for (var f = 0; f < aAllNodes.length; f++) {
+                if (typeof aAllNodes[f].inherits === "function" && aAllNodes[f].inherits("DzFigure")) {
+                    oTarget = aAllNodes[f];
+                    break;
+                }
+            }
+        }
+
+        var aNodes = Scene.getNodeList();
+        var aObjects = [];
+        var aFurniture = [];
+        for (var i = 0; i < aNodes.length; i++) {
+            var oNode = aNodes[i];
+            if (!oNode || !oNode.isVisible()) continue;
+            if (typeof oNode.inherits === "function" && oNode.inherits("DzBone")) continue;
+            var sName = String(oNode.getName() || "");
+            var sLabel = String(oNode.getLabel() || sName);
+            if (sQuery && sName.toLowerCase().indexOf(sQuery) === -1 && sLabel.toLowerCase().indexOf(sQuery) === -1 && oNode !== oTarget) {
+                continue;
+            }
+            var oBbox = computeNodeWorldBBoxCm(oNode);
+            if (!oBbox) continue;
+            var sRole = classifyDazSpatialRole(oNode);
+            var bIsFurn = (sRole === "furniture");
+            var oEntry = {
+                name: sName,
+                label: sLabel,
+                type: (typeof oNode.className === "function") ? String(oNode.className()) : "DzNode",
+                role: sRole,
+                isFurniture: bIsFurn,
+                world_bbox: oBbox
+            };
+            aObjects.push(oEntry);
+            if (bIsFurn) {
+                aFurniture.push(oEntry);
+            }
+        }
+
+        var oContactZones = oTarget ? collectDazBodyContactZones(oTarget) : {};
+        return {
+            figure: oTarget ? String(oTarget.getLabel() || oTarget.getName()) : null,
+            objectCount: aObjects.length,
+            furnitureCount: aFurniture.length,
+            objects: aObjects,
+            furniture: aFurniture,
+            contactZones: oContactZones
+        };
+    }
+
+    function setDazBoneRotDeg(oFigure, aCandidates, nRx, nRy, nRz, nTime) {
+        var oBone = findDazBoneByCandidates(oFigure, aCandidates);
+        if (!oBone) return false;
+        var aValues = [nRx, nRy, nRz];
+        var aCtrls = ["XRotate", "YRotate", "ZRotate"];
+        for (var i = 0; i < 3; i++) {
+            var oCtrl = findPropertyOnNode(oBone, aCtrls[i]);
+            if (oCtrl && typeof oCtrl.setValue === "function") {
+                oCtrl.setValue(nTime, aValues[i]);
+            }
+        }
+        return true;
+    }
+
+    function setDazNodePropVal(oNode, sPropName, nValue, nTime) {
+        var oCtrl = findPropertyOnNode(oNode, sPropName);
+        if (oCtrl && typeof oCtrl.setValue === "function") {
+            oCtrl.setValue(nTime, nValue);
+            return true;
+        }
+        return false;
+    }
+
+    function runFitPoseToSurfaceAction(oPayload, hubPrint) {
+        var sRawMode = String(oPayload.mode || oPayload.poseMode || "sit_on_object").trim().toLowerCase();
+        var oModeMap = {
+            sit: "sit_on_object",
+            sit_on_object: "sit_on_object",
+            chair: "sit_on_object",
+            sofa: "sit_on_object",
+            lie: "lie_on_object",
+            lie_on_object: "lie_on_object",
+            sleep: "lie_on_object",
+            bed: "lie_on_object",
+            bridge: "bridge_on_floor",
+            bridge_on_floor: "bridge_on_floor",
+            backbend: "bridge_on_floor",
+            arch: "bridge_on_floor",
+            stand: "stand_on_surface",
+            stand_on_surface: "stand_on_surface",
+            floor: "stand_on_surface"
+        };
+        var sMode = oModeMap[sRawMode];
+        if (!sMode) {
+            throw new Error("Неподдерживаемый режим fit_pose_to_surface mode='" + sRawMode + "'. Доступны: sit_on_object, lie_on_object, bridge_on_floor, stand_on_surface.");
+        }
+
+        var oTarget = findTargetNode(oPayload.target || "");
+        if (!oTarget) {
+            throw new Error("Не найдена целевая фигура для fit_pose_to_surface.");
+        }
+
+        var sSurfArg = String(oPayload.targetObject || oPayload.surfaceObject || oPayload.furniture || "").trim();
+        var oSurfNode = null;
+        var aAll = Scene.getNodeList();
+        if (sSurfArg) {
+            oSurfNode = findTargetNode(sSurfArg);
+            if (!oSurfNode) {
+                var sSurfLow = sSurfArg.toLowerCase();
+                for (var si = 0; si < aAll.length; si++) {
+                    var sN = String(aAll[si].getName() || "").toLowerCase();
+                    var sL = String(aAll[si].getLabel() || "").toLowerCase();
+                    if ((sN.indexOf(sSurfLow) !== -1 || sL.indexOf(sSurfLow) !== -1) && aAll[si] !== oTarget) {
+                        oSurfNode = aAll[si];
+                        break;
+                    }
+                }
+            }
+        }
+        if (!oSurfNode && (sMode === "sit_on_object" || sMode === "lie_on_object")) {
+            for (var fi = 0; fi < aAll.length; fi++) {
+                if (aAll[fi] !== oTarget && aAll[fi].isVisible() && classifyDazSpatialRole(aAll[fi]) === "furniture") {
+                    oSurfNode = aAll[fi];
+                    break;
+                }
+            }
+            if (!oSurfNode) {
+                throw new Error("Не найден целевой объект мебели (targetObject='" + (sSurfArg || "не указан") + "') для режима '" + sMode + "'. Сначала вызовите inspect_scene_spatial.");
+            }
+        }
+
+        var nStep = (typeof Scene.getTimeStep === "function") ? Scene.getTimeStep() : 160;
+        var nTime = (oPayload.frame !== undefined && isFinite(Number(oPayload.frame)))
+            ? Math.round(Number(oPayload.frame) * nStep)
+            : ((typeof Scene.getTime === "function") ? Scene.getTime() : 0);
+
+        var nFloorYCm = (typeof oPayload.floorZ === "number" && isFinite(oPayload.floorZ))
+            ? (oPayload.floorZ * 100.0)
+            : ((typeof oPayload.floorYCm === "number" && isFinite(oPayload.floorYCm)) ? oPayload.floorYCm : 0.0);
+        var nSeatOffsetCm = (typeof oPayload.seatOffsetCm === "number" && isFinite(oPayload.seatOffsetCm))
+            ? oPayload.seatOffsetCm
+            : ((typeof oPayload.seatOffsetZ === "number" && isFinite(oPayload.seatOffsetZ)) ? (oPayload.seatOffsetZ * 100.0) : 1.5);
+
+        // Сброс ключевых костей перед расчётом семантической позы
+        var aResetBones = [
+            "hip", "pelvis", "abdomenLower", "abdomenUpper", "abdomen", "abdomen2", "chestLower", "chestUpper", "chest", "neckLower", "neck",
+            "lThighBend", "lThigh", "l_thigh", "rThighBend", "rThigh", "r_thigh",
+            "lShin", "l_shin", "rShin", "r_shin", "lFoot", "l_foot", "rFoot", "r_foot",
+            "lShldrBend", "lShldr", "l_upperarm", "rShldrBend", "rShldr", "r_upperarm",
+            "lForearmBend", "lForeArm", "l_forearm", "rForearmBend", "rForeArm", "r_forearm"
+        ];
+        for (var rb = 0; rb < aResetBones.length; rb++) {
+            setDazBoneRotDeg(oTarget, [aResetBones[rb]], 0, 0, 0, nTime);
+        }
+
+        var oSurfBox = oSurfNode ? computeNodeWorldBBoxCm(oSurfNode) : null;
+        if (sMode === "sit_on_object") {
+            setDazBoneRotDeg(oTarget, ["lThighBend", "lThigh", "l_thigh"], -86, 0, 4, nTime);
+            setDazBoneRotDeg(oTarget, ["rThighBend", "rThigh", "r_thigh"], -86, 0, -4, nTime);
+            setDazBoneRotDeg(oTarget, ["lShin", "l_shin"], 86, 0, 0, nTime);
+            setDazBoneRotDeg(oTarget, ["rShin", "r_shin"], 86, 0, 0, nTime);
+            setDazBoneRotDeg(oTarget, ["lFoot", "l_foot"], -4, 0, 0, nTime);
+            setDazBoneRotDeg(oTarget, ["rFoot", "r_foot"], -4, 0, 0, nTime);
+            setDazBoneRotDeg(oTarget, ["lShldrBend", "lShldr", "l_upperarm"], 12, 0, -55, nTime);
+            setDazBoneRotDeg(oTarget, ["rShldrBend", "rShldr", "r_upperarm"], 12, 0, 55, nTime);
+            setDazBoneRotDeg(oTarget, ["lForearmBend", "lForeArm", "l_forearm"], -20, -25, 0, nTime);
+            setDazBoneRotDeg(oTarget, ["rForearmBend", "rForeArm", "r_forearm"], -20, 25, 0, nTime);
+
+            if (oSurfBox) {
+                setDazNodePropVal(oTarget, "XTranslate", oSurfBox.seatCenter[0], nTime);
+                setDazNodePropVal(oTarget, "ZTranslate", oSurfBox.seatCenter[2], nTime);
+                if (typeof processEvents === "function") processEvents();
+                var oHipZone = collectDazBodyContactZones(oTarget).pelvis;
+                var nCurHipY = oHipZone ? oHipZone[1] : (oSurfBox.seatTopYCm + 9.0);
+                var nTargetHipY = oSurfBox.seatTopYCm + 9.0 + nSeatOffsetCm;
+                var oYCtrl = findPropertyOnNode(oTarget, "YTranslate");
+                if (oYCtrl && typeof oYCtrl.getValue === "function") {
+                    oYCtrl.setValue(nTime, oYCtrl.getValue(nTime) + (nTargetHipY - nCurHipY));
+                }
+            }
+        } else if (sMode === "lie_on_object") {
+            setDazNodePropVal(oTarget, "XRotate", -90.0, nTime);
+            setDazBoneRotDeg(oTarget, ["lShldrBend", "lShldr", "l_upperarm"], 0, 0, -68, nTime);
+            setDazBoneRotDeg(oTarget, ["rShldrBend", "rShldr", "r_upperarm"], 0, 0, 68, nTime);
+            if (oSurfBox) {
+                setDazNodePropVal(oTarget, "XTranslate", oSurfBox.center[0], nTime);
+                setDazNodePropVal(oTarget, "ZTranslate", oSurfBox.center[2], nTime);
+                if (typeof processEvents === "function") processEvents();
+                var nLieTop = (oSurfBox.seatTopYCm > oSurfBox.bottomYCm + 5.0) ? oSurfBox.seatTopYCm : oSurfBox.topYCm;
+                var nCharMinLie = measureMinWorldYCm([oTarget]);
+                if (nCharMinLie !== null) {
+                    var oYCtrlLie = findPropertyOnNode(oTarget, "YTranslate");
+                    if (oYCtrlLie && typeof oYCtrlLie.getValue === "function") {
+                        oYCtrlLie.setValue(nTime, oYCtrlLie.getValue(nTime) + ((nLieTop + nSeatOffsetCm) - nCharMinLie));
+                    }
+                }
+            }
+        } else if (sMode === "bridge_on_floor") {
+            setDazBoneRotDeg(oTarget, ["hip", "pelvis"], 35, 0, 0, nTime);
+            setDazBoneRotDeg(oTarget, ["abdomenLower", "abdomen"], 25, 0, 0, nTime);
+            setDazBoneRotDeg(oTarget, ["abdomenUpper", "abdomen2"], 25, 0, 0, nTime);
+            setDazBoneRotDeg(oTarget, ["chestLower", "chest"], 28, 0, 0, nTime);
+            setDazBoneRotDeg(oTarget, ["lThighBend", "lThigh", "l_thigh"], -28, 0, 0, nTime);
+            setDazBoneRotDeg(oTarget, ["rThighBend", "rThigh", "r_thigh"], -28, 0, 0, nTime);
+            setDazBoneRotDeg(oTarget, ["lShin", "l_shin"], 78, 0, 0, nTime);
+            setDazBoneRotDeg(oTarget, ["rShin", "r_shin"], 78, 0, 0, nTime);
+            setDazBoneRotDeg(oTarget, ["lShldrBend", "lShldr", "l_upperarm"], -155, 0, -10, nTime);
+            setDazBoneRotDeg(oTarget, ["rShldrBend", "rShldr", "r_upperarm"], -155, 0, 10, nTime);
+            if (typeof processEvents === "function") processEvents();
+            var nMinBridge = measureMinWorldYCm([oTarget]);
+            if (nMinBridge !== null) {
+                var oYCtrlBr = findPropertyOnNode(oTarget, "YTranslate");
+                if (oYCtrlBr && typeof oYCtrlBr.getValue === "function") {
+                    oYCtrlBr.setValue(nTime, oYCtrlBr.getValue(nTime) + (nFloorYCm - nMinBridge));
+                }
+            }
+        } else if (sMode === "stand_on_surface") {
+            if (oSurfBox) {
+                setDazNodePropVal(oTarget, "XTranslate", oSurfBox.center[0], nTime);
+                setDazNodePropVal(oTarget, "ZTranslate", oSurfBox.center[2], nTime);
+            }
+            if (typeof processEvents === "function") processEvents();
+            var nTargetStandY = oSurfBox ? oSurfBox.topYCm : nFloorYCm;
+            var nMinStand = measureMinWorldYCm([oTarget]);
+            if (nMinStand !== null) {
+                var oYCtrlSt = findPropertyOnNode(oTarget, "YTranslate");
+                if (oYCtrlSt && typeof oYCtrlSt.getValue === "function") {
+                    oYCtrlSt.setValue(nTime, oYCtrlSt.getValue(nTime) + (nTargetStandY - nMinStand));
+                }
+            }
+        }
+
+        if (typeof processEvents === "function") {
+            processEvents();
+        }
+        var aShoes = collectAttachedWardrobeItems(oTarget, "shoes");
+        var aFloorNodes = [oTarget];
+        for (var sh = 0; sh < aShoes.length; sh++) {
+            if (aShoes[sh].visible) aFloorNodes.push(aShoes[sh].nodeRef);
+        }
+        if (sMode !== "lie_on_object") {
+            var nAfterMinY = measureMinWorldYCm(aFloorNodes);
+            var nFloorCheck = (sMode === "stand_on_surface" && oSurfBox) ? oSurfBox.topYCm : nFloorYCm;
+            if (nAfterMinY !== null && nAfterMinY < nFloorCheck - 0.1) {
+                var oYFix = findPropertyOnNode(oTarget, "YTranslate");
+                if (oYFix && typeof oYFix.getValue === "function") {
+                    oYFix.setValue(nTime, oYFix.getValue(nTime) + (nFloorCheck - nAfterMinY));
+                    if (typeof processEvents === "function") processEvents();
+                }
+            }
+        }
+
+        var oQaReport = (oPayload.validateQa !== false) ? runValidateSceneQaAction({ target: oPayload.target, floorZ: oPayload.floorZ || 0 }) : null;
+        var sSurfTitle = oSurfNode ? String(oSurfNode.getLabel() || oSurfNode.getName()) : null;
+        if (hubPrint) {
+            hubPrint("Смысловая поза DAZ '" + sMode + "' применена" + (sSurfTitle ? (" к '" + sSurfTitle + "'") : (" на пол Y=" + nFloorYCm + " см")) + ".");
+        }
+
+        return {
+            figure: String(oTarget.getLabel() || oTarget.getName()),
+            mode: sMode,
+            targetObject: sSurfTitle,
+            surfaceBbox: oSurfBox,
+            floorYCm: nFloorYCm,
+            contactZones: collectDazBodyContactZones(oTarget),
+            qaReport: oQaReport
+        };
     }
 
     function runImport3dFileAction(oPayload, hubPrint) {
@@ -1583,6 +2213,488 @@
         throw new Error("Неизвестная подкоманда wardrobe_action: " + sSub + ". Доступны: list_attached_items, remove_or_hide_items, equip_and_fit.");
     }
 
+    var DAZ_MATERIAL_PRESETS = {
+        "skin": { roughness: 0.48, metallic: 0.0, ior: 1.4, subsurfaceWeight: 0.25, coatWeight: 0.05 },
+        "silk": { roughness: 0.22, metallic: 0.0, ior: 1.55, coatWeight: 0.1 },
+        "denim": { roughness: 0.82, metallic: 0.0, ior: 1.45, defaultColor: "#29406B" },
+        "fabric": { roughness: 0.85, metallic: 0.0, ior: 1.45 },
+        "leather": { roughness: 0.38, metallic: 0.0, ior: 1.5, coatWeight: 0.12, defaultColor: "#382114" },
+        "gold": { roughness: 0.18, metallic: 1.0, ior: 1.5, defaultColor: "#E6B84C" },
+        "silver": { roughness: 0.16, metallic: 1.0, ior: 1.5, defaultColor: "#DADDE2" },
+        "chrome": { roughness: 0.06, metallic: 1.0, ior: 1.5, defaultColor: "#EBEFF5" },
+        "wood": { roughness: 0.62, metallic: 0.0, ior: 1.5, defaultColor: "#704224" },
+        "glass": { roughness: 0.04, metallic: 0.0, ior: 1.52, alpha: 0.15, defaultColor: "#EDF7FA" }
+    };
+
+    function matchesWildcardOrSubstringDaz(sValue, sPattern) {
+        var sPat = String(sPattern || "").trim().toLowerCase();
+        if (!sPat) return true;
+        var sVal = String(sValue || "").toLowerCase();
+        if (sPat.indexOf("*") === -1 && sPat.indexOf("?") === -1) {
+            return sVal.indexOf(sPat) !== -1;
+        }
+        var sEscaped = sPat.replace(/[.+^${}()|[\]\\]/g, "\\$&").replace(/\*/g, ".*").replace(/\?/g, ".");
+        var oRx = new RegExp("^" + sEscaped + "$", "i");
+        return oRx.test(sVal);
+    }
+
+    function parseColorRgba255(vColor) {
+        if (vColor === undefined || vColor === null) return null;
+        if (typeof vColor === "string") {
+            var sHex = String(vColor).trim();
+            if (sHex.indexOf("#") === 0) sHex = sHex.slice(1);
+            if (sHex.length === 6 || sHex.length === 8) {
+                var nR = parseInt(sHex.slice(0, 2), 16);
+                var nG = parseInt(sHex.slice(2, 4), 16);
+                var nB = parseInt(sHex.slice(4, 6), 16);
+                var nA = (sHex.length === 8) ? (parseInt(sHex.slice(6, 8), 16) / 255.0) : 1.0;
+                if (isFinite(nR) && isFinite(nG) && isFinite(nB)) {
+                    return { r255: nR, g255: nG, b255: nB, a01: isFinite(nA) ? nA : 1.0 };
+                }
+            }
+            return null;
+        }
+        if (vColor instanceof Array && vColor.length >= 3) {
+            var r = Number(vColor[0]);
+            var g = Number(vColor[1]);
+            var b = Number(vColor[2]);
+            var a = (vColor.length >= 4) ? Number(vColor[3]) : 1.0;
+            if (!isFinite(r) || !isFinite(g) || !isFinite(b)) return null;
+            var bByteScale = (r > 1.0 || g > 1.0 || b > 1.0);
+            var rOut = bByteScale ? Math.round(r) : Math.round(Math.max(0, Math.min(1, r)) * 255);
+            var gOut = bByteScale ? Math.round(g) : Math.round(Math.max(0, Math.min(1, g)) * 255);
+            var bOut = bByteScale ? Math.round(b) : Math.round(Math.max(0, Math.min(1, b)) * 255);
+            var aOut = isFinite(a) ? ((a > 1.0) ? Math.max(0, Math.min(1, a / 255.0)) : Math.max(0, Math.min(1, a))) : 1.0;
+            return { r255: rOut, g255: gOut, b255: bOut, a01: aOut };
+        }
+        return null;
+    }
+
+    function classifyNodeMaterialCategory(oNode) {
+        if (!oNode) return "prop";
+        var bIsFig = oNode.inherits("DzFigure") || oNode.inherits("DzSkeleton");
+        var sName = String(oNode.getName() || "");
+        var sLabel = String(oNode.getLabel() || "");
+        var sHay = sName + " " + sLabel;
+
+        if (hasAnyWordToken(sHay, ["chair", "sofa", "couch", "table", "bed", "desk", "bench", "stool", "cabinet", "shelf", "furniture", "armchair", "lamp", "rug", "pillow"])) {
+            return "furniture";
+        }
+        if (bIsFig && typeof oNode.getFollowTarget === "function" && !oNode.getFollowTarget()) {
+            if (hasAnyWordToken(sHay, ["genesis", "g1", "g2", "g3", "g8", "g9", "victoria", "michael", "figure", "body", "character"])) {
+                return "body";
+            }
+        }
+        return classifyWardrobeCategory(sName, sLabel, "", bIsFig);
+    }
+
+    function collectSurfaceTargets(oPayload) {
+        var sTarget = String(oPayload.target || "").trim();
+        var sCatFilter = normalizeWardrobeCategory(oPayload.targetCategory || oPayload.category || "");
+        var sMatFilter = String(oPayload.material || oPayload.slot || "").trim();
+        var sSlotPattern = String(oPayload.slotPattern || oPayload.pattern || "").trim();
+        var vSlotIdx = (oPayload.slotIndex !== undefined && oPayload.slotIndex !== null && isFinite(Number(oPayload.slotIndex)))
+            ? Number(oPayload.slotIndex)
+            : null;
+
+        var aCandidateNodes = [];
+        var oSeenNodes = {};
+        var nTotal = Scene.getNumNodes();
+
+        for (var i = 0; i < nTotal; i++) {
+            var oNode = Scene.getNode(i);
+            if (!oNode) continue;
+            if (oNode.inherits("DzBone") || oNode.inherits("DzCamera") || oNode.inherits("DzLight")) continue;
+            var oObj = (typeof oNode.getObject === "function") ? oNode.getObject() : null;
+            var oShape = (oObj && typeof oObj.getCurrentShape === "function") ? oObj.getCurrentShape() : null;
+            if (!oShape || typeof oShape.getNumMaterials !== "function" || oShape.getNumMaterials() <= 0) continue;
+
+            var sName = String(oNode.getName() || "");
+            var sLabel = String(oNode.getLabel() || "");
+            if (sTarget) {
+                var bMatchTarget = matchesWildcardOrSubstringDaz(sName, sTarget) || matchesWildcardOrSubstringDaz(sLabel, sTarget);
+                if (!bMatchTarget) continue;
+            } else if (!sCatFilter) {
+                var oPrimary = Scene.getPrimarySelection();
+                if (oPrimary && oNode !== oPrimary && !isNodeDescendantOf(oNode, oPrimary)) {
+                    var oFollow = (typeof oNode.getFollowTarget === "function") ? oNode.getFollowTarget() : null;
+                    if (oFollow !== oPrimary) continue;
+                }
+            }
+
+            if (sCatFilter && sCatFilter !== "all") {
+                var sNodeCat = classifyNodeMaterialCategory(oNode);
+                if (!matchesWardrobeCategoryFilter(sNodeCat, sCatFilter)) continue;
+            }
+
+            var sUniqueKey = sName + "::" + i;
+            if (!oSeenNodes[sUniqueKey]) {
+                oSeenNodes[sUniqueKey] = true;
+                aCandidateNodes.push({ node: oNode, shape: oShape, category: classifyNodeMaterialCategory(oNode) });
+            }
+        }
+
+        if (aCandidateNodes.length === 0 && !sTarget && !sCatFilter) {
+            var oFallback = findTargetNode("");
+            if (oFallback) {
+                var oFObj = oFallback.getObject ? oFallback.getObject() : null;
+                var oFShape = (oFObj && typeof oFObj.getCurrentShape === "function") ? oFObj.getCurrentShape() : null;
+                if (oFShape && typeof oFShape.getNumMaterials === "function" && oFShape.getNumMaterials() > 0) {
+                    aCandidateNodes.push({ node: oFallback, shape: oFShape, category: classifyNodeMaterialCategory(oFallback) });
+                }
+            }
+        }
+
+        var aMatches = [];
+        for (var n = 0; n < aCandidateNodes.length; n++) {
+            var oItem = aCandidateNodes[n];
+            var nMats = oItem.shape.getNumMaterials();
+            for (var m = 0; m < nMats; m++) {
+                if (vSlotIdx !== null && m !== vSlotIdx) continue;
+                var oMat = oItem.shape.getMaterial(m);
+                if (!oMat) continue;
+                var sMatName = String(oMat.getName() || "");
+                var sMatLabel = String(oMat.getLabel() || sMatName);
+
+                if (sMatFilter) {
+                    var bExact = (sMatName.toLowerCase() === sMatFilter.toLowerCase() || sMatLabel.toLowerCase() === sMatFilter.toLowerCase());
+                    var bWild = matchesWildcardOrSubstringDaz(sMatName, sMatFilter) || matchesWildcardOrSubstringDaz(sMatLabel, sMatFilter);
+                    if (!bExact && !bWild) continue;
+                }
+                if (sSlotPattern) {
+                    var bPat = matchesWildcardOrSubstringDaz(sMatName, sSlotPattern) || matchesWildcardOrSubstringDaz(sMatLabel, sSlotPattern);
+                    if (!bPat) continue;
+                }
+
+                aMatches.push({
+                    node: oItem.node,
+                    shape: oItem.shape,
+                    nodeCategory: oItem.category,
+                    slotIndex: m,
+                    material: oMat,
+                    name: sMatName,
+                    label: sMatLabel
+                });
+            }
+        }
+
+        return aMatches;
+    }
+
+    function findMaterialProperty(oMat, aCandidateNames) {
+        if (!oMat || !(aCandidateNames instanceof Array)) return null;
+        for (var i = 0; i < aCandidateNames.length; i++) {
+            var sCand = String(aCandidateNames[i]);
+            if (typeof oMat.findPropertyByLabel === "function") {
+                var oByLbl = oMat.findPropertyByLabel(sCand);
+                if (oByLbl) return oByLbl;
+            }
+            if (typeof oMat.findProperty === "function") {
+                var oByName = oMat.findProperty(sCand);
+                if (oByName) return oByName;
+            }
+        }
+
+        if (typeof oMat.getNumProperties === "function") {
+            var nProps = oMat.getNumProperties();
+            for (var c = 0; c < aCandidateNames.length; c++) {
+                var sTargetLower = String(aCandidateNames[c]).toLowerCase();
+                var sTargetNorm = normalizeKey(sTargetLower);
+                for (var p = 0; p < nProps; p++) {
+                    var oProp = oMat.getProperty(p);
+                    if (!oProp) continue;
+                    var sPN = String(oProp.getName() || "").toLowerCase();
+                    var sPL = String(oProp.getLabel() || "").toLowerCase();
+                    if (sPN === sTargetLower || sPL === sTargetLower || normalizeKey(sPN) === sTargetNorm || normalizeKey(sPL) === sTargetNorm) {
+                        return oProp;
+                    }
+                }
+            }
+        }
+        return null;
+    }
+
+    function setMaterialColorProp(oMat, aNames, oRgba) {
+        if (!oMat || !oRgba) return false;
+        var oProp = findMaterialProperty(oMat, aNames);
+        var oColor = new Color(oRgba.r255, oRgba.g255, oRgba.b255);
+        if (oProp) {
+            if (typeof oProp.setColorValue === "function") {
+                oProp.setColorValue(oColor);
+                return true;
+            }
+            if (typeof oProp.setValue === "function") {
+                oProp.setValue(oColor);
+                return true;
+            }
+        }
+        if (typeof oMat.setDiffuseColor === "function") {
+            oMat.setDiffuseColor(oColor);
+            return true;
+        }
+        return false;
+    }
+
+    function setMaterialScalarProp(oMat, aNames, nValue) {
+        if (!oMat || !isFinite(Number(nValue))) return false;
+        var oProp = findMaterialProperty(oMat, aNames);
+        if (!oProp || typeof oProp.setValue !== "function") return false;
+        oProp.setValue(Number(nValue));
+        return true;
+    }
+
+    function setMaterialTextureProp(oMat, aNames, sImagePath, bIsColorMap) {
+        var sCleanPath = String(sImagePath || "").trim().replace(/\\/g, "/");
+        if (!sCleanPath || !(new DzFileInfo(sCleanPath)).exists()) {
+            return { ok: false, reason: "Файл текстуры не найден: " + sCleanPath };
+        }
+        var oImgMgr = (typeof App.getImageMgr === "function") ? App.getImageMgr() : null;
+        if (!oImgMgr || typeof oImgMgr.getImage !== "function") {
+            return { ok: false, reason: "DzImageMgr недоступен." };
+        }
+        var oImg = oImgMgr.getImage(sCleanPath);
+        if (!oImg) {
+            return { ok: false, reason: "DzImageMgr не смог загрузить текстуру: " + sCleanPath };
+        }
+
+        var oProp = findMaterialProperty(oMat, aNames);
+        if (oProp) {
+            if (typeof oProp.setValue === "function" && oProp.inherits && oProp.inherits("DzImageProperty")) {
+                oProp.setValue(oImg);
+                return { ok: true, path: sCleanPath, property: String(oProp.getLabel() || oProp.getName()) };
+            }
+            if (typeof oProp.setMap === "function") {
+                oProp.setMap(oImg);
+                return { ok: true, path: sCleanPath, property: String(oProp.getLabel() || oProp.getName()) };
+            }
+            if (typeof oProp.setMapValue === "function") {
+                oProp.setMapValue(oImg);
+                return { ok: true, path: sCleanPath, property: String(oProp.getLabel() || oProp.getName()) };
+            }
+        }
+
+        if (bIsColorMap && typeof oMat.setColorMap === "function") {
+            oMat.setColorMap(oImg);
+            return { ok: true, path: sCleanPath, property: "ColorMap" };
+        }
+
+        return { ok: false, reason: "Свойство карты текстур не найдено на материале '" + String(oMat.getLabel() || oMat.getName()) + "'." };
+    }
+
+    function applyMaterialPresetDuf(aSurfaceMatches, sPresetPath, hubPrint) {
+        var sClean = String(sPresetPath || "").trim().replace(/\\/g, "/");
+        if (!sClean || !(new DzFileInfo(sClean)).exists()) {
+            throw new Error("Файл material-пресета (.duf) не найден: " + sClean);
+        }
+        var oContentMgr = App.getContentMgr();
+        if (!oContentMgr) {
+            throw new Error("ContentMgr недоступен.");
+        }
+
+        var aNodesToSelect = [];
+        var oSeenNode = {};
+        for (var i = 0; i < aSurfaceMatches.length; i++) {
+            var oEntry = aSurfaceMatches[i];
+            var sKey = String(oEntry.node.getName() || "") + "::" + String(oEntry.node.getLabel() || "");
+            if (!oSeenNode[sKey]) {
+                oSeenNode[sKey] = true;
+                aNodesToSelect.push(oEntry.node);
+            }
+        }
+
+        Scene.selectAllNodes(false);
+        for (var n = 0; n < aNodesToSelect.length; n++) {
+            aNodesToSelect[n].select(true);
+        }
+
+        var nSelectedSurfaces = 0;
+        var aShapeHandled = [];
+        for (var s = 0; s < aSurfaceMatches.length; s++) {
+            var oShape = aSurfaceMatches[s].shape;
+            var bSeenShape = false;
+            for (var h = 0; h < aShapeHandled.length; h++) {
+                if (aShapeHandled[h] === oShape) {
+                    bSeenShape = true;
+                    break;
+                }
+            }
+            if (!bSeenShape) {
+                aShapeHandled.push(oShape);
+                if (typeof oShape.selectAllMaterials === "function") {
+                    oShape.selectAllMaterials(false);
+                }
+            }
+            if (typeof aSurfaceMatches[s].material.select === "function") {
+                aSurfaceMatches[s].material.select(true);
+                nSelectedSurfaces++;
+            }
+        }
+
+        var bOpened = oContentMgr.openFile(sClean, true);
+        if (!bOpened) {
+            throw new Error("ContentMgr.openFile вернул false для material-пресета: " + sClean);
+        }
+
+        if (hubPrint) {
+            hubPrint("Применён .duf material-пресет '" + sClean + "' к узлам: " + aNodesToSelect.length + ", поверхностям: " + nSelectedSurfaces);
+        }
+        return {
+            presetDufPath: sClean,
+            selectedNodesCount: aNodesToSelect.length,
+            selectedSurfacesCount: nSelectedSurfaces
+        };
+    }
+
+    function runSetSurfaceMaterialAction(oPayload, hubPrint) {
+        var sSub = String(oPayload.subAction || oPayload.operation || "").trim().toLowerCase();
+        var aMatches = collectSurfaceTargets(oPayload);
+        if (aMatches.length === 0) {
+            throw new Error("Не найдены подходящие поверхности (DzMaterial) по заданным фильтрам (target/targetCategory/material/slotPattern).");
+        }
+
+        if (sSub === "list_surfaces" || sSub === "list" || sSub === "inspect") {
+            var aList = [];
+            for (var l = 0; l < aMatches.length; l++) {
+                var oM = aMatches[l];
+                var oDiffMap = (typeof oM.material.getColorMap === "function") ? oM.material.getColorMap() : null;
+                aList.push({
+                    node: String(oM.node.getLabel() || oM.node.getName()),
+                    category: oM.nodeCategory,
+                    slotIndex: oM.slotIndex,
+                    name: oM.name,
+                    label: oM.label,
+                    className: String(oM.material.className ? oM.material.className() : ""),
+                    diffuseMap: oDiffMap ? String(oDiffMap.getFilename() || "") : ""
+                });
+            }
+            return {
+                subAction: "list_surfaces",
+                count: aList.length,
+                surfaces: aList
+            };
+        }
+
+        var sPresetDufPath = String(oPayload.presetPath || oPayload.materialPresetPath || oPayload.dufPath || "").trim();
+        var oDufResult = null;
+        if (sPresetDufPath) {
+            oDufResult = applyMaterialPresetDuf(aMatches, sPresetDufPath, hubPrint);
+            // После загрузки .duf пересчитываем ссылки на поверхности, если нужно донастроить цвет/прозрачность сверху
+            aMatches = collectSurfaceTargets(oPayload);
+        }
+
+        var sPresetName = String(oPayload.preset || "").trim().toLowerCase();
+        var oPresetCfg = null;
+        if (sPresetName) {
+            oPresetCfg = DAZ_MATERIAL_PRESETS[sPresetName];
+            if (!oPresetCfg) {
+                throw new Error("Неизвестный пресет материала '" + sPresetName + "' в DAZ set_surface_material.");
+            }
+        }
+
+        var vColorRaw = (oPayload.baseColor !== undefined) ? oPayload.baseColor : ((oPayload.color !== undefined) ? oPayload.color : (oPresetCfg && oPresetCfg.defaultColor ? oPresetCfg.defaultColor : undefined));
+        var oColorRgba = parseColorRgba255(vColorRaw);
+        var oEmColorRgba = parseColorRgba255(oPayload.emissionColor);
+
+        var vRough = (oPayload.roughness !== undefined) ? Number(oPayload.roughness) : (oPresetCfg && oPresetCfg.roughness !== undefined ? oPresetCfg.roughness : null);
+        var vMetal = (oPayload.metallic !== undefined) ? Number(oPayload.metallic) : (oPresetCfg && oPresetCfg.metallic !== undefined ? oPresetCfg.metallic : null);
+        var vIor = (oPayload.ior !== undefined) ? Number(oPayload.ior) : (oPresetCfg && oPresetCfg.ior !== undefined ? oPresetCfg.ior : null);
+        var vAlpha = (oPayload.cutoutOpacity !== undefined)
+            ? Number(oPayload.cutoutOpacity)
+            : ((oPayload.alpha !== undefined)
+                ? Number(oPayload.alpha)
+                : ((oPayload.opacity !== undefined)
+                    ? Number(oPayload.opacity)
+                    : (oPresetCfg && oPresetCfg.alpha !== undefined ? oPresetCfg.alpha : null)));
+        var vSubsurface = (oPayload.subsurfaceWeight !== undefined) ? Number(oPayload.subsurfaceWeight) : (oPresetCfg && oPresetCfg.subsurfaceWeight !== undefined ? oPresetCfg.subsurfaceWeight : null);
+        var vCoat = (oPayload.coatWeight !== undefined) ? Number(oPayload.coatWeight) : (oPresetCfg && oPresetCfg.coatWeight !== undefined ? oPresetCfg.coatWeight : null);
+        var vEmStrength = (oPayload.emissionStrength !== undefined) ? Number(oPayload.emissionStrength) : null;
+
+        var sDiffusePath = oPayload.diffusePath || oPayload.baseColorPath || oPayload.albedoPath || "";
+        var sRoughPath = oPayload.roughnessPath || "";
+        var sMetalPath = oPayload.metallicPath || "";
+        var sNormalPath = oPayload.normalPath || "";
+        var sBumpPath = oPayload.bumpPath || "";
+        var sOpacityPath = oPayload.opacityPath || oPayload.alphaPath || "";
+        var sEmissionPath = oPayload.emissionPath || "";
+
+        var aUpdated = [];
+        var aMissingTextures = [];
+
+        for (var i = 0; i < aMatches.length; i++) {
+            var oEntry = aMatches[i];
+            var oMat = oEntry.material;
+            var aAppliedFields = [];
+
+            if (oColorRgba && setMaterialColorProp(oMat, ["Base Color", "Diffuse Color", "Diffuse"], oColorRgba)) {
+                aAppliedFields.push("color");
+            }
+            if (vRough !== null && isFinite(vRough) && setMaterialScalarProp(oMat, ["Glossy Roughness", "Roughness", "Specular Roughness", "Glossiness"], vRough)) {
+                aAppliedFields.push("roughness=" + vRough);
+            }
+            if (vMetal !== null && isFinite(vMetal) && setMaterialScalarProp(oMat, ["Metallic Weight", "Metallicity", "Metallic Flakes Weight"], vMetal)) {
+                aAppliedFields.push("metallic=" + vMetal);
+            }
+            if (vIor !== null && isFinite(vIor) && setMaterialScalarProp(oMat, ["Refraction Index", "IOR", "Index of Refraction"], vIor)) {
+                aAppliedFields.push("ior=" + vIor);
+            }
+            if (vAlpha !== null && isFinite(vAlpha) && setMaterialScalarProp(oMat, ["Cutout Opacity", "Opacity Strength", "Opacity"], vAlpha)) {
+                aAppliedFields.push("cutoutOpacity=" + vAlpha);
+            }
+            if (vSubsurface !== null && isFinite(vSubsurface) && setMaterialScalarProp(oMat, ["Translucency Weight", "Subsurface Weight", "SSS Amount"], vSubsurface)) {
+                aAppliedFields.push("subsurface=" + vSubsurface);
+            }
+            if (vCoat !== null && isFinite(vCoat) && setMaterialScalarProp(oMat, ["Top Coat Weight", "Coat Weight"], vCoat)) {
+                aAppliedFields.push("coat=" + vCoat);
+            }
+            if (oEmColorRgba && setMaterialColorProp(oMat, ["Emission Color"], oEmColorRgba)) {
+                aAppliedFields.push("emissionColor");
+            }
+            if (vEmStrength !== null && isFinite(vEmStrength) && setMaterialScalarProp(oMat, ["Luminance", "Emission Temperature", "Emission Strength"], vEmStrength)) {
+                aAppliedFields.push("emissionStrength=" + vEmStrength);
+            }
+
+            var aTexOps = [
+                { key: "diffusePath", path: sDiffusePath, names: ["Base Color", "Diffuse Color", "Diffuse"], isColor: true },
+                { key: "roughnessPath", path: sRoughPath, names: ["Glossy Roughness", "Roughness"], isColor: false },
+                { key: "metallicPath", path: sMetalPath, names: ["Metallic Weight", "Metallicity"], isColor: false },
+                { key: "normalPath", path: sNormalPath, names: ["Normal Map", "Normal"], isColor: false },
+                { key: "bumpPath", path: sBumpPath, names: ["Bump Strength", "Bump"], isColor: false },
+                { key: "opacityPath", path: sOpacityPath, names: ["Cutout Opacity", "Opacity Strength"], isColor: false },
+                { key: "emissionPath", path: sEmissionPath, names: ["Emission Color"], isColor: true }
+            ];
+
+            for (var t = 0; t < aTexOps.length; t++) {
+                var oTexOp = aTexOps[t];
+                if (!oTexOp.path) continue;
+                var oTexRes = setMaterialTextureProp(oMat, oTexOp.names, oTexOp.path, oTexOp.isColor);
+                if (oTexRes.ok) {
+                    aAppliedFields.push(oTexOp.key);
+                } else {
+                    aMissingTextures.push(oEntry.label + " (" + oTexOp.key + "): " + oTexRes.reason);
+                }
+            }
+
+            aUpdated.push({
+                node: String(oEntry.node.getLabel() || oEntry.node.getName()),
+                surface: oEntry.label,
+                slotIndex: oEntry.slotIndex,
+                applied: aAppliedFields
+            });
+        }
+
+        if (hubPrint) {
+            hubPrint("Обновлено поверхностей DAZ: " + aUpdated.length + (sPresetName ? (" (пресет: " + sPresetName + ")") : ""));
+        }
+
+        return {
+            matchedSurfacesCount: aMatches.length,
+            updatedSurfaces: aUpdated,
+            presetApplied: sPresetName,
+            dufPreset: oDufResult,
+            missingTextures: aMissingTextures
+        };
+    }
+
     function executePendingCommand(sBridgeDir) {
         var sCmdPath = sBridgeDir + "/daz_command.json";
         var oInfo = new DzFileInfo(sCmdPath);
@@ -1693,6 +2805,19 @@
             return true;
         }
 
+        if (sAction === "inspect_scene_spatial" || sAction === "spatial_inspect" || sAction === "inspect_spatial") {
+            try {
+                oCapturedData = runInspectSceneSpatialAction(oPayload);
+                oRes.data = oCapturedData;
+                oRes.output = "Пространственный анализ сцены DAZ: объектов=" + oCapturedData.objectCount + ", мебели=" + oCapturedData.furnitureCount + ".";
+            } catch (errSpatial) {
+                oRes.ok = false;
+                oRes.error = String(errSpatial);
+            }
+            writeJsonFile(sBridgeDir + "/daz_result.json", oRes);
+            return true;
+        }
+
         if (sAction === "validate_scene_qa") {
             try {
                 oCapturedData = runValidateSceneQaAction(oPayload);
@@ -1739,15 +2864,48 @@
             return true;
         }
 
-        if (sAction === "set_morphs" || sAction === "load_and_fit" || sAction === "pose_and_keyframe" || sAction === "import_3d_file") {
+        if (sAction === "set_surface_material" || sAction === "daz_material_swap" || sAction === "material_texture_swap") {
+            var sMatSub = String(oPayload.subAction || oPayload.operation || "").trim().toLowerCase();
+            if (sMatSub === "list_surfaces" || sMatSub === "list" || sMatSub === "inspect") {
+                try {
+                    oCapturedData = runSetSurfaceMaterialAction(oPayload, hubPrint);
+                    oRes.data = oCapturedData;
+                    oRes.output = "Найдено поверхностей DAZ: " + oCapturedData.count + ".";
+                } catch (errMatList) {
+                    oRes.ok = false;
+                    oRes.error = String(errMatList);
+                }
+                writeJsonFile(sBridgeDir + "/daz_result.json", oRes);
+                return true;
+            }
+
+            beginUndo();
+            try {
+                oCapturedData = runSetSurfaceMaterialAction(oPayload, hubPrint);
+                acceptUndo("Universal3DHub set_surface_material");
+                oRes.data = oCapturedData;
+                oRes.output = aLogs.join("\n") || ("Обновлено поверхностей DAZ: " + oCapturedData.matchedSurfacesCount);
+            } catch (errMatMut) {
+                cancelUndo();
+                oRes.ok = false;
+                oRes.output = aLogs.join("\n");
+                oRes.error = String(errMatMut);
+            }
+            writeJsonFile(sBridgeDir + "/daz_result.json", oRes);
+            return true;
+        }
+
+        if (sAction === "set_morphs" || sAction === "load_and_fit" || sAction === "pose_and_keyframe" || sAction === "pose_to_pose_animate" || sAction === "animate_pose_to_pose" || sAction === "fit_pose_to_surface" || sAction === "semantic_pose_in_scene" || sAction === "semantic_pose" || sAction === "import_3d_file") {
             beginUndo();
             try {
                 if (sAction === "set_morphs") {
                     oCapturedData = runSetMorphsAction(oPayload, hubPrint);
                 } else if (sAction === "load_and_fit") {
                     oCapturedData = runLoadAndFitAction(oPayload, hubPrint);
-                } else if (sAction === "pose_and_keyframe") {
+                } else if (sAction === "pose_and_keyframe" || sAction === "pose_to_pose_animate" || sAction === "animate_pose_to_pose") {
                     oCapturedData = runPoseAndKeyframeAction(oPayload, hubPrint);
+                } else if (sAction === "fit_pose_to_surface" || sAction === "semantic_pose_in_scene" || sAction === "semantic_pose") {
+                    oCapturedData = runFitPoseToSurfaceAction(oPayload, hubPrint);
                 } else {
                     oCapturedData = runImport3dFileAction(oPayload, hubPrint);
                 }

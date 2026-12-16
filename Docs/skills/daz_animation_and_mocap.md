@@ -1,7 +1,23 @@
 # Скилл: Позирование, ключевые кадры и импорт анимаций (BVH / Mixamo FBX)
 
-## 1. Быстрая расстановка ключевых кадров (`pose_and_keyframe`)
-Для расстановки поз и анимации выбранных костей/объектов используй `pose_and_keyframe` — инструмент сам пересчитывает кадры через `Scene.getTimeStep()` (`4800` тиков = 1 сек, при 30 fps `1 кадр = 160 тиков`) и расширяет `AnimRange`:
+## 1. Быстрая расстановка ключевых кадров и полная анимация (`pose_to_pose_animate` / `pose_and_keyframe`)
+Для полной анимации от позы A к позе Б с брейкдаунами, контролем 30 FPS (`Scene.setTimeStep`), очисткой старых ключей (`clearRange`), интерполяцией (`TCB` / `Linear` / `Constant`) и удержанием стоп на полу `Y=0` (`keepFeetOnFloor`) используй `pose_to_pose_animate` (или `run_recipe` `pose_to_pose`):
+```agent_tool
+{
+  "tool": "pose_to_pose_animate",
+  "target": "Genesis8Female",
+  "fps": 30,
+  "interpolation": "TCB",
+  "clearRange": true,
+  "keepFeetOnFloor": true,
+  "poses": [
+    {"frame": 0, "bones": {"lForearmBend": [0, 0, 0]}},
+    {"frame": 15, "bones": {"lForearmBend": [0, -65, 0]}},
+    {"frame": 30, "bones": {"lForearmBend": [0, 0, 0]}}
+  ]
+}
+```
+Для точечной установки отдельных ключей также работает `pose_and_keyframe` (`keyframes` / `frames`):
 ```agent_tool
 {
   "tool": "pose_and_keyframe",
@@ -13,7 +29,7 @@
   ]
 }
 ```
-* Можно анимировать и сам узел без кости (не указывай `bone`, задай `XTranslate`/`YTranslate`/`ZTranslate`/`YRotate` прямо для выбранного пропса или фигуры).
+* Можно анимировать и сам узел без кости (не указывай `bone`, задай `rootLocation` или `XTranslate`/`YTranslate`/`ZTranslate`/`YRotate` прямо для выбранного пропса или фигуры).
 
 ## 2. Имена основных костей конечностей (DAZ G1–G9)
 * **G1 / G2:** `hip`, `pelvis`, `abdomen`, `abdomen2`, `chest`, `neck`, `head`, `lCollar`, `lShldr`, `lForeArm`, `lHand`, `lThigh`, `lShin`, `lFoot`, `lToe`

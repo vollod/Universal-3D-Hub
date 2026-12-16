@@ -97,6 +97,12 @@ public sealed class BoneMappingProfile
     [JsonPropertyName("targetBoneCount")]
     public int TargetBoneCount { get; set; }
 
+    [JsonPropertyName("coordinateSystem")]
+    public ProfileCoordinateSystemInfo CoordinateSystem { get; set; } = new();
+
+    [JsonPropertyName("referencePoseDelta")]
+    public ReferencePoseDeltaInfo ReferencePoseDelta { get; set; } = new();
+
     [JsonPropertyName("primaryPairs")]
     public List<PrimaryBonePair> PrimaryPairs { get; set; } = [];
 
@@ -105,6 +111,45 @@ public sealed class BoneMappingProfile
 
     [JsonPropertyName("toDaz")]
     public ToDazMappingSection ToDaz { get; set; } = new();
+}
+
+public sealed class ProfileCoordinateSystemInfo
+{
+    [JsonPropertyName("uniformHeightScaleToModKit")]
+    public double UniformHeightScaleToModKit { get; set; } = 1.0;
+
+    [JsonPropertyName("pelvisHeightScaleToModKit")]
+    public double PelvisHeightScaleToModKit { get; set; } = 1.0;
+}
+
+public sealed class ReferencePoseDeltaInfo
+{
+    [JsonPropertyName("dazPose")]
+    public string DazPose { get; set; } = string.Empty;
+
+    [JsonPropertyName("inzoiPose")]
+    public string InzoiPose { get; set; } = string.Empty;
+
+    [JsonPropertyName("upperArmDownFromHorizontalDeg")]
+    public PoseAngleDeltaInfo UpperArmDownFromHorizontalDeg { get; set; } = new();
+
+    [JsonPropertyName("elbowForwardBendDeg")]
+    public PoseAngleDeltaInfo ElbowForwardBendDeg { get; set; } = new();
+
+    [JsonPropertyName("thighOutwardSplayDeg")]
+    public PoseAngleDeltaInfo ThighOutwardSplayDeg { get; set; } = new();
+}
+
+public sealed class PoseAngleDeltaInfo
+{
+    [JsonPropertyName("daz")]
+    public double Daz { get; set; }
+
+    [JsonPropertyName("inzoi")]
+    public double Inzoi { get; set; }
+
+    [JsonPropertyName("deltaToModKit")]
+    public double DeltaToModKit { get; set; }
 }
 
 public sealed class PrimaryBonePair

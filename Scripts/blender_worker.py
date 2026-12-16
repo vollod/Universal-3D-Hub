@@ -373,6 +373,180 @@ def detect_daz_profile_from_armature(
     return None
 
 
+_GENESIS_KEYS = {
+    "genesis1female": "Genesis1Female",
+    "g1": "Genesis1Female",
+    "g1f": "Genesis1Female",
+    "genesis1": "Genesis1Female",
+    "genesis1male": "Genesis1Male",
+    "g1m": "Genesis1Male",
+    "genesis2female": "Genesis2Female",
+    "g2": "Genesis2Female",
+    "g2f": "Genesis2Female",
+    "genesis2": "Genesis2Female",
+    "genesis2male": "Genesis2Male",
+    "g2m": "Genesis2Male",
+    "genesis3female": "Genesis3Female",
+    "g3": "Genesis3Female",
+    "g3f": "Genesis3Female",
+    "genesis3": "Genesis3Female",
+    "genesis3male": "Genesis3Male",
+    "g3m": "Genesis3Male",
+    "genesis8female": "Genesis8Female",
+    "g8": "Genesis8Female",
+    "g8f": "Genesis8Female",
+    "genesis8": "Genesis8Female",
+    "genesis8male": "Genesis8Male",
+    "g8m": "Genesis8Male",
+    "genesis9": "Genesis9",
+    "g9": "Genesis9",
+    "g9f": "Genesis9",
+    "g9m": "Genesis9",
+    "genesis9female": "Genesis9",
+    "genesis9male": "Genesis9",
+}
+
+
+def normalize_genesis_profile_key(raw: str | None) -> str | None:
+    if not raw:
+        return None
+    token = re.sub(r"[\s_\-]+", "", str(raw).strip().lower())
+    return _GENESIS_KEYS.get(token)
+
+
+def is_genesis_skeleton_key(raw: str | None) -> bool:
+    return normalize_genesis_profile_key(raw) is not None
+
+
+def _normalize_secondary_daz_token(bone_name: str) -> str:
+    tok = re.sub(r"[\s_\-]+", "", bone_name.strip().lower())
+    if tok.endswith("metatarsals"):
+        tok = tok[:-1]
+    return tok
+
+
+def compute_cross_genesis_pose_delta(source_profile: dict, target_profile: dict) -> dict:
+    src_delta = source_profile.get("referencePoseDelta", {})
+    tgt_delta = target_profile.get("referencePoseDelta", {})
+    src_coord = source_profile.get("coordinateSystem", {})
+    tgt_coord = target_profile.get("coordinateSystem", {})
+
+    upper_arm_deg = round(
+        float(tgt_delta.get("upperArmDownFromHorizontalDeg", {}).get("daz", 0.0))
+        - float(src_delta.get("upperArmDownFromHorizontalDeg", {}).get("daz", 0.0)),
+        4,
+    )
+    elbow_deg = round(
+        float(tgt_delta.get("elbowForwardBendDeg", {}).get("daz", 0.0))
+        - float(src_delta.get("elbowForwardBendDeg", {}).get("daz", 0.0)),
+        4,
+    )
+    thigh_deg = round(
+        float(tgt_delta.get("thighOutwardSplayDeg", {}).get("daz", 0.0))
+        - float(src_delta.get("thighOutwardSplayDeg", {}).get("daz", 0.0)),
+        4,
+    )
+
+    src_scale = float(src_coord.get("uniformHeightScaleToModKit", 1.0))
+    tgt_scale = float(tgt_coord.get("uniformHeightScaleToModKit", 1.0))
+    scale_ratio = round(src_scale / tgt_scale, 4) if (src_scale > 0.1 and tgt_scale > 0.1) else 1.0
+
+    return {
+        "sourcePose": str(src_delta.get("dazPose", "Pose")),
+        "targetPose": str(tgt_delta.get("dazPose", "Pose")),
+        "upperArmDownFromHorizontalDeg": upper_arm_deg,
+        "elbowForwardBendDeg": elbow_deg,
+        "thighOutwardSplayDeg": thigh_deg,
+        "scaleRatio": scale_ratio,
+    }
+
+
+def get_cross_genesis_bone_map(
+    source_profile: dict,
+    target_profile: dict,
+    rigging_opts: dict,
+    same_profile: bool = False,
+) -> dict[str, str]:
+    force_strip_twist = bool(rigging_opts.get("forceMergeTwistToParent", False))
+    preserve_pectoral = bool(rigging_opts.get("preservePectoralBones", True))
+
+    src_mod = source_profile.get("toModKit", {})
+    tgt_mod = target_profile.get("toModKit", {})
+    tgt_daz = target_profile.get("toDaz", {})
+
+    if same_profile:
+        eff = {b: b for b in src_mod.get("directBoneMap", {}).keys()}
+        for b in src_mod.get("weightMergeRules", {}).keys():
+            eff.setdefault(b, b)
+        if force_strip_twist:
+            for tb, parent_canon in src_mod.get("optionalStripTwistToParent", {}).items():
+                if parent_canon in tgt_daz.get("directBoneMap", {}):
+                    eff[tb] = tgt_daz["directBoneMap"][parent_canon]
+        if not preserve_pectoral:
+            for pb, rule in src_mod.get("weightMergeRules", {}).items():
+                if rule.get("category") == "pectoral_default_merge":
+                    chest = tgt_daz.get("directBoneMap", {}).get(rule.get("targetBone", ""))
+                    if chest:
+                        eff[pb] = chest
+        return eff
+
+    canon_to_target: dict[str, str] = dict(tgt_daz.get("directBoneMap", {}))
+    for c_extra, rule in tgt_daz.get("weightMergeRules", {}).items():
+        canon_to_target.setdefault(c_extra, rule["targetBone"])
+    for u_bone, fb in tgt_daz.get("utilityBoneFallback", {}).items():
+        canon_to_target.setdefault(u_bone, fb)
+    if preserve_pectoral:
+        for tgt_pec, canon_pec in tgt_mod.get("optionalPreservePectoralMap", {}).items():
+            canon_to_target[canon_pec] = tgt_pec
+
+    target_exact = set(tgt_mod.get("directBoneMap", {}).keys()) | set(tgt_mod.get("weightMergeRules", {}).keys())
+    target_norm: dict[str, str] = {}
+    for tb in target_exact:
+        target_norm.setdefault(_normalize_secondary_daz_token(tb), tb)
+
+    eff: dict[str, str] = {}
+    for sb, canon in src_mod.get("directBoneMap", {}).items():
+        if canon in canon_to_target:
+            eff[sb] = canon_to_target[canon]
+
+    for sb, rule in src_mod.get("weightMergeRules", {}).items():
+        if rule.get("category") == "pectoral_default_merge":
+            if preserve_pectoral:
+                canon_pec = src_mod.get("optionalPreservePectoralMap", {}).get(sb)
+                if canon_pec and canon_pec in canon_to_target:
+                    eff[sb] = canon_to_target[canon_pec]
+                    continue
+            merged = canon_to_target.get(rule.get("targetBone", ""))
+            if merged:
+                eff[sb] = merged
+            continue
+
+        if sb in target_exact:
+            eff[sb] = sb
+            continue
+
+        norm_sb = _normalize_secondary_daz_token(sb)
+        if norm_sb in target_norm:
+            eff[sb] = target_norm[norm_sb]
+            continue
+
+        fb = canon_to_target.get(rule.get("targetBone", ""))
+        if fb:
+            eff[sb] = fb
+
+    if force_strip_twist:
+        for tb, parent_canon in src_mod.get("optionalStripTwistToParent", {}).items():
+            if parent_canon in canon_to_target:
+                eff[tb] = canon_to_target[parent_canon]
+
+    if preserve_pectoral:
+        for pb, canon_pec in src_mod.get("optionalPreservePectoralMap", {}).items():
+            if canon_pec in canon_to_target:
+                eff[pb] = canon_to_target[canon_pec]
+
+    return eff
+
+
 def resolve_active_mapping_profile(
     mapping_doc: dict,
     manifest: dict,
@@ -383,10 +557,12 @@ def resolve_active_mapping_profile(
     if not isinstance(profiles, dict) or not profiles:
         return mapping_doc, str(mapping_doc.get("sourceSkeleton", "Genesis8Female"))
 
-    hint_key = str(
-        manifest.get("targetSkeleton", "") if direction == "ToDaz" else manifest.get("currentSkeleton", "")
-    )
-    if direction != "ToDaz":
+    cur_raw = str(manifest.get("currentSkeleton", ""))
+    tgt_raw = str(manifest.get("targetSkeleton", ""))
+    is_cross_gen = is_genesis_skeleton_key(cur_raw) and is_genesis_skeleton_key(tgt_raw)
+
+    hint_key = normalize_genesis_profile_key(tgt_raw if (direction == "ToDaz" and not is_cross_gen) else cur_raw) or (tgt_raw if direction == "ToDaz" else cur_raw)
+    if direction != "ToDaz" or is_cross_gen:
         detected = detect_daz_profile_from_armature(armature_obj, hint_key)
         if detected and detected in profiles:
             if hint_key != detected:
@@ -406,6 +582,17 @@ def get_effective_bone_map(
     mapping_doc: dict | None = None,
     target_skeleton: str = "InzoiBase",
 ) -> dict[str, str]:
+    target_gen_key = normalize_genesis_profile_key(target_skeleton)
+    if target_gen_key and mapping_doc and target_gen_key in mapping_doc.get("profiles", {}) and "toModKit" in mapping_profile:
+        source_gen_key = normalize_genesis_profile_key(mapping_profile.get("skeletonKey") or mapping_profile.get("sourceSkeleton"))
+        target_profile = mapping_doc["profiles"][target_gen_key]
+        return get_cross_genesis_bone_map(
+            mapping_profile,
+            target_profile,
+            rigging_opts,
+            same_profile=(source_gen_key == target_gen_key),
+        )
+
     force_strip_twist = bool(rigging_opts.get("forceMergeTwistToParent", False))
     preserve_pectoral = bool(rigging_opts.get("preservePectoralBones", False))
 
@@ -521,29 +708,99 @@ def _rotate_pose_bone_world_axis(
     )
 
 
+def _bake_armature_pose_onto_meshes(
+    armature_obj: bpy.types.Object,
+    meshes: list[bpy.types.Object],
+) -> int:
+    """
+    Запекает текущую позу арматуры в меши с сохранением Shape Keys:
+    для мешей с Shape Keys вычисляет дельту через depsgraph и сдвигает Basis + дельты всех ключевых форм.
+    """
+    baked = 0
+    for mesh in meshes:
+        arm_mods = [m for m in mesh.modifiers if m.type == "ARMATURE" and m.object == armature_obj]
+        if not arm_mods:
+            continue
+        has_shape_keys = bool(mesh.data.shape_keys and len(mesh.data.shape_keys.key_blocks) > 0)
+        if not has_shape_keys:
+            activate_object(mesh)
+            mod_name = arm_mods[0].name
+            try:
+                bpy.ops.object.modifier_apply(modifier=mod_name)
+                new_mod = mesh.modifiers.new(name="Armature", type="ARMATURE")
+                new_mod.object = armature_obj
+                baked += 1
+            except Exception as exc:
+                log(f"Предупреждение при запекании позы на меше {mesh.name}: {exc}")
+            continue
+
+        saved_vis = [(m, m.show_viewport) for m in mesh.modifiers]
+        try:
+            for m, _ in saved_vis:
+                m.show_viewport = (m.type == "ARMATURE" and m.object == armature_obj)
+            bpy.context.view_layer.update()
+            depsgraph = bpy.context.evaluated_depsgraph_get()
+            eval_obj = mesh.evaluated_get(depsgraph)
+            eval_mesh = eval_obj.to_mesh()
+            try:
+                key_blocks = mesh.data.shape_keys.key_blocks
+                basis = key_blocks[0]
+                if len(eval_mesh.vertices) == len(basis.data):
+                    deltas = [eval_mesh.vertices[idx].co - basis.data[idx].co for idx in range(len(basis.data))]
+                    for idx, delta in enumerate(deltas):
+                        basis.data[idx].co = basis.data[idx].co + delta
+                    for kb in key_blocks[1:]:
+                        if len(kb.data) == len(deltas):
+                            for idx, delta in enumerate(deltas):
+                                kb.data[idx].co = kb.data[idx].co + delta
+                    baked += 1
+            finally:
+                eval_obj.to_mesh_clear()
+        except Exception as exc:
+            log(f"Предупреждение при Shape-Key-safe запекании позы на {mesh.name}: {exc}")
+        finally:
+            for m, vis in saved_vis:
+                m.show_viewport = vis
+
+    activate_object(armature_obj)
+    bpy.ops.object.mode_set(mode="POSE")
+    bpy.ops.pose.armature_apply(selected=False)
+    bpy.ops.object.mode_set(mode="OBJECT")
+    return baked
+
+
 def apply_a_pose_correction(
     armature_obj: bpy.types.Object,
     meshes: list[bpy.types.Object],
     mapping_profile: dict,
     direction: str,
     asset_type: str,
+    target_profile: dict | None = None,
 ) -> None:
     """
-    Применяет дельту позы (T-Pose/A-Pose) из выбранного профиля mapping_profile['referencePoseDelta']:
-    - Корректно опускает руки из T-позы (G1/G2/G3 ~ -47°) или A-позы (G8/G9 ~ -2°) в A-позу inZOI.
-    - Сгибает локти вперед к -Y по анатомической плоскости руки.
-    - Корректирует отведение бедер.
-    Для StaticProp и Animation rest-поза не деформируется.
+    Применяет дельту позы (T-Pose/A-Pose) из выбранного профиля mapping_profile['referencePoseDelta']
+    (или прямую дельту SourceGenesis -> TargetGenesis, если передан target_profile).
     """
     if asset_type in ("StaticProp", "Animation"):
         return
 
-    pose_delta = mapping_profile.get("referencePoseDelta", {})
-    sign = -1.0 if direction == "ToDaz" else 1.0
+    if target_profile is not None:
+        cross = compute_cross_genesis_pose_delta(mapping_profile, target_profile)
+        upper_arm_deg = cross["upperArmDownFromHorizontalDeg"]
+        elbow_deg = cross["elbowForwardBendDeg"]
+        thigh_deg = cross["thighOutwardSplayDeg"]
+        pose_label = f"{cross['sourcePose']} -> {cross['targetPose']}"
+    else:
+        pose_delta = mapping_profile.get("referencePoseDelta", {})
+        sign = -1.0 if direction == "ToDaz" else 1.0
+        upper_arm_deg = float(pose_delta.get("upperArmDownFromHorizontalDeg", {}).get("deltaToModKit", -1.90)) * sign
+        elbow_deg = float(pose_delta.get("elbowForwardBendDeg", {}).get("deltaToModKit", 19.78)) * sign
+        thigh_deg = float(pose_delta.get("thighOutwardSplayDeg", {}).get("deltaToModKit", -5.45)) * sign
+        pose_label = str(pose_delta.get("dazPose", "Pose"))
 
-    upper_arm_deg = float(pose_delta.get("upperArmDownFromHorizontalDeg", {}).get("deltaToModKit", -1.90)) * sign
-    elbow_deg = float(pose_delta.get("elbowForwardBendDeg", {}).get("deltaToModKit", 19.78)) * sign
-    thigh_deg = float(pose_delta.get("thighOutwardSplayDeg", {}).get("deltaToModKit", -5.45)) * sign
+    if abs(upper_arm_deg) < 0.05 and abs(elbow_deg) < 0.05 and abs(thigh_deg) < 0.05:
+        log(f"Коррекция позы ({pose_label}): углы совпадают, шаг пропущен.")
+        return
 
     upper_left_names = ("lShldrBend", "lShldr", "l_upperarm", "upperarm_l")
     upper_right_names = ("rShldrBend", "rShldr", "r_upperarm", "upperarm_r")
@@ -564,7 +821,6 @@ def apply_a_pose_correction(
 
     applied_count = 0
 
-    # Шаг 1: Плечи и бедра (вокруг +Y; отрицательный угол наклона левой руки +X вниз соответствует +rotation_y)
     pb_ul = find_first_bone(upper_left_names)
     pb_ur = find_first_bone(upper_right_names)
     pb_tl = find_first_bone(thigh_left_names)
@@ -583,10 +839,8 @@ def apply_a_pose_correction(
         _rotate_pose_bone_world_axis(armature_obj, pb_tr, Vector((0.0, 1.0, 0.0)), thigh_deg)
         applied_count += 1
 
-    # Обновляем матрицы предплечий после поворота плеч перед вычислением плоскости сгиба локтя
     bpy.context.view_layer.update()
 
-    # Шаг 2: Локти вперед к мировому -Y по плоскости arm_dir x (0, -1, 0)
     pb_fl = find_first_bone(fore_left_names)
     pb_fr = find_first_bone(fore_right_names)
     forward_dir = Vector((0.0, -1.0, 0.0))
@@ -619,26 +873,8 @@ def apply_a_pose_correction(
         log("A-поза: целевые кости плеч/локтей/бедер не обнаружены, шаг пропущен.")
         return
 
-    log(f"Коррекция позы ({pose_delta.get('dazPose', 'Pose')}): {applied_count} суставов (плечо {upper_arm_deg:+.2f}°, локоть {elbow_deg:+.2f}°, бедро {thigh_deg:+.2f}°).")
-
-    # Запекаем деформацию позы в меши и обновляем Rest Pose скелета
-    for mesh in meshes:
-        arm_mods = [m for m in mesh.modifiers if m.type == "ARMATURE" and m.object == armature_obj]
-        if not arm_mods:
-            continue
-        activate_object(mesh)
-        mod_name = arm_mods[0].name
-        try:
-            bpy.ops.object.modifier_apply(modifier=mod_name)
-            new_mod = mesh.modifiers.new(name="Armature", type="ARMATURE")
-            new_mod.object = armature_obj
-        except Exception as exc:
-            log(f"Предупреждение при запекании позы на меше {mesh.name}: {exc}")
-
-    activate_object(armature_obj)
-    bpy.ops.object.mode_set(mode="POSE")
-    bpy.ops.pose.armature_apply(selected=False)
-    bpy.ops.object.mode_set(mode="OBJECT")
+    log(f"Коррекция позы ({pose_label}): {applied_count} суставов (плечо {upper_arm_deg:+.2f}°, локоть {elbow_deg:+.2f}°, бедро {thigh_deg:+.2f}°).")
+    _bake_armature_pose_onto_meshes(armature_obj, meshes)
 
 
 # ---------------------------------------------------------------------------
@@ -724,18 +960,20 @@ def remap_armature_bones(
     direction: str,
     mapping_profile: dict,
     utility_bones: set[str],
+    target_daz_arm_name: str | None = None,
 ) -> list[str]:
     """
     Переименовывает основные кости скелета согласно effective_map, удаляет лишние
     twist/corrective/utility кости и дубли (.001+ прикрепленных фигур DAZ) с переподключением детей,
-    а для ToModKit гарантирует имя арматуры 'root' и корень 'root' в (0, 0, 0).
+    для ToModKit гарантирует корень 'root', а для ToDaz / GenesisToGenesis сохраняет корень DAZ 'hip'.
     """
     unmapped_bones: list[str] = []
     valid_targets = set(effective_map.values())
+    is_daz_target = direction in ("ToDaz", "GenesisToGenesis")
 
     # 1. Имя объекта арматуры
-    if direction == "ToDaz":
-        daz_arm_name = mapping_profile.get("coordinateSystem", {}).get("daz", {}).get("armatureName", "Genesis8Female")
+    if is_daz_target:
+        daz_arm_name = target_daz_arm_name or mapping_profile.get("coordinateSystem", {}).get("daz", {}).get("armatureName", "Genesis8Female")
         armature_obj.name = daz_arm_name
         armature_obj.data.name = daz_arm_name
     else:
@@ -747,7 +985,7 @@ def remap_armature_bones(
     edit_bones = armature_obj.data.edit_bones
 
     # Для ToModKit: создаем/проверяем корневую кость 'root' в (0, 0, 0)
-    if direction != "ToDaz":
+    if not is_daz_target:
         root_eb = edit_bones.get("root")
         if root_eb is None:
             root_eb = edit_bones.new("root")
@@ -761,9 +999,13 @@ def remap_armature_bones(
 
     # Находим уникальные прямые переименования (где target еще не занят другой костью)
     direct_map = (
-        mapping_profile.get("toDaz", {}).get("directBoneMap", {})
-        if direction == "ToDaz"
-        else mapping_profile.get("toModKit", {}).get("directBoneMap", {})
+        effective_map
+        if direction == "GenesisToGenesis"
+        else (
+            mapping_profile.get("toDaz", {}).get("directBoneMap", {})
+            if direction == "ToDaz"
+            else mapping_profile.get("toModKit", {}).get("directBoneMap", {})
+        )
     )
 
     # Сначала переименовываем прямые пары 1:1
@@ -779,7 +1021,7 @@ def remap_armature_bones(
     # Удаляем лишние/слитые кости и суффиксные дубликаты (.001+), переводя детей на целевую кость
     bones_snapshot = [eb.name for eb in edit_bones]
     for b_name in bones_snapshot:
-        if direction != "ToDaz" and b_name == "root":
+        if not is_daz_target and b_name == "root":
             continue
         eb = edit_bones.get(b_name)
         if eb is None:
@@ -811,8 +1053,8 @@ def remap_armature_bones(
         else:
             unmapped_bones.append(b_name)
 
-    # Привязываем верхние корневые кости к 'root' (для ToModKit) или освобождаем hip (для ToDaz)
-    if direction != "ToDaz":
+    # Привязываем верхние корневые кости к 'root' (для ToModKit) или освобождаем hip (для ToDaz / GenesisToGenesis)
+    if not is_daz_target:
         root_eb = edit_bones.get("root")
         pelvis_eb = edit_bones.get("pelvis") or edit_bones.get("hip")
         if root_eb is not None:
@@ -1261,6 +1503,8 @@ def main() -> int:
         return 0
 
     target_skeleton = str(manifest.get("targetSkeleton", "InzoiBase"))
+    target_gen_key = normalize_genesis_profile_key(target_skeleton)
+    is_cross_gen = is_genesis_skeleton_key(profile_key) and target_gen_key is not None and target_gen_key in mapping_doc.get("profiles", {})
     export_morphs = bool(rigging_opts.get("exportMorphs", False))
     preserve_custom_proportions = bool(rigging_opts.get("preserveCustomProportions", False))
 
@@ -1269,13 +1513,52 @@ def main() -> int:
         for m in meshes:
             apply_all_mesh_modifiers_except_armature(m)
 
-    # 1. Выравнивание координатных осей (+90° ToModKit/UE5 / -90° ToDaz)
-    align_coordinate_axes(direction, primary_armature, meshes, mapping_profile)
+    # 1. Выравнивание координатных осей (+90° ToModKit/UE5 / -90° ToDaz / Z-Up для промежуточной обработки Genesis <-> Genesis)
+    align_coordinate_axes("ToModKit" if is_cross_gen else direction, primary_armature, meshes, mapping_profile)
 
-    # 2. Обработка StaticProp vs Skeletal (Clothing / Hair / Character / Animation)
+    # 2. Обработка StaticProp vs Skeletal (Clothing / Hair / Character / Animation / Genesis <-> Genesis)
     if asset_type == "StaticProp":
         process_static_prop_geometry(meshes, str(manifest.get("aiDirectives", {}).get("userPrompt", "")))
         manifest["unmappedBones"] = []
+    elif is_cross_gen:
+        target_gen_profile = mapping_doc["profiles"][target_gen_key]
+        if primary_armature is not None:
+            apply_cross_genesis_pose_correction_result = apply_a_pose_correction(
+                primary_armature,
+                meshes,
+                mapping_profile,
+                "GenesisToGenesis",
+                asset_type,
+                target_profile=target_gen_profile,
+            )
+
+        effective_map = get_cross_genesis_bone_map(
+            mapping_profile,
+            target_gen_profile,
+            rigging_opts,
+            same_profile=(profile_key == target_gen_key),
+        )
+        utility_bones = set(mapping_profile.get("toDaz", {}).get("nonDeformingUtilityBones", []))
+
+        unmapped_all: set[str] = set()
+        for m in meshes:
+            unmapped_mesh = merge_vertex_groups_on_mesh(m, effective_map, utility_bones, max(max_influences, 8))
+            unmapped_all.update(unmapped_mesh)
+
+        if primary_armature is not None:
+            unmapped_arm = remap_armature_bones(
+                primary_armature,
+                effective_map,
+                "GenesisToGenesis",
+                target_gen_profile,
+                utility_bones,
+                target_daz_arm_name=target_gen_key,
+            )
+            unmapped_all.update(unmapped_arm)
+
+        manifest["unmappedBones"] = sorted(unmapped_all)
+        # Переводим обратно в Y-Up для экспорта FBX обратно в DAZ Studio
+        align_coordinate_axes("ToDaz", primary_armature, meshes, target_gen_profile)
     else:
         # Коррекция дельты T/A-позы из выбранного профиля (G1/G2/G3/G8/G9 <-> InzoiBase/UE5)
         if primary_armature is not None and not export_morphs:
@@ -1325,7 +1608,7 @@ def main() -> int:
     # 3. Анимация: ресемплинг FPS (30 fps) и удаление мешей для целевого Animation FBX
     if asset_type == "Animation":
         bpy.context.scene.render.fps = target_fps
-        if direction != "ToDaz":
+        if direction != "ToDaz" and not is_cross_gen:
             for m in list(get_meshes()):
                 bpy.data.objects.remove(m, do_unlink=True)
             meshes = []
@@ -1340,7 +1623,7 @@ def main() -> int:
 
     # 6. Финальный экспорт FBX обратно в current.fbx
     is_anim = asset_type == "Animation"
-    if direction == "ToDaz":
+    if direction == "ToDaz" or is_cross_gen:
         export_fbx_for_daz(fbx_path, export_anim=is_anim, use_selection=False)
     elif target_skeleton == "UnityHumanoid":
         export_fbx_for_unity(fbx_path, export_anim=is_anim, bake_anim=is_anim, use_selection=False, use_mesh_modifiers=False)

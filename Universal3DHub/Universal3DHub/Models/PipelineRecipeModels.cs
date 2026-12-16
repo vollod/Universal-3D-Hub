@@ -9,7 +9,8 @@ public enum PipelineRecipeType
     FitClothing,
     MorphByCondition,
     MaterialSwap,
-    ConvertModel
+    ConvertModel,
+    TransformSpeciesHybrid
 }
 
 public sealed record CompiledRecipeStep(

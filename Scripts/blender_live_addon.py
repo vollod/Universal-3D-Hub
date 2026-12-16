@@ -427,6 +427,36 @@ def _run_structured_action(payload: dict) -> dict:
             "data": {"exportedPath": fbx_path, "globalScale": scale_val},
         }
 
+    if action == "export_daz_fbx":
+        fbx_path = str(payload.get("path", "")).strip()
+        if not fbx_path:
+            return {"ok": False, "output": "", "error": "Не указан путь экспорта (path)."}
+
+        os.makedirs(os.path.dirname(os.path.abspath(fbx_path)), exist_ok=True)
+        bpy.ops.export_scene.fbx(
+            filepath=fbx_path,
+            use_selection=bool(payload.get("selectedOnly", False)),
+            global_scale=float(payload.get("globalScale", 1.0)),
+            apply_unit_scale=True,
+            apply_scale_options="FBX_SCALE_NONE",
+            axis_forward="Z",
+            axis_up="Y",
+            armature_nodetype="NULL",
+            add_leaf_bones=False,
+            primary_bone_axis="Y",
+            secondary_bone_axis="X",
+            mesh_smooth_type="FACE",
+            use_mesh_modifiers=bool(payload.get("applyMeshModifiers", False)),
+            bake_anim=bool(payload.get("bakeAnim", False)),
+        )
+        _mark_command(action)
+        return {
+            "ok": True,
+            "output": f"FBX экспортирован для DAZ Studio (Y-Up): {fbx_path}",
+            "error": "",
+            "data": {"exportedPath": fbx_path},
+        }
+
     if action == "list_addons":
         addons = _collect_enabled_addons()
         _mark_command(action)
@@ -682,6 +712,17 @@ def _run_structured_action(payload: dict) -> dict:
                     pbone.keyframe_insert(data_path="scale", frame=f_int)
             applied.append(bone_name)
 
+        if payload.get("fps") is not None:
+            fps_val = max(1, min(240, int(payload["fps"])))
+            bpy.context.scene.render.fps = fps_val
+            bpy.context.scene.render.fps_base = 1.0
+        if payload.get("interpolation") is not None or payload.get("handleType") is not None:
+            _apply_action_curve_interpolation(
+                arm_obj,
+                str(payload.get("interpolation") or "BEZIER"),
+                str(payload.get("handleType") or "AUTO_CLAMPED"),
+            )
+
         _mark_command(action)
         return {
             "ok": True,
@@ -689,6 +730,9 @@ def _run_structured_action(payload: dict) -> dict:
             "error": "",
             "data": {"armature": arm_obj.name, "applied": applied, "missing": missing},
         }
+
+    if action in ("pose_to_pose_animate", "animate_pose_to_pose", "pose_to_pose_animation"):
+        return _pose_to_pose_animate(payload)
 
     if action in ("assign_pbr_material", "material_texture_swap", "swap_material", "set_material_pbr"):
         return _material_texture_swap(payload)
@@ -698,6 +742,9 @@ def _run_structured_action(payload: dict) -> dict:
 
     if action in ("fit_clothing_cross_gen", "cross_gen_fit_clothing", "fit_cross_gen"):
         return _fit_clothing_cross_gen(payload)
+
+    if action in ("convert_genesis", "genesis_convert", "convert_daz_generation"):
+        return _convert_genesis(payload)
 
     if action in ("fit_clothing_layers", "fit_layers", "layered_fit_clothing"):
         return _fit_clothing_layers(payload)
@@ -716,6 +763,12 @@ def _run_structured_action(payload: dict) -> dict:
         if res.get("ok"):
             _mark_command(action)
         return res
+
+    if action in ("inspect_scene_spatial", "spatial_inspect", "inspect_spatial"):
+        return _inspect_scene_spatial(payload)
+
+    if action in ("fit_pose_to_surface", "semantic_pose_in_scene", "semantic_pose"):
+        return _fit_pose_to_surface(payload)
 
     if action == "render_qa_views":
         return _render_qa_views(payload)
@@ -1269,6 +1322,942 @@ def _apply_foot_ik_contacts(payload: dict) -> dict:
     }
 
 
+def _iter_action_fcurves(arm_obj):
+    ad = getattr(arm_obj, "animation_data", None)
+    act = ad.action if ad else None
+    if act is None:
+        return [], False
+
+    curves = []
+    seen = set()
+    used_slotted = False
+    if hasattr(act, "layers"):
+        used_slotted = True
+        slot = getattr(ad, "action_slot", None)
+        for layer in act.layers:
+            for strip in getattr(layer, "strips", []):
+                if slot is not None and hasattr(strip, "channelbag"):
+                    with contextlib.suppress(Exception):
+                        bag = strip.channelbag(slot)
+                        if bag is not None:
+                            for fc in getattr(bag, "fcurves", []):
+                                if id(fc) not in seen:
+                                    seen.add(id(fc))
+                                    curves.append(fc)
+                for bag in getattr(strip, "channelbags", []):
+                    for fc in getattr(bag, "fcurves", []):
+                        if id(fc) not in seen:
+                            seen.add(id(fc))
+                            curves.append(fc)
+    if hasattr(act, "fcurves"):
+        for fc in act.fcurves:
+            if id(fc) not in seen:
+                seen.add(id(fc))
+                curves.append(fc)
+    return curves, used_slotted
+
+
+def _apply_action_curve_interpolation(
+    arm_obj,
+    interpolation: str = "BEZIER",
+    handle_type: str = "AUTO_CLAMPED",
+    frame_min: int | None = None,
+    frame_max: int | None = None,
+) -> dict:
+    interp = str(interpolation or "BEZIER").strip().upper()
+    if interp not in ("BEZIER", "LINEAR", "CONSTANT"):
+        interp = "BEZIER"
+    handle = str(handle_type or "AUTO_CLAMPED").strip().upper()
+    if handle not in ("AUTO_CLAMPED", "AUTO", "ALIGNED", "FREE", "VECTOR"):
+        handle = "AUTO_CLAMPED"
+
+    curves, used_slotted = _iter_action_fcurves(arm_obj)
+    updated_keys = 0
+    for fc in curves:
+        kps = getattr(fc, "keyframe_points", None)
+        if not kps:
+            continue
+        for kp in kps:
+            f_pos = float(kp.co[0])
+            if frame_min is not None and f_pos < float(frame_min) - 1e-4:
+                continue
+            if frame_max is not None and f_pos > float(frame_max) + 1e-4:
+                continue
+            with contextlib.suppress(Exception):
+                kp.interpolation = interp
+            if interp == "BEZIER":
+                with contextlib.suppress(Exception):
+                    kp.handle_left_type = handle
+                    kp.handle_right_type = handle
+            updated_keys += 1
+        with contextlib.suppress(Exception):
+            fc.update()
+
+    return {
+        "fcurvesCount": len(curves),
+        "updatedKeyframes": updated_keys,
+        "interpolation": interp,
+        "handleType": handle,
+        "slottedActionsUsed": used_slotted,
+    }
+
+
+def _clear_action_range(arm_obj, frame_min: int, frame_max: int) -> int:
+    curves, _ = _iter_action_fcurves(arm_obj)
+    removed = 0
+    for fc in curves:
+        kps = getattr(fc, "keyframe_points", None)
+        if not kps:
+            continue
+        for idx in range(len(kps) - 1, -1, -1):
+            kp = kps[idx]
+            f_pos = float(kp.co[0])
+            if float(frame_min) - 1e-4 <= f_pos <= float(frame_max) + 1e-4:
+                with contextlib.suppress(Exception):
+                    kps.remove(kp, fast=True)
+                    removed += 1
+        with contextlib.suppress(Exception):
+            fc.update()
+    return removed
+
+
+def _resolve_hand_chains(arm_obj) -> dict:
+    return {
+        "left": {
+            "upperarm": _find_bone_by_candidates(arm_obj, ("upperarm_l", "lShldrBend", "lShldr", "l_upperarm", "LeftUpperArm", "upper_arm.L")),
+            "forearm": _find_bone_by_candidates(arm_obj, ("lowerarm_l", "lForearmBend", "lForeArm", "l_forearm", "LeftLowerArm", "forearm.L")),
+            "hand": _find_bone_by_candidates(arm_obj, ("hand_l", "lHand", "l_hand", "LeftHand", "hand.L")),
+        },
+        "right": {
+            "upperarm": _find_bone_by_candidates(arm_obj, ("upperarm_r", "rShldrBend", "rShldr", "r_upperarm", "RightUpperArm", "upper_arm.R")),
+            "forearm": _find_bone_by_candidates(arm_obj, ("lowerarm_r", "rForearmBend", "rForeArm", "r_forearm", "RightLowerArm", "forearm.R")),
+            "hand": _find_bone_by_candidates(arm_obj, ("hand_r", "rHand", "r_hand", "RightHand", "hand.R")),
+        },
+    }
+
+
+def _apply_hand_ik_pins(arm_obj, hand_contacts: list, dense_step: int = 1) -> dict:
+    if not isinstance(hand_contacts, list) or not hand_contacts:
+        return {"applied": False, "pinnedHands": []}
+
+    scene = bpy.context.scene
+    hands = _resolve_hand_chains(arm_obj)
+    pinned_summary = []
+    prev_frame = int(scene.frame_current)
+    created_empties = []
+    created_constraints = []
+
+    try:
+        for h_item in hand_contacts:
+            if not isinstance(h_item, dict):
+                continue
+            side_raw = str(h_item.get("hand") or h_item.get("side") or "both").strip().lower()
+            target_sides = ["left", "right"] if side_raw in ("both", "all") else (["left"] if side_raw in ("left", "l") else (["right"] if side_raw in ("right", "r") else []))
+            fs = int(h_item.get("startFrame", h_item.get("frame", scene.frame_start)))
+            fe = int(h_item.get("endFrame", h_item.get("frame", fs)))
+            f_list = list(range(min(fs, fe), max(fs, fe) + 1, max(1, dense_step)))
+            if max(fs, fe) not in f_list:
+                f_list.append(max(fs, fe))
+
+            for side in target_sides:
+                ch = hands.get(side)
+                if not ch or ch["forearm"] is None or ch["hand"] is None:
+                    continue
+
+                scene.frame_set(f_list[0])
+                bpy.context.view_layer.update()
+                anchor_raw = h_item.get("anchorWorld")
+                if isinstance(anchor_raw, (list, tuple)) and len(anchor_raw) == 3:
+                    anchor_pos = Vector((float(anchor_raw[0]), float(anchor_raw[1]), float(anchor_raw[2])))
+                else:
+                    anchor_pos = (arm_obj.matrix_world @ ch["hand"].head).copy()
+
+                emp = bpy.data.objects.new(f"Hub_HandIK_{side}", None)
+                emp.empty_display_type = "PLAIN_AXES"
+                emp.empty_display_size = 0.08
+                emp.location = anchor_pos
+                scene.collection.objects.link(emp)
+                created_empties.append(emp)
+
+                ik_con = ch["forearm"].constraints.new("IK")
+                ik_con.target = emp
+                ik_con.chain_count = 2 if ch["upperarm"] is not None else 1
+                created_constraints.append((ch["forearm"], ik_con))
+
+                solved = {}
+                for f in f_list:
+                    scene.frame_set(f)
+                    emp.location = anchor_pos
+                    bpy.context.view_layer.update()
+                    frame_mats = {}
+                    for role in ("upperarm", "forearm", "hand"):
+                        if ch[role] is not None:
+                            frame_mats[role] = ch[role].matrix.copy()
+                    solved[f] = frame_mats
+
+                for pb, c_obj in list(created_constraints):
+                    if pb == ch["forearm"]:
+                        with contextlib.suppress(Exception):
+                            pb.constraints.remove(c_obj)
+                        created_constraints.remove((pb, c_obj))
+
+                for f in f_list:
+                    scene.frame_set(f)
+                    bpy.context.view_layer.update()
+                    for role in ("upperarm", "forearm", "hand"):
+                        pb = ch[role]
+                        if pb is not None and role in solved[f]:
+                            pb.matrix = solved[f][role]
+                            bpy.context.view_layer.update()
+                            _insert_pose_bone_rotation_key(pb, f)
+
+                pinned_summary.append({"side": side, "frames": [f_list[0], f_list[-1]], "anchor": [round(anchor_pos.x, 4), round(anchor_pos.y, 4), round(anchor_pos.z, 4)]})
+    finally:
+        for pb, c_obj in created_constraints:
+            with contextlib.suppress(Exception):
+                pb.constraints.remove(c_obj)
+        for emp in created_empties:
+            with contextlib.suppress(Exception):
+                bpy.data.objects.remove(emp, do_unlink=True)
+        with contextlib.suppress(Exception):
+            scene.frame_set(prev_frame)
+            bpy.context.view_layer.update()
+
+    return {"applied": len(pinned_summary) > 0, "pinnedHands": pinned_summary}
+
+
+def _pose_to_pose_animate(payload: dict) -> dict:
+    scene = bpy.context.scene
+    target_name = payload.get("target")
+    arm_obj = bpy.data.objects.get(target_name) if target_name else None
+    if arm_obj is None:
+        arm_obj = (
+            bpy.context.active_object
+            if (bpy.context.active_object and bpy.context.active_object.type == "ARMATURE")
+            else next((o for o in scene.objects if o.type == "ARMATURE"), None)
+        )
+    if arm_obj is None or arm_obj.type != "ARMATURE":
+        return {"ok": False, "output": "", "error": "Арматура для pose_to_pose_animate не найдена."}
+
+    fps_val = max(1, min(240, int(payload.get("fps", 30))))
+    scene.render.fps = fps_val
+    scene.render.fps_base = 1.0
+
+    interpolation = str(payload.get("interpolation") or "BEZIER").strip().upper()
+    handle_type = str(payload.get("handleType") or "AUTO_CLAMPED").strip().upper()
+    clear_range = _parse_bool_flag(payload.get("clearRange"), False)
+
+    # Нормализуем вход: poses[] ИЛИ keyframes[] ИЛИ startPose/endPose
+    pose_entries = []
+    raw_poses = payload.get("poses")
+    if isinstance(raw_poses, list) and raw_poses:
+        for p_idx, p_item in enumerate(raw_poses):
+            if not isinstance(p_item, dict):
+                continue
+            f_val = int(p_item.get("frame", p_idx * 15))
+            pose_entries.append({
+                "frame": f_val,
+                "label": str(p_item.get("label") or f"pose_{p_idx}"),
+                "bones": p_item.get("bones") if isinstance(p_item.get("bones"), (dict, list)) else {},
+                "rootLocation": p_item.get("rootLocation"),
+                "pelvisLocation": p_item.get("pelvisLocation"),
+                "ikConstraints": p_item.get("ikConstraints"),
+            })
+    else:
+        for block_key, def_frame in (("startPose", 0), ("endPose", 30)):
+            blk = payload.get(block_key)
+            if isinstance(blk, dict):
+                pose_entries.append({
+                    "frame": int(blk.get("frame", def_frame)),
+                    "label": str(blk.get("label") or block_key),
+                    "bones": blk.get("bones") if isinstance(blk.get("bones"), (dict, list)) else {},
+                    "rootLocation": blk.get("rootLocation"),
+                    "pelvisLocation": blk.get("pelvisLocation"),
+                    "ikConstraints": blk.get("ikConstraints"),
+                })
+
+    flat_keyframes = payload.get("keyframes") if isinstance(payload.get("keyframes"), list) else []
+    if not pose_entries and not flat_keyframes:
+        return {
+            "ok": False,
+            "output": "",
+            "error": "pose_to_pose_animate требует непустой массив poses, startPose/endPose или keyframes.",
+        }
+
+    # Собираем диапазон кадров
+    all_frames = []
+    for pe in pose_entries:
+        all_frames.append(int(pe["frame"]))
+    for kf in flat_keyframes:
+        if isinstance(kf, dict) and kf.get("frame") is not None:
+            all_frames.append(int(kf["frame"]))
+    if not all_frames:
+        all_frames = [int(scene.frame_current)]
+
+    frame_min = min(all_frames)
+    frame_max = max(all_frames)
+    scene.frame_start = min(int(scene.frame_start), frame_min) if scene.frame_start > 0 else frame_min
+    scene.frame_end = max(int(scene.frame_end), frame_max)
+
+    bpy.ops.object.select_all(action="DESELECT")
+    arm_obj.select_set(True)
+    bpy.context.view_layer.objects.active = arm_obj
+    bpy.ops.object.mode_set(mode="POSE")
+
+    removed_keys = 0
+    if clear_range:
+        removed_keys = _clear_action_range(arm_obj, frame_min, frame_max)
+
+    applied_bones = []
+    missing_bones = []
+    collected_hand_ik = []
+    collected_foot_ik = []
+    prev_frame = int(scene.frame_current)
+
+    def _apply_single_bone_transform(bone_query: str, spec, frame_int: int) -> None:
+        pb = _find_bone_by_candidates(arm_obj, (bone_query,))
+        if pb is None:
+            if bone_query not in missing_bones:
+                missing_bones.append(bone_query)
+            return
+
+        pb.rotation_mode = "XYZ"
+        rot_deg = None
+        loc_vec = None
+        scale_vec = None
+        if isinstance(spec, (list, tuple)) and len(spec) == 3:
+            rot_deg = spec
+        elif isinstance(spec, dict):
+            rot_deg = spec.get("rotationDeg") or spec.get("rotation")
+            loc_vec = spec.get("location")
+            scale_vec = spec.get("scale")
+
+        if isinstance(rot_deg, (list, tuple)) and len(rot_deg) == 3:
+            pb.rotation_euler = Euler([math.radians(float(a)) for a in rot_deg], "XYZ")
+            pb.keyframe_insert(data_path="rotation_euler", frame=frame_int)
+        if isinstance(loc_vec, (list, tuple)) and len(loc_vec) == 3:
+            pb.location = Vector([float(v) for v in loc_vec])
+            pb.keyframe_insert(data_path="location", frame=frame_int)
+        if isinstance(scale_vec, (list, tuple)) and len(scale_vec) == 3:
+            pb.scale = Vector([float(v) for v in scale_vec])
+            pb.keyframe_insert(data_path="scale", frame=frame_int)
+
+        if pb.name not in applied_bones:
+            applied_bones.append(pb.name)
+
+    try:
+        for pe in sorted(pose_entries, key=lambda x: int(x["frame"])):
+            f_int = int(pe["frame"])
+            scene.frame_set(f_int)
+
+            if isinstance(pe.get("rootLocation"), (list, tuple)) and len(pe["rootLocation"]) == 3:
+                root_pb = _find_bone_by_candidates(arm_obj, ("root", "hip", "pelvis", "Hips"))
+                if root_pb is not None:
+                    root_pb.location = Vector([float(v) for v in pe["rootLocation"]])
+                    root_pb.keyframe_insert(data_path="location", frame=f_int)
+                    if root_pb.name not in applied_bones:
+                        applied_bones.append(root_pb.name)
+
+            if isinstance(pe.get("pelvisLocation"), (list, tuple)) and len(pe["pelvisLocation"]) == 3:
+                pelvis_pb = _find_bone_by_candidates(arm_obj, ("pelvis", "hip", "Hips"))
+                if pelvis_pb is not None:
+                    pelvis_pb.location = Vector([float(v) for v in pe["pelvisLocation"]])
+                    pelvis_pb.keyframe_insert(data_path="location", frame=f_int)
+                    if pelvis_pb.name not in applied_bones:
+                        applied_bones.append(pelvis_pb.name)
+
+            bones_spec = pe.get("bones")
+            if isinstance(bones_spec, dict):
+                for b_name, b_val in bones_spec.items():
+                    _apply_single_bone_transform(str(b_name).strip(), b_val, f_int)
+            elif isinstance(bones_spec, list):
+                for b_item in bones_spec:
+                    if isinstance(b_item, dict) and b_item.get("bone"):
+                        _apply_single_bone_transform(str(b_item["bone"]).strip(), b_item, f_int)
+
+            ik_c = pe.get("ikConstraints")
+            if isinstance(ik_c, dict):
+                if isinstance(ik_c.get("feet"), list):
+                    collected_foot_ik.extend(ik_c["feet"])
+                if isinstance(ik_c.get("hands"), list):
+                    collected_hand_ik.extend(ik_c["hands"])
+
+        for kf in flat_keyframes:
+            if not isinstance(kf, dict) or not kf.get("bone"):
+                continue
+            f_int = int(kf.get("frame", scene.frame_current))
+            scene.frame_set(f_int)
+            _apply_single_bone_transform(str(kf["bone"]).strip(), kf, f_int)
+
+        bpy.context.view_layer.update()
+
+        # Опциональный IK-пиннинг кистей рук
+        hand_contacts = payload.get("handContacts") if isinstance(payload.get("handContacts"), list) else []
+        if collected_hand_ik:
+            hand_contacts = list(hand_contacts) + collected_hand_ik
+        hand_result = None
+        if hand_contacts:
+            hand_result = _apply_hand_ik_pins(arm_obj, hand_contacts, dense_step=max(1, int(payload.get("denseSampleStep", 1))))
+
+        # Опциональный IK-пиннинг стоп + компенсация высоты таза по полу
+        keep_feet = _parse_bool_flag(payload.get("keepFeetOnFloor"), False)
+        pin_feet = payload.get("pinFeet")
+        foot_contacts = payload.get("footContacts")
+        if collected_foot_ik and not isinstance(foot_contacts, list):
+            foot_contacts = collected_foot_ik
+
+        foot_ik_result = None
+        wants_foot_ik = keep_feet or (pin_feet is not None and pin_feet is not False) or (foot_contacts is not None and str(foot_contacts).lower() not in ("none", "false", ""))
+        if wants_foot_ik:
+            ik_payload = {
+                "target": arm_obj.name,
+                "feet": foot_contacts if isinstance(foot_contacts, str) else ("both" if keep_feet or pin_feet is True else (str(pin_feet) if isinstance(pin_feet, str) else "both")),
+                "pinMode": str(payload.get("pinMode") or ("snap_floor" if keep_feet and pin_feet is None else "hybrid")),
+                "floorZ": float(payload.get("floorZ", 0.0)),
+                "bakeToKeyframes": _parse_bool_flag(payload.get("bakeToKeyframes"), True),
+                "adjustPelvisZ": _parse_bool_flag(payload.get("adjustPelvisZ"), True),
+                "denseSampleStep": int(payload.get("denseSampleStep", 2 if len(all_frames) >= 2 else 1)),
+                "frames": sorted(set(all_frames)),
+            }
+            if payload.get("soleOffsetZ") is not None:
+                ik_payload["soleOffsetZ"] = float(payload["soleOffsetZ"])
+            if isinstance(foot_contacts, list):
+                ik_payload["contacts"] = foot_contacts
+            ik_res = _apply_foot_ik_contacts(ik_payload)
+            foot_ik_result = ik_res.get("data")
+
+        curve_info = _apply_action_curve_interpolation(
+            arm_obj,
+            interpolation=interpolation,
+            handle_type=handle_type,
+            frame_min=frame_min,
+            frame_max=frame_max,
+        )
+    finally:
+        with contextlib.suppress(Exception):
+            scene.frame_set(prev_frame)
+            bpy.context.view_layer.update()
+
+    _mark_command("pose_to_pose_animate")
+    return {
+        "ok": True,
+        "output": (
+            f"Анимация pose_to_pose_animate ({fps_val} FPS, {interpolation}/{handle_type}) на {arm_obj.name}: "
+            f"кадры {frame_min}..{frame_max}, костей={len(applied_bones)}, кривых={curve_info['fcurvesCount']}."
+        ),
+        "error": "",
+        "data": {
+            "armature": arm_obj.name,
+            "fps": fps_val,
+            "frameStart": frame_min,
+            "frameEnd": frame_max,
+            "frames": sorted(set(all_frames)),
+            "poseCount": len(pose_entries) if pose_entries else len(set(all_frames)),
+            "appliedBones": applied_bones,
+            "missingBones": missing_bones,
+            "removedKeysInRange": removed_keys,
+            "interpolation": curve_info["interpolation"],
+            "handleType": curve_info["handleType"],
+            "slottedActionsUsed": curve_info["slottedActionsUsed"],
+            "fcurvesCount": curve_info["fcurvesCount"],
+            "footIk": foot_ik_result,
+            "handContacts": hand_result,
+        },
+    }
+
+
+def _compute_object_world_bbox(obj) -> dict:
+    min_v = Vector((1e9, 1e9, 1e9))
+    max_v = Vector((-1e9, -1e9, -1e9))
+    found = False
+    with contextlib.suppress(Exception):
+        for corner in obj.bound_box:
+            wpt = obj.matrix_world @ Vector(corner)
+            if all(math.isfinite(float(c)) for c in wpt):
+                min_v.x = min(min_v.x, float(wpt.x))
+                min_v.y = min(min_v.y, float(wpt.y))
+                min_v.z = min(min_v.z, float(wpt.z))
+                max_v.x = max(max_v.x, float(wpt.x))
+                max_v.y = max(max_v.y, float(wpt.y))
+                max_v.z = max(max_v.z, float(wpt.z))
+                found = True
+
+    if not found:
+        loc = obj.matrix_world.translation
+        min_v = Vector((float(loc.x), float(loc.y), float(loc.z)))
+        max_v = min_v.copy()
+
+    dims = max_v - min_v
+    center = (min_v + max_v) * 0.5
+    seat_top_z = float(max_v.z)
+    seat_center = [round(float(center.x), 4), round(float(center.y), 4), round(seat_top_z, 4)]
+
+    # Для стульев/диванов со спинкой ищем горизонтальную площадку сиденья между 18% и 74% высоты
+    if obj.type == "MESH" and obj.data is not None and len(obj.data.polygons) > 0 and dims.z > 0.15:
+        with contextlib.suppress(Exception):
+            rot3 = obj.matrix_world.to_3x3()
+            low_band = min_v.z + dims.z * 0.18
+            high_band = min_v.z + dims.z * 0.74
+            bins: dict[int, list] = {}
+            for poly in obj.data.polygons:
+                wn = (rot3 @ poly.normal)
+                if wn.length < 1e-6:
+                    continue
+                if wn.normalized().z < 0.75:
+                    continue
+                wc = obj.matrix_world @ poly.center
+                wz = float(wc.z)
+                if low_band <= wz <= high_band:
+                    b_key = int(round(wz * 50.0))  # шаг ~2 см
+                    entry = bins.setdefault(b_key, [0.0, 0.0, 0.0, 0.0])
+                    area = max(float(poly.area), 1e-5)
+                    entry[0] += area
+                    entry[1] += float(wc.x) * area
+                    entry[2] += float(wc.y) * area
+                    entry[3] += wz * area
+            if bins:
+                best_bin = max(bins.values(), key=lambda item: item[0])
+                total_area = best_bin[0]
+                if total_area > 0.02:
+                    est_z = best_bin[3] / total_area
+                    seat_top_z = est_z
+                    seat_center = [
+                        round(best_bin[1] / total_area, 4),
+                        round(best_bin[2] / total_area, 4),
+                        round(est_z, 4),
+                    ]
+
+    return {
+        "min": [round(float(min_v.x), 4), round(float(min_v.y), 4), round(float(min_v.z), 4)],
+        "max": [round(float(max_v.x), 4), round(float(max_v.y), 4), round(float(max_v.z), 4)],
+        "center": [round(float(center.x), 4), round(float(center.y), 4), round(float(center.z), 4)],
+        "dimensions": [round(float(dims.x), 4), round(float(dims.y), 4), round(float(dims.z), 4)],
+        "bottomZ": round(float(min_v.z), 4),
+        "topZ": round(float(max_v.z), 4),
+        "seatTopZ": round(float(seat_top_z), 4),
+        "seatCenter": seat_center,
+    }
+
+
+def _classify_spatial_role(obj) -> str:
+    lower = obj.name.lower()
+    if any(k in lower for k in ("floor", "ground", "terrain", "stage", "plane", "пол")):
+        return "floor"
+    if any(k in lower for k in ("chair", "sofa", "couch", "bed", "table", "desk", "bench", "stool", "throne", "armchair", "ottoman", "lounger", "mattress", "furniture", "стул", "диван", "кресл", "кроват", "скам")):
+        return "furniture"
+    if obj.type == "ARMATURE":
+        return "character"
+    return _classify_qa_layer(obj.name)
+
+
+def _collect_body_contact_zones(arm_obj) -> dict:
+    if arm_obj is None or arm_obj.type != "ARMATURE":
+        return {}
+
+    def _pt(candidates: tuple[str, ...], use_tail: bool = False):
+        pb = _find_bone_by_candidates(arm_obj, candidates)
+        if pb is None:
+            return None
+        w = arm_obj.matrix_world @ (pb.tail if use_tail else pb.head)
+        return [round(float(w.x), 4), round(float(w.y), 4), round(float(w.z), 4)]
+
+    leg_chains = _resolve_leg_chains(arm_obj)
+    hand_chains = _resolve_hand_chains(arm_obj)
+
+    pelvis_pb = leg_chains.get("pelvis")
+    pelvis_w = (arm_obj.matrix_world @ pelvis_pb.head) if pelvis_pb is not None else None
+    left_foot_pb = leg_chains["left"].get("foot")
+    right_foot_pb = leg_chains["right"].get("foot")
+    left_hand_pb = hand_chains["left"].get("hand")
+    right_hand_pb = hand_chains["right"].get("hand")
+
+    zones = {
+        "pelvis": [round(float(pelvis_w.x), 4), round(float(pelvis_w.y), 4), round(float(pelvis_w.z), 4)] if pelvis_w else None,
+        "leftHeel": [round(float((arm_obj.matrix_world @ left_foot_pb.head).x), 4), round(float((arm_obj.matrix_world @ left_foot_pb.head).y), 4), round(float((arm_obj.matrix_world @ left_foot_pb.head).z), 4)] if left_foot_pb else None,
+        "rightHeel": [round(float((arm_obj.matrix_world @ right_foot_pb.head).x), 4), round(float((arm_obj.matrix_world @ right_foot_pb.head).y), 4), round(float((arm_obj.matrix_world @ right_foot_pb.head).z), 4)] if right_foot_pb else None,
+        "scapulae": _pt(("spine_03", "chest", "chestUpper", "chestLower", "Spine2", "upper_chest")),
+        "leftPalm": [round(float((arm_obj.matrix_world @ left_hand_pb.head).x), 4), round(float((arm_obj.matrix_world @ left_hand_pb.head).y), 4), round(float((arm_obj.matrix_world @ left_hand_pb.head).z), 4)] if left_hand_pb else None,
+        "rightPalm": [round(float((arm_obj.matrix_world @ right_hand_pb.head).x), 4), round(float((arm_obj.matrix_world @ right_hand_pb.head).y), 4), round(float((arm_obj.matrix_world @ right_hand_pb.head).z), 4)] if right_hand_pb else None,
+        "head": _pt(("head", "Head")),
+    }
+    return {k: v for k, v in zones.items() if v is not None}
+
+
+def _inspect_scene_spatial(payload: dict) -> dict:
+    scene = bpy.context.scene
+    target_arm_name = str(payload.get("target") or "").strip()
+    filter_query = str(payload.get("query") or payload.get("targetObject") or "").strip().lower()
+
+    arm_obj = bpy.data.objects.get(target_arm_name) if target_arm_name else None
+    if arm_obj is None:
+        arm_obj = (
+            bpy.context.active_object
+            if (bpy.context.active_object and bpy.context.active_object.type == "ARMATURE")
+            else next((o for o in scene.objects if o.type == "ARMATURE"), None)
+        )
+
+    objects_info = []
+    furniture_list = []
+
+    for obj in scene.objects:
+        if obj.type not in ("MESH", "ARMATURE") or not obj.visible_get():
+            continue
+        if filter_query and filter_query not in obj.name.lower() and obj != arm_obj:
+            continue
+
+        bbox = _compute_object_world_bbox(obj)
+        role = _classify_spatial_role(obj)
+        is_furniture = role == "furniture"
+        entry = {
+            "name": obj.name,
+            "type": obj.type,
+            "role": role,
+            "isFurniture": is_furniture,
+            "world_bbox": bbox,
+        }
+        objects_info.append(entry)
+        if is_furniture:
+            furniture_list.append(entry)
+
+    contact_zones = _collect_body_contact_zones(arm_obj) if arm_obj else {}
+    _mark_command("inspect_scene_spatial")
+    return {
+        "ok": True,
+        "output": f"Пространственный анализ сцены Blender: объектов={len(objects_info)}, мебели={len(furniture_list)}" + (f", арматура={arm_obj.name}" if arm_obj else "") + ".",
+        "error": "",
+        "data": {
+            "armature": arm_obj.name if arm_obj else None,
+            "objectCount": len(objects_info),
+            "furnitureCount": len(furniture_list),
+            "objects": objects_info,
+            "furniture": furniture_list,
+            "contactZones": contact_zones,
+        },
+    }
+
+
+def _aim_pose_bone_world(arm_obj, pb, desired_world_dir: Vector) -> None:
+    if pb is None or desired_world_dir.length < 1e-6:
+        return
+    desired_dir = desired_world_dir.normalized()
+    bpy.context.view_layer.update()
+    cur_vec = (arm_obj.matrix_world @ pb.tail) - (arm_obj.matrix_world @ pb.head)
+    if cur_vec.length < 1e-6:
+        return
+    cur_dir = cur_vec.normalized()
+    rot_world = cur_dir.rotation_difference(desired_dir)
+    arm_rot3 = arm_obj.matrix_world.to_3x3()
+    if abs(arm_rot3.determinant()) < 1e-9:
+        return
+    delta_arm3 = arm_rot3.inverted() @ rot_world.to_matrix() @ arm_rot3
+    pb.rotation_mode = "XYZ"
+    loc, cur_q, scale = pb.matrix.decompose()
+    new_rot3 = delta_arm3 @ cur_q.to_matrix()
+    pb.matrix = Matrix.Translation(loc) @ new_rot3.to_4x4() @ Matrix.Diagonal(scale.to_4d())
+    bpy.context.view_layer.update()
+
+
+def _resolve_character_meshes(arm_obj) -> list:
+    meshes = []
+    for obj in bpy.context.scene.objects:
+        if obj.type != "MESH" or not obj.visible_get():
+            continue
+        if obj.parent == arm_obj or any(m.type == "ARMATURE" and m.object == arm_obj for m in obj.modifiers):
+            meshes.append(obj)
+    return meshes
+
+
+def _fit_pose_to_surface(payload: dict) -> dict:
+    scene = bpy.context.scene
+    raw_mode = str(payload.get("mode") or payload.get("poseMode") or "sit_on_object").strip().lower()
+    mode_aliases = {
+        "sit": "sit_on_object",
+        "sit_on_object": "sit_on_object",
+        "chair": "sit_on_object",
+        "sofa": "sit_on_object",
+        "lie": "lie_on_object",
+        "lie_on_object": "lie_on_object",
+        "sleep": "lie_on_object",
+        "bed": "lie_on_object",
+        "bridge": "bridge_on_floor",
+        "bridge_on_floor": "bridge_on_floor",
+        "backbend": "bridge_on_floor",
+        "arch": "bridge_on_floor",
+        "stand": "stand_on_surface",
+        "stand_on_surface": "stand_on_surface",
+        "floor": "stand_on_surface",
+    }
+    mode = mode_aliases.get(raw_mode)
+    if mode is None:
+        return {
+            "ok": False,
+            "output": "",
+            "error": f"Неподдерживаемый режим fit_pose_to_surface mode='{raw_mode}'. Доступны: sit_on_object, lie_on_object, bridge_on_floor, stand_on_surface.",
+        }
+
+    target_name = payload.get("target")
+    arm_obj = bpy.data.objects.get(str(target_name)) if target_name else None
+    if arm_obj is None:
+        arm_obj = (
+            bpy.context.active_object
+            if (bpy.context.active_object and bpy.context.active_object.type == "ARMATURE")
+            else next((o for o in scene.objects if o.type == "ARMATURE"), None)
+        )
+    if arm_obj is None or arm_obj.type != "ARMATURE":
+        return {"ok": False, "output": "", "error": "Арматура для fit_pose_to_surface не найдена."}
+
+    target_obj_name = str(payload.get("targetObject") or payload.get("surfaceObject") or payload.get("furniture") or "").strip()
+    surface_obj = bpy.data.objects.get(target_obj_name) if target_obj_name else None
+    if surface_obj is None and target_obj_name:
+        lower_q = target_obj_name.lower()
+        surface_obj = next((o for o in scene.objects if o.type == "MESH" and lower_q in o.name.lower()), None)
+    if surface_obj is None and mode in ("sit_on_object", "lie_on_object"):
+        surface_obj = next(
+            (o for o in scene.objects if o.type == "MESH" and o.visible_get() and _classify_spatial_role(o) == "furniture"),
+            None,
+        )
+        if surface_obj is None:
+            return {
+                "ok": False,
+                "output": "",
+                "error": f"Не найден целевой объект мебели (targetObject='{target_obj_name or 'не указан'}') для режима '{mode}'. Сначала вызовите inspect_scene_spatial.",
+            }
+
+    floor_z = float(payload.get("floorZ", 0.0))
+    seat_offset_z = float(payload.get("seatOffsetZ", payload.get("surfaceMarginZ", 0.015)))
+    validate_qa = _parse_bool_flag(payload.get("validateQa"), True)
+    run_foot_ik = _parse_bool_flag(payload.get("runFootIk"), True)
+    frame_arg = payload.get("frame")
+    insert_keyframe = (frame_arg is not None) or _parse_bool_flag(payload.get("keyframe"), False)
+    target_frame = int(frame_arg) if frame_arg is not None else int(scene.frame_current)
+    if insert_keyframe:
+        scene.frame_set(target_frame)
+
+    surface_bbox = _compute_object_world_bbox(surface_obj) if surface_obj is not None else None
+    leg_chains = _resolve_leg_chains(arm_obj)
+    hand_chains = _resolve_hand_chains(arm_obj)
+    pelvis_pb = leg_chains.get("pelvis")
+    root_pb = _find_bone_by_candidates(arm_obj, ("root", "Root"))
+    mover_pb = pelvis_pb or root_pb
+
+    spine_01 = _find_bone_by_candidates(arm_obj, ("spine_01", "abdomenLower", "abdomen", "Spine", "spine"))
+    spine_02 = _find_bone_by_candidates(arm_obj, ("spine_02", "abdomenUpper", "abdomen2", "Spine1", "spine.001"))
+    spine_03 = _find_bone_by_candidates(arm_obj, ("spine_03", "chestLower", "chestUpper", "chest", "Spine2", "spine.002"))
+    neck_pb = _find_bone_by_candidates(arm_obj, ("neck_01", "neckLower", "neck", "Neck"))
+
+    with contextlib.suppress(Exception):
+        bpy.ops.ed.undo_push(message=f"Universal3DHub fit_pose_to_surface ({mode})")
+
+    bpy.ops.object.select_all(action="DESELECT")
+    arm_obj.select_set(True)
+    bpy.context.view_layer.objects.active = arm_obj
+    bpy.ops.object.mode_set(mode="POSE")
+
+    for pb in arm_obj.pose.bones:
+        pb.rotation_mode = "XYZ"
+        pb.rotation_euler = Euler((0.0, 0.0, 0.0), "XYZ")
+        pb.location = Vector((0.0, 0.0, 0.0))
+    bpy.context.view_layer.update()
+
+    # Определяем «перед» персонажа в мировых координатах (по стопам или матрице арматуры)
+    char_forward = (arm_obj.matrix_world.to_3x3() @ Vector((0.0, -1.0, 0.0))).normalized()
+    lf = leg_chains["left"].get("foot")
+    lt = leg_chains["left"].get("toe")
+    if lf is not None and lt is not None:
+        foot_dir = (arm_obj.matrix_world @ lt.head) - (arm_obj.matrix_world @ lf.head)
+        foot_dir.z = 0.0
+        if foot_dir.length > 0.02:
+            char_forward = foot_dir.normalized()
+
+    modified_bones = []
+    if mover_pb is not None:
+        modified_bones.append(mover_pb)
+
+    def _shift_mover_world(delta_world: Vector) -> None:
+        if mover_pb is None:
+            return
+        arm_inv3 = arm_obj.matrix_world.to_3x3().inverted()
+        bone_rest_inv3 = mover_pb.bone.matrix_local.to_3x3().inverted()
+        local_delta = bone_rest_inv3 @ (arm_inv3 @ delta_world)
+        mover_pb.location = mover_pb.location + local_delta
+        bpy.context.view_layer.update()
+
+    def _safe_aim(pb, desired_dir: Vector) -> None:
+        if pb is not None:
+            _aim_pose_bone_world(arm_obj, pb, desired_dir)
+            if pb not in modified_bones:
+                modified_bones.append(pb)
+
+    if mode == "sit_on_object":
+        seat_center = Vector(surface_bbox["seatCenter"])
+        seat_top_z = float(surface_bbox["seatTopZ"])
+        # Если указан явный вектор forward в payload или по направлению персонажа
+        fwd = Vector((char_forward.x, char_forward.y, 0.0)).normalized()
+        thigh_dir = (fwd * 0.96 + Vector((0.0, 0.0, 0.08))).normalized()
+        shin_dir = (Vector((0.0, 0.0, -0.98)) + fwd * 0.14).normalized()
+
+        for side in ("left", "right"):
+            ch = leg_chains[side]
+            _safe_aim(ch.get("thigh"), thigh_dir)
+            _safe_aim(ch.get("shin"), shin_dir)
+            _safe_aim(ch.get("foot"), fwd)
+
+        # Расслабленные руки на коленях/бёдрах
+        for side in ("left", "right"):
+            hch = hand_chains[side]
+            _safe_aim(hch.get("upperarm"), (Vector((0.0, 0.0, -0.9)) + fwd * 0.35).normalized())
+            _safe_aim(hch.get("forearm"), (fwd * 0.85 + Vector((0.0, 0.0, -0.45))).normalized())
+
+        # Опускаем таз на высоту сиденья с учётом половины толщины бёдер (~0.09 м)
+        if mover_pb is not None:
+            cur_pelvis_w = arm_obj.matrix_world @ mover_pb.head
+            target_pelvis_w = Vector((seat_center.x, seat_center.y, seat_top_z + 0.09 + seat_offset_z))
+            _shift_mover_world(target_pelvis_w - cur_pelvis_w)
+
+    elif mode == "lie_on_object":
+        bed_center = Vector(surface_bbox["center"])
+        dims = surface_bbox["dimensions"]
+        lie_z = float(surface_bbox["seatTopZ"]) if float(surface_bbox["seatTopZ"]) > float(surface_bbox["bottomZ"]) + 0.05 else float(surface_bbox["topZ"])
+        # Определяем длинную горизонтальную ось дивана/кровати
+        lie_axis = Vector((1.0, 0.0, 0.0)) if dims[0] >= dims[1] else Vector((0.0, 1.0, 0.0))
+        if mover_pb is not None:
+            _safe_aim(mover_pb, Vector((0.0, 0.0, 1.0)))  # выравниваем базовый вектор вверх
+            # Наклоняем корпус назад на -86..90° вдоль lie_axis
+            arm_rot3 = arm_obj.matrix_world.to_3x3()
+            supine_rot_w = Vector((0.0, 0.0, 1.0)).rotation_difference(-lie_axis)
+            delta_arm3 = arm_rot3.inverted() @ supine_rot_w.to_matrix() @ arm_rot3
+            loc_m, cur_qm, scale_m = mover_pb.matrix.decompose()
+            mover_pb.matrix = Matrix.Translation(loc_m) @ (delta_arm3 @ cur_qm.to_matrix()).to_4x4() @ Matrix.Diagonal(scale_m.to_4d())
+            bpy.context.view_layer.update()
+
+        for side in ("left", "right"):
+            ch = leg_chains[side]
+            _safe_aim(ch.get("thigh"), (lie_axis * 0.98 + Vector((0.0, 0.0, 0.12))).normalized())
+            _safe_aim(ch.get("shin"), (lie_axis * 0.92 + Vector((0.0, 0.0, -0.2))).normalized())
+
+        for sp in (spine_01, spine_02, spine_03):
+            _safe_aim(sp, (-lie_axis * 0.99 + Vector((0.0, 0.0, 0.1))).normalized())
+
+        # Выравниваем самую нижнюю точку тела/одежды на lie_z + seat_offset_z
+        char_min_z, _ = _estimate_character_mesh_z_bounds(arm_obj)
+        if char_min_z is not None and mover_pb is not None:
+            cur_pelvis_w = arm_obj.matrix_world @ mover_pb.head
+            dx = bed_center.x - cur_pelvis_w.x
+            dy = bed_center.y - cur_pelvis_w.y
+            dz = (lie_z + seat_offset_z) - char_min_z
+            _shift_mover_world(Vector((dx, dy, dz)))
+
+    elif mode == "bridge_on_floor":
+        fwd = Vector((char_forward.x, char_forward.y, 0.0)).normalized()
+        # Таз приподнят к дуге мостика, спина выгибается назад, руки тянутся к полу позади головы, колени согнуты
+        if mover_pb is not None:
+            _safe_aim(mover_pb, (Vector((0.0, 0.0, 0.72)) - fwd * 0.68).normalized())
+        for sp in (spine_01, spine_02, spine_03, neck_pb):
+            _safe_aim(sp, (-fwd * 0.95 - Vector((0.0, 0.0, 0.28))).normalized())
+
+        for side in ("left", "right"):
+            hch = hand_chains[side]
+            _safe_aim(hch.get("upperarm"), (-fwd * 0.35 - Vector((0.0, 0.0, 0.93))).normalized())
+            _safe_aim(hch.get("forearm"), Vector((0.0, 0.0, -1.0)))
+            ch = leg_chains[side]
+            _safe_aim(ch.get("thigh"), (fwd * 0.85 + Vector((0.0, 0.0, 0.52))).normalized())
+            _safe_aim(ch.get("shin"), (Vector((0.0, 0.0, -0.94)) + fwd * 0.34).normalized())
+            _safe_aim(ch.get("foot"), fwd)
+
+        # Опускаем или поднимаем так, чтобы нижние конечности (пятки/ладони) стояли на floor_z
+        char_min_z, _ = _estimate_character_mesh_z_bounds(arm_obj)
+        if char_min_z is not None:
+            _shift_mover_world(Vector((0.0, 0.0, floor_z - char_min_z)))
+
+    elif mode == "stand_on_surface":
+        surf_z = float(surface_bbox["topZ"]) if surface_bbox is not None else floor_z
+        char_min_z, _ = _estimate_character_mesh_z_bounds(arm_obj)
+        if char_min_z is not None:
+            target_xy = Vector((0.0, 0.0, 0.0))
+            if surface_bbox is not None and mover_pb is not None:
+                c = Vector(surface_bbox["center"])
+                pw = arm_obj.matrix_world @ mover_pb.head
+                target_xy = Vector((c.x - pw.x, c.y - pw.y, 0.0))
+            _shift_mover_world(Vector((target_xy.x, target_xy.y, (surf_z + max(0.0, seat_offset_z * 0.25)) - char_min_z)))
+
+    # Доп. BVH-проверка проваливания сквозь целевую мебель: мягкий подъём +0.008 м шагами (до 6 итераций)
+    bvh_lifts = 0
+    if surface_obj is not None and BVHTree is not None and mode in ("sit_on_object", "lie_on_object"):
+        char_meshes = _resolve_character_meshes(arm_obj)
+        body_meshes = [m for m in char_meshes if _classify_qa_layer(m.name) == "body"] or char_meshes[:1]
+        if body_meshes:
+            for _ in range(6):
+                depsgraph = bpy.context.evaluated_depsgraph_get()
+                with contextlib.suppress(Exception):
+                    surf_bvh = BVHTree.FromObject(surface_obj, depsgraph)
+                    has_overlap = False
+                    for bm in body_meshes:
+                        bm_bvh = BVHTree.FromObject(bm, depsgraph)
+                        if len(bm_bvh.overlap(surf_bvh)) > 12:
+                            has_overlap = True
+                            break
+                    if not has_overlap:
+                        break
+                    _shift_mover_world(Vector((0.0, 0.0, 0.012)))
+                    bvh_lifts += 1
+
+    # Фиксация стоп на полу при сидении/стоянии/мостике
+    foot_ik_data = None
+    if run_foot_ik and mode in ("sit_on_object", "bridge_on_floor", "stand_on_surface"):
+        ik_floor = float(surface_bbox["topZ"]) if (mode == "stand_on_surface" and surface_bbox is not None) else floor_z
+        with contextlib.suppress(Exception):
+            ik_res = _apply_foot_ik_contacts({
+                "target": arm_obj.name,
+                "feet": "both",
+                "pinMode": "snap_floor",
+                "floorZ": ik_floor,
+                "adjustPelvisZ": (mode == "stand_on_surface"),
+                "bakeToKeyframes": insert_keyframe,
+                "frames": [target_frame],
+            })
+            foot_ik_data = ik_res.get("data")
+
+    if insert_keyframe:
+        for pb in modified_bones:
+            _insert_pose_bone_rotation_key(pb, target_frame)
+            if pb == mover_pb:
+                pb.keyframe_insert(data_path="location", frame=target_frame)
+
+    qa_report = None
+    if validate_qa:
+        with contextlib.suppress(Exception):
+            qa_res = _validate_scene_qa({
+                "target": arm_obj.name,
+                "floorZ": floor_z,
+                "checkFloor": (mode != "lie_on_object"),
+            })
+            qa_report = qa_res.get("data")
+
+    contact_zones = _collect_body_contact_zones(arm_obj)
+    _mark_command("fit_pose_to_surface")
+    return {
+        "ok": True,
+        "output": (
+            f"Поза '{mode}' применена к {arm_obj.name}"
+            + (f" на объект '{surface_obj.name}'" if surface_obj is not None else f" на пол Z={floor_z:.2f}")
+            + f" (BVH-лифтов={bvh_lifts})."
+        ),
+        "error": "",
+        "data": {
+            "armature": arm_obj.name,
+            "mode": mode,
+            "targetObject": surface_obj.name if surface_obj is not None else None,
+            "surfaceBbox": surface_bbox,
+            "floorZ": floor_z,
+            "bvhClearanceSteps": bvh_lifts,
+            "keyframedFrame": target_frame if insert_keyframe else None,
+            "contactZones": contact_zones,
+            "footIk": foot_ik_data,
+            "qaReport": qa_report,
+        },
+    }
+
+
 def _parse_bool_flag(raw, default: bool) -> bool:
     if raw is None:
         return default
@@ -1713,6 +2702,608 @@ def _fit_clothing_cross_gen(payload: dict) -> dict:
             "overlapBefore": total_overlap_before if bvh_available else None,
             "overlapAfter": total_overlap_after if bvh_available else None,
             "fittedMeshes": fitted_details,
+        },
+    }
+
+
+_GENESIS_KEY_ALIASES = {
+    "genesis1female": "Genesis1Female",
+    "g1": "Genesis1Female",
+    "g1f": "Genesis1Female",
+    "genesis1": "Genesis1Female",
+    "genesis1male": "Genesis1Male",
+    "g1m": "Genesis1Male",
+    "genesis2female": "Genesis2Female",
+    "g2": "Genesis2Female",
+    "g2f": "Genesis2Female",
+    "genesis2": "Genesis2Female",
+    "genesis2male": "Genesis2Male",
+    "g2m": "Genesis2Male",
+    "genesis3female": "Genesis3Female",
+    "g3": "Genesis3Female",
+    "g3f": "Genesis3Female",
+    "genesis3": "Genesis3Female",
+    "genesis3male": "Genesis3Male",
+    "g3m": "Genesis3Male",
+    "genesis8female": "Genesis8Female",
+    "g8": "Genesis8Female",
+    "g8f": "Genesis8Female",
+    "genesis8": "Genesis8Female",
+    "genesis8male": "Genesis8Male",
+    "g8m": "Genesis8Male",
+    "genesis9": "Genesis9",
+    "g9": "Genesis9",
+    "g9f": "Genesis9",
+    "g9m": "Genesis9",
+    "genesis9female": "Genesis9",
+    "genesis9male": "Genesis9",
+}
+
+
+def _normalize_genesis_profile_key(raw: str | None) -> str | None:
+    if not raw:
+        return None
+    token = re.sub(r"[\s_\-]+", "", str(raw).strip().lower())
+    return _GENESIS_KEY_ALIASES.get(token)
+
+
+def _detect_genesis_profile_from_armature(arm_obj, hint: str | None = None) -> str | None:
+    if arm_obj is None or arm_obj.type != "ARMATURE":
+        return None
+    names = {_SUFFIX_RE.sub("", b.name) for b in arm_obj.data.bones}
+    hint_low = (hint or "").lower()
+    arm_low = arm_obj.name.lower()
+    is_male = ("male" in hint_low and "female" not in hint_low) or ("male" in arm_low and "female" not in arm_low)
+    gender = "Male" if is_male else "Female"
+
+    if "l_thigh" in names or "spine1" in names or "l_upperarm" in names:
+        return "Genesis9"
+    if "lHeel" in names or "rHeel" in names:
+        return f"Genesis3{gender}"
+    if "lShldrBend" in names or "abdomenLower" in names:
+        return f"Genesis8{gender}"
+    if "abdomen2" in names and "lShldr" in names:
+        if "lSmallToe1" in names or "rSmallToe1" in names:
+            return f"Genesis2{gender}"
+        return f"Genesis1{gender}"
+    return None
+
+
+def _load_bone_mapping_doc(payload: dict) -> dict | None:
+    candidates = []
+    explicit = str(payload.get("boneMappingPath") or "").strip()
+    if explicit:
+        candidates.append(explicit)
+    if _SCRIPT_DIR:
+        candidates.append(os.path.join(os.path.dirname(_SCRIPT_DIR), "bone_mapping.json"))
+        candidates.append(os.path.join(_SCRIPT_DIR, "bone_mapping.json"))
+    local_app = os.environ.get("LOCALAPPDATA", "")
+    if local_app:
+        candidates.append(os.path.join(local_app, "Universal3DHub", "bone_mapping.json"))
+    for cand in candidates:
+        if cand and os.path.exists(cand):
+            with open(cand, "r", encoding="utf-8") as fh:
+                return json.load(fh)
+    return None
+
+
+def _compute_cross_genesis_bone_map(
+    src_profile: dict,
+    tgt_profile: dict,
+    same_profile: bool = False,
+    force_strip_twist: bool = False,
+    preserve_pectoral: bool = True,
+) -> dict[str, str]:
+    src_mod = src_profile.get("toModKit", {})
+    tgt_mod = tgt_profile.get("toModKit", {})
+    tgt_daz = tgt_profile.get("toDaz", {})
+
+    if same_profile:
+        eff = {b: b for b in src_mod.get("directBoneMap", {}).keys()}
+        for b in src_mod.get("weightMergeRules", {}).keys():
+            eff.setdefault(b, b)
+        if force_strip_twist:
+            for tb, p_canon in src_mod.get("optionalStripTwistToParent", {}).items():
+                if p_canon in tgt_daz.get("directBoneMap", {}):
+                    eff[tb] = tgt_daz["directBoneMap"][p_canon]
+        if not preserve_pectoral:
+            for pb, rule in src_mod.get("weightMergeRules", {}).items():
+                if rule.get("category") == "pectoral_default_merge":
+                    chest = tgt_daz.get("directBoneMap", {}).get(rule.get("targetBone", ""))
+                    if chest:
+                        eff[pb] = chest
+        return eff
+
+    canon_to_target: dict[str, str] = dict(tgt_daz.get("directBoneMap", {}))
+    for c_extra, rule in tgt_daz.get("weightMergeRules", {}).items():
+        canon_to_target.setdefault(c_extra, rule["targetBone"])
+    for u_bone, fb in tgt_daz.get("utilityBoneFallback", {}).items():
+        canon_to_target.setdefault(u_bone, fb)
+    if preserve_pectoral:
+        for tgt_pec, canon_pec in tgt_mod.get("optionalPreservePectoralMap", {}).items():
+            canon_to_target[canon_pec] = tgt_pec
+
+    def _norm_sec(name: str) -> str:
+        tok = re.sub(r"[\s_\-]+", "", name.strip().lower())
+        return tok[:-1] if tok.endswith("metatarsals") else tok
+
+    target_exact = set(tgt_mod.get("directBoneMap", {}).keys()) | set(tgt_mod.get("weightMergeRules", {}).keys())
+    target_norm: dict[str, str] = {}
+    for tb in target_exact:
+        target_norm.setdefault(_norm_sec(tb), tb)
+
+    eff: dict[str, str] = {}
+    for sb, canon in src_mod.get("directBoneMap", {}).items():
+        if canon in canon_to_target:
+            eff[sb] = canon_to_target[canon]
+
+    for sb, rule in src_mod.get("weightMergeRules", {}).items():
+        if rule.get("category") == "pectoral_default_merge":
+            if preserve_pectoral:
+                canon_pec = src_mod.get("optionalPreservePectoralMap", {}).get(sb)
+                if canon_pec and canon_pec in canon_to_target:
+                    eff[sb] = canon_to_target[canon_pec]
+                    continue
+            merged = canon_to_target.get(rule.get("targetBone", ""))
+            if merged:
+                eff[sb] = merged
+            continue
+        if sb in target_exact:
+            eff[sb] = sb
+            continue
+        norm_sb = _norm_sec(sb)
+        if norm_sb in target_norm:
+            eff[sb] = target_norm[norm_sb]
+            continue
+        fb = canon_to_target.get(rule.get("targetBone", ""))
+        if fb:
+            eff[sb] = fb
+
+    if force_strip_twist:
+        for tb, p_canon in src_mod.get("optionalStripTwistToParent", {}).items():
+            if p_canon in canon_to_target:
+                eff[tb] = canon_to_target[p_canon]
+    if preserve_pectoral:
+        for pb, canon_pec in src_mod.get("optionalPreservePectoralMap", {}).items():
+            if canon_pec in canon_to_target:
+                eff[pb] = canon_to_target[canon_pec]
+    return eff
+
+
+def _rotate_pose_bone_world_axis_deg(arm_obj, pose_bone, world_axis: Vector, angle_deg: float) -> None:
+    if abs(angle_deg) < 1e-4 or world_axis.length < 1e-6:
+        return
+    pose_bone.rotation_mode = "XYZ"
+    world_rot = Matrix.Rotation(math.radians(angle_deg), 3, world_axis.normalized())
+    bone_rot_world = (arm_obj.matrix_world @ pose_bone.matrix).to_3x3().normalized()
+    local_rot = (bone_rot_world.inverted() @ world_rot @ bone_rot_world).to_euler("XYZ")
+    pose_bone.rotation_euler = Euler(
+        (
+            pose_bone.rotation_euler.x + local_rot.x,
+            pose_bone.rotation_euler.y + local_rot.y,
+            pose_bone.rotation_euler.z + local_rot.z,
+        ),
+        "XYZ",
+    )
+
+
+def _bake_pose_and_apply_rest_preserve_shape_keys(arm_obj, meshes: list) -> dict:
+    baked_meshes = []
+    preserved_shape_key_meshes = []
+
+    with contextlib.suppress(Exception):
+        if bpy.context.mode != "OBJECT":
+            bpy.ops.object.mode_set(mode="OBJECT")
+
+    for mesh in meshes:
+        arm_mods = [m for m in mesh.modifiers if m.type == "ARMATURE" and m.object == arm_obj]
+        if not arm_mods:
+            continue
+        has_sk = bool(mesh.data.shape_keys and len(mesh.data.shape_keys.key_blocks) > 0)
+        if not has_sk:
+            bpy.ops.object.select_all(action="DESELECT")
+            mesh.select_set(True)
+            bpy.context.view_layer.objects.active = mesh
+            mod_name = arm_mods[0].name
+            bpy.ops.object.modifier_apply(modifier=mod_name)
+            new_mod = mesh.modifiers.new(name="Armature", type="ARMATURE")
+            new_mod.object = arm_obj
+            baked_meshes.append(mesh.name)
+            continue
+
+        saved_vis = [(m, m.show_viewport) for m in mesh.modifiers]
+        try:
+            for m, _ in saved_vis:
+                m.show_viewport = (m.type == "ARMATURE" and m.object == arm_obj)
+            bpy.context.view_layer.update()
+            depsgraph = bpy.context.evaluated_depsgraph_get()
+            eval_obj = mesh.evaluated_get(depsgraph)
+            eval_mesh = eval_obj.to_mesh()
+            try:
+                key_blocks = mesh.data.shape_keys.key_blocks
+                basis = key_blocks[0]
+                if len(eval_mesh.vertices) == len(basis.data):
+                    deltas = [eval_mesh.vertices[idx].co - basis.data[idx].co for idx in range(len(basis.data))]
+                    for idx, delta in enumerate(deltas):
+                        basis.data[idx].co = basis.data[idx].co + delta
+                    for kb in key_blocks[1:]:
+                        if len(kb.data) == len(deltas):
+                            for idx, delta in enumerate(deltas):
+                                kb.data[idx].co = kb.data[idx].co + delta
+                    baked_meshes.append(mesh.name)
+                    preserved_shape_key_meshes.append(mesh.name)
+            finally:
+                eval_obj.to_mesh_clear()
+        finally:
+            for m, vis in saved_vis:
+                with contextlib.suppress(Exception):
+                    m.show_viewport = vis
+
+    bpy.ops.object.select_all(action="DESELECT")
+    arm_obj.select_set(True)
+    bpy.context.view_layer.objects.active = arm_obj
+    bpy.ops.object.mode_set(mode="POSE")
+    bpy.ops.pose.armature_apply(selected=False)
+    bpy.ops.object.mode_set(mode="OBJECT")
+
+    return {
+        "bakedMeshes": baked_meshes,
+        "preservedShapeKeyMeshes": preserved_shape_key_meshes,
+    }
+
+
+def _convert_genesis(payload: dict) -> dict:
+    scene = bpy.context.scene
+    mapping_doc = _load_bone_mapping_doc(payload)
+    if not mapping_doc or not isinstance(mapping_doc.get("profiles"), dict):
+        return {
+            "ok": False,
+            "output": "",
+            "error": "Файл bone_mapping.json не найден или не содержит профилей Genesis (укажите boneMappingPath).",
+        }
+
+    profiles = mapping_doc["profiles"]
+    arm_name = str(payload.get("armature") or payload.get("target") or "").strip()
+    arm_obj = bpy.data.objects.get(arm_name) if arm_name else None
+    if arm_obj is not None and arm_obj.type == "MESH":
+        arm_mod = next((m for m in arm_obj.modifiers if m.type == "ARMATURE" and m.object), None)
+        arm_obj = arm_mod.object if arm_mod is not None else (arm_obj.parent if arm_obj.parent and arm_obj.parent.type == "ARMATURE" else None)
+    if arm_obj is None:
+        if bpy.context.active_object and bpy.context.active_object.type == "ARMATURE":
+            arm_obj = bpy.context.active_object
+        else:
+            arm_obj = next((o for o in scene.objects if o.type == "ARMATURE"), None)
+
+    if arm_obj is None or arm_obj.type != "ARMATURE":
+        return {"ok": False, "output": "", "error": "Целевая арматура Genesis не найдена в сцене Blender."}
+
+    raw_src = payload.get("sourceGeneration") or payload.get("sourceSkeleton")
+    raw_tgt = payload.get("targetGeneration") or payload.get("targetSkeleton")
+    target_key = _normalize_genesis_profile_key(raw_tgt)
+    if not target_key or target_key not in profiles:
+        return {
+            "ok": False,
+            "output": "",
+            "error": f"Укажите корректное целевое поколение Genesis (G1–G9, получено: '{raw_tgt}').",
+        }
+
+    source_key = _normalize_genesis_profile_key(raw_src) or _detect_genesis_profile_from_armature(arm_obj, str(raw_src or ""))
+    if not source_key or source_key not in profiles:
+        return {
+            "ok": False,
+            "output": "",
+            "error": f"Не удалось определить исходное поколение Genesis (укажите sourceGeneration: G1..G9, получено: '{raw_src}').",
+        }
+
+    src_profile = profiles[source_key]
+    tgt_profile = profiles[target_key]
+
+    # Сбор целевых мешей, привязанных к арматуре (или указанных явно)
+    target_meshes = []
+    explicit_items = payload.get("meshes") or payload.get("items")
+    if isinstance(explicit_items, (list, tuple)) and explicit_items:
+        for item_name in explicit_items:
+            obj = bpy.data.objects.get(str(item_name).strip())
+            if obj is not None and obj.type == "MESH" and obj not in target_meshes:
+                target_meshes.append(obj)
+    if not target_meshes:
+        for obj in scene.objects:
+            if obj.type != "MESH" or obj.data is None:
+                continue
+            if obj.parent == arm_obj or any(m.type == "ARMATURE" and m.object == arm_obj for m in obj.modifiers):
+                target_meshes.append(obj)
+
+    convert_pose = _parse_bool_flag(payload.get("convertPose"), True)
+    remap_bones = _parse_bool_flag(payload.get("remapBones"), True)
+    force_strip_twist = _parse_bool_flag(payload.get("forceMergeTwistToParent"), False)
+    preserve_pectoral = _parse_bool_flag(payload.get("preservePectoralBones"), True)
+    cleanup_suffixes = _parse_bool_flag(payload.get("cleanupBoneSuffixes"), True)
+    limit_weights = max(1, min(16, int(payload.get("limitWeights", 8))))
+    fit_clothing = _parse_bool_flag(payload.get("fitClothing"), False)
+    run_qa = _parse_bool_flag(payload.get("runQa"), True)
+
+    prev_active = bpy.context.view_layer.objects.active
+    with contextlib.suppress(Exception):
+        if bpy.context.mode != "OBJECT":
+            bpy.ops.object.mode_set(mode="OBJECT")
+
+    pose_info = {"applied": False, "upperArmDeg": 0.0, "elbowDeg": 0.0, "thighDeg": 0.0, "preservedShapeKeyMeshes": []}
+    remap_info = {"renamedBones": 0, "removedBones": 0, "updatedMeshes": [], "unmappedBones": []}
+    fit_result = None
+    export_result_path = None
+
+    try:
+        # 1. Приведение T-Pose (G1-G3) <-> A-Pose (G8-G9) + Apply Pose as Rest Pose с защитой Shape Keys
+        if convert_pose and source_key != target_key:
+            src_pd = src_profile.get("referencePoseDelta", {})
+            tgt_pd = tgt_profile.get("referencePoseDelta", {})
+            upper_deg = round(
+                float(tgt_pd.get("upperArmDownFromHorizontalDeg", {}).get("daz", 0.0))
+                - float(src_pd.get("upperArmDownFromHorizontalDeg", {}).get("daz", 0.0)),
+                4,
+            )
+            elbow_deg = round(
+                float(tgt_pd.get("elbowForwardBendDeg", {}).get("daz", 0.0))
+                - float(src_pd.get("elbowForwardBendDeg", {}).get("daz", 0.0)),
+                4,
+            )
+            thigh_deg = round(
+                float(tgt_pd.get("thighOutwardSplayDeg", {}).get("daz", 0.0))
+                - float(src_pd.get("thighOutwardSplayDeg", {}).get("daz", 0.0)),
+                4,
+            )
+            pose_info["upperArmDeg"] = upper_deg
+            pose_info["elbowDeg"] = elbow_deg
+            pose_info["thighDeg"] = thigh_deg
+
+            if abs(upper_deg) > 0.05 or abs(elbow_deg) > 0.05 or abs(thigh_deg) > 0.05:
+                bpy.ops.object.select_all(action="DESELECT")
+                arm_obj.select_set(True)
+                bpy.context.view_layer.objects.active = arm_obj
+                bpy.ops.object.mode_set(mode="POSE")
+
+                pb_ul = _find_bone_by_candidates(arm_obj, ("lShldrBend", "lShldr", "l_upperarm", "upperarm_l"))
+                pb_ur = _find_bone_by_candidates(arm_obj, ("rShldrBend", "rShldr", "r_upperarm", "upperarm_r"))
+                pb_tl = _find_bone_by_candidates(arm_obj, ("lThighBend", "lThigh", "l_thigh", "thigh_l"))
+                pb_tr = _find_bone_by_candidates(arm_obj, ("rThighBend", "rThigh", "r_thigh", "thigh_r"))
+                pb_fl = _find_bone_by_candidates(arm_obj, ("lForearmBend", "lForeArm", "l_forearm", "lowerarm_l"))
+                pb_fr = _find_bone_by_candidates(arm_obj, ("rForearmBend", "rForeArm", "r_forearm", "lowerarm_r"))
+
+                if pb_ul is not None:
+                    _rotate_pose_bone_world_axis_deg(arm_obj, pb_ul, Vector((0.0, 1.0, 0.0)), -upper_deg)
+                if pb_ur is not None:
+                    _rotate_pose_bone_world_axis_deg(arm_obj, pb_ur, Vector((0.0, 1.0, 0.0)), upper_deg)
+                if pb_tl is not None:
+                    _rotate_pose_bone_world_axis_deg(arm_obj, pb_tl, Vector((0.0, 1.0, 0.0)), -thigh_deg)
+                if pb_tr is not None:
+                    _rotate_pose_bone_world_axis_deg(arm_obj, pb_tr, Vector((0.0, 1.0, 0.0)), thigh_deg)
+
+                bpy.context.view_layer.update()
+                forward_dir = Vector((0.0, -1.0, 0.0))
+                if pb_fl is not None:
+                    hinge_l = ((arm_obj.matrix_world @ pb_fl.head) - (arm_obj.matrix_world @ pb_ul.head)).normalized().cross(forward_dir) if pb_ul is not None else Vector((0.0, 0.0, -1.0))
+                    if hinge_l.length < 1e-4:
+                        hinge_l = Vector((0.0, 0.0, -1.0))
+                    _rotate_pose_bone_world_axis_deg(arm_obj, pb_fl, hinge_l, elbow_deg)
+                if pb_fr is not None:
+                    hinge_r = ((arm_obj.matrix_world @ pb_fr.head) - (arm_obj.matrix_world @ pb_ur.head)).normalized().cross(forward_dir) if pb_ur is not None else Vector((0.0, 0.0, 1.0))
+                    if hinge_r.length < 1e-4:
+                        hinge_r = Vector((0.0, 0.0, 1.0))
+                    _rotate_pose_bone_world_axis_deg(arm_obj, pb_fr, hinge_r, elbow_deg)
+
+                bpy.ops.object.mode_set(mode="OBJECT")
+                bake_res = _bake_pose_and_apply_rest_preserve_shape_keys(arm_obj, target_meshes)
+                pose_info["applied"] = True
+                pose_info["bakedMeshes"] = bake_res["bakedMeshes"]
+                pose_info["preservedShapeKeyMeshes"] = bake_res["preservedShapeKeyMeshes"]
+
+        # 2. Перенос весов и ремаппинг скелета SourceGenesis -> InzoiBase -> TargetGenesis
+        if remap_bones:
+            effective_map = _compute_cross_genesis_bone_map(
+                src_profile,
+                tgt_profile,
+                same_profile=(source_key == target_key),
+                force_strip_twist=force_strip_twist,
+                preserve_pectoral=preserve_pectoral,
+            )
+            valid_targets = set(effective_map.values())
+            utility_bones = set(src_profile.get("toDaz", {}).get("nonDeformingUtilityBones", []))
+
+            def _resolve_tgt_name(raw_name: str):
+                if raw_name in effective_map:
+                    return effective_map[raw_name]
+                if cleanup_suffixes:
+                    base = _SUFFIX_RE.sub("", raw_name)
+                    if base != raw_name:
+                        if base in effective_map:
+                            return effective_map[base]
+                        if base in valid_targets:
+                            return base
+                return None
+
+            unmapped_all = set()
+            for m_obj in target_meshes:
+                vgroups = m_obj.vertex_groups
+                if len(vgroups) == 0:
+                    continue
+                for src_vg_name in [vg.name for vg in vgroups]:
+                    base_vg = _SUFFIX_RE.sub("", src_vg_name) if cleanup_suffixes else src_vg_name
+                    if (src_vg_name in utility_bones or base_vg in utility_bones) and _resolve_tgt_name(src_vg_name) is None:
+                        vg_rm = vgroups.get(src_vg_name)
+                        if vg_rm is not None:
+                            vgroups.remove(vg_rm)
+                        continue
+                    dst_vg_name = _resolve_tgt_name(src_vg_name)
+                    if not dst_vg_name or dst_vg_name == src_vg_name:
+                        continue
+                    src_vg = vgroups.get(src_vg_name)
+                    if src_vg is None:
+                        continue
+                    dst_vg = vgroups.get(dst_vg_name)
+                    if dst_vg is None:
+                        src_vg.name = dst_vg_name
+                        continue
+                    src_idx = src_vg.index
+                    for vert in m_obj.data.vertices:
+                        sw = 0.0
+                        for g in vert.groups:
+                            if g.group == src_idx:
+                                sw = g.weight
+                                break
+                        if sw <= 0.0:
+                            continue
+                        pw = 0.0
+                        for g in vert.groups:
+                            if g.group == dst_vg.index:
+                                pw = g.weight
+                                break
+                        dst_vg.add([vert.index], min(1.0, pw + sw), "REPLACE")
+                    vgroups.remove(src_vg)
+
+                bpy.ops.object.select_all(action="DESELECT")
+                m_obj.select_set(True)
+                bpy.context.view_layer.objects.active = m_obj
+                if len(vgroups) > 0:
+                    bpy.ops.object.vertex_group_limit_total(group_select_mode="ALL", limit=limit_weights)
+                    bpy.ops.object.vertex_group_normalize_all(group_select_mode="ALL", lock_active=False)
+                remap_info["updatedMeshes"].append(m_obj.name)
+                for vg in vgroups:
+                    if vg.name not in valid_targets:
+                        unmapped_all.add(vg.name)
+
+            # Ремаппинг костей арматуры
+            bpy.ops.object.select_all(action="DESELECT")
+            arm_obj.select_set(True)
+            bpy.context.view_layer.objects.active = arm_obj
+            bpy.ops.object.mode_set(mode="EDIT")
+            edit_bones = arm_obj.data.edit_bones
+
+            for src_b, dst_b in effective_map.items():
+                if src_b == dst_b:
+                    continue
+                eb = edit_bones.get(src_b)
+                if eb is not None and edit_bones.get(dst_b) is None:
+                    eb.name = dst_b
+                    remap_info["renamedBones"] += 1
+
+            for b_name in [eb.name for eb in edit_bones]:
+                eb = edit_bones.get(b_name)
+                if eb is None:
+                    continue
+                base_b = _SUFFIX_RE.sub("", b_name) if cleanup_suffixes else b_name
+                is_dup = (base_b != b_name)
+                if b_name in valid_targets and not is_dup:
+                    continue
+                if b_name in utility_bones or base_b in utility_bones:
+                    p_eb = eb.parent
+                    for ch in list(eb.children):
+                        ch.parent = p_eb
+                    edit_bones.remove(eb)
+                    remap_info["removedBones"] += 1
+                    continue
+                tgt_b = _resolve_tgt_name(b_name)
+                if tgt_b and tgt_b != b_name:
+                    tgt_eb = edit_bones.get(tgt_b)
+                    if tgt_eb is None:
+                        eb.name = tgt_b
+                        remap_info["renamedBones"] += 1
+                    else:
+                        for ch in list(eb.children):
+                            if ch != tgt_eb:
+                                ch.parent = tgt_eb
+                        edit_bones.remove(eb)
+                        remap_info["removedBones"] += 1
+                else:
+                    unmapped_all.add(b_name)
+
+            root_eb = edit_bones.get("root")
+            if root_eb is not None:
+                for ch in list(root_eb.children):
+                    ch.parent = None
+                edit_bones.remove(root_eb)
+            hip_eb = edit_bones.get("hip") or edit_bones.get("pelvis")
+            if hip_eb is not None and hip_eb.parent is not None:
+                hip_eb.parent = None
+
+            bpy.ops.object.mode_set(mode="OBJECT")
+            arm_obj.name = target_key
+            if arm_obj.data is not None:
+                arm_obj.data.name = target_key
+            remap_info["unmappedBones"] = sorted(unmapped_all)
+
+        # 3. Опциональная подгонка одежды/обуви на целевое тело в сцене (Shrinkwrap + DataTransfer + CorrectiveSmooth)
+        body_target_name = str(payload.get("bodyTarget") or payload.get("targetBodyMesh") or "").strip()
+        if fit_clothing or body_target_name:
+            cg_payload = {
+                "bodyTarget": body_target_name,
+                "items": payload.get("clothingItems") or [m.name for m in target_meshes if _classify_qa_layer(m.name) in ("clothing", "underwear", "shoes", "armor")],
+                "sourceGeneration": source_key,
+                "targetGeneration": target_key,
+                "shrinkwrap": _parse_bool_flag(payload.get("shrinkwrap"), True),
+                "shrinkwrapOffset": payload.get("shrinkwrapOffset"),
+                "transferWeights": _parse_bool_flag(payload.get("transferWeights"), True),
+                "correctiveSmooth": _parse_bool_flag(payload.get("correctiveSmooth"), True),
+                "limitWeights": limit_weights,
+            }
+            if cg_payload["items"]:
+                fit_res = _fit_clothing_cross_gen(cg_payload)
+                fit_result = fit_res.get("data") if fit_res.get("ok") else {"error": fit_res.get("error")}
+
+        # 4. Опциональный экспорт FBX обратно в DAZ Studio (Y-Up)
+        export_path = str(payload.get("exportPath") or payload.get("path") or "").strip()
+        if export_path:
+            os.makedirs(os.path.dirname(os.path.abspath(export_path)), exist_ok=True)
+            bpy.ops.object.select_all(action="DESELECT")
+            arm_obj.select_set(True)
+            for m_obj in target_meshes:
+                m_obj.select_set(True)
+            bpy.ops.export_scene.fbx(
+                filepath=export_path,
+                use_selection=bool(payload.get("selectedOnly", False)),
+                global_scale=float(payload.get("globalScale", 1.0)),
+                apply_unit_scale=True,
+                apply_scale_options="FBX_SCALE_NONE",
+                axis_forward="Z",
+                axis_up="Y",
+                armature_nodetype="NULL",
+                add_leaf_bones=False,
+                primary_bone_axis="Y",
+                secondary_bone_axis="X",
+                mesh_smooth_type="FACE",
+                use_mesh_modifiers=False,
+                bake_anim=bool(payload.get("bakeAnim", False)),
+            )
+            export_result_path = export_path
+
+        qa_report = None
+        if run_qa:
+            qa_res = _validate_scene_qa({"target": arm_obj.name, "floorZ": float(payload.get("floorZ", 0.0))})
+            if qa_res.get("ok"):
+                qa_report = qa_res.get("data")
+    finally:
+        with contextlib.suppress(Exception):
+            bpy.context.view_layer.objects.active = prev_active
+
+    _mark_command("convert_genesis")
+    return {
+        "ok": True,
+        "output": (
+            f"Конвертация {source_key} -> {target_key} завершена: "
+            f"поза={pose_info['applied']} (плечо={pose_info['upperArmDeg']:+.1f}°, ShapeKeys={len(pose_info['preservedShapeKeyMeshes'])}), "
+            f"костей переименовано={remap_info['renamedBones']}, удалено={remap_info['removedBones']}, "
+            f"мешей={len(target_meshes)}"
+            + (f", экспорт={export_result_path}" if export_result_path else "")
+        ),
+        "error": "",
+        "data": {
+            "sourceGeneration": source_key,
+            "targetGeneration": target_key,
+            "armature": arm_obj.name,
+            "pose": pose_info,
+            "remap": remap_info,
+            "fitClothing": fit_result,
+            "exportPath": export_result_path,
+            "qaReport": qa_report,
         },
     }
 
@@ -3786,7 +5377,7 @@ def _run_headless_cli() -> int:
         if result.get("ok") and scene_path:
             cmd_name = str(payload.get("cmd", "ping")).strip().lower()
             action_name = str(payload.get("action", "")).strip().lower()
-            read_only_actions = {"inspect_scene", "render_qa_views", "validate_scene_qa", "list_addons"}
+            read_only_actions = {"inspect_scene", "inspect_scene_spatial", "spatial_inspect", "inspect_spatial", "render_qa_views", "validate_scene_qa", "list_addons"}
             should_save = (
                 cmd_name == "exec"
                 or (cmd_name == "action" and action_name not in read_only_actions)

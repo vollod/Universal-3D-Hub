@@ -39,3 +39,14 @@
 ```agent_tool
 {"tool":"rigid_bone_attach","object":"Earring_L","bone":"head","attachMode":"bone_parent"}
 ```
+
+## 5. Прямая конвертация поколений Genesis ↔ Genesis (`G1–G9`) в Blender (`convert_genesis`)
+* Для переноса всей фигуры, волос или одежды между любыми поколениями DAZ (`G1–G9`: например, `G3 ↔ G8`, `G8 ↔ G9`, `G2 ↔ G8`) через транзитный мост `SourceGenesis → InzoiBase → TargetGenesis` в **`bone_mapping.json`** вызывай `convert_genesis` (или `run_recipe` `"convert_model"` с `targetGeneration`):
+```agent_tool
+{"tool":"convert_genesis","target":"Genesis8Female","sourceGeneration":"G8F","targetGeneration":"G9","convertPose":true,"remapBones":true,"exportPath":"D:/Out/Converted_G9.fbx"}
+```
+* Инструмент автоматически:
+  1. Вычисляет дельту позы (`T-Pose G1–G3 ↔ A-Pose G8–G9`) и выполняет `Apply Pose as Rest Pose`, сохраняя **Shape Keys** без искажения геометрии;
+  2. Сливает и переименовывает вертекс-группы и кости через `bone_mapping.json` (с очисткой `.001+` и нормализацией весов);
+  3. При `fitClothing: true` (или `bodyTarget`) подгоняет одежду через `Shrinkwrap + DataTransfer + CorrectiveSmooth` и при указании `exportPath` экспортирует Y-Up FBX обратно в DAZ Studio (`export_daz_fbx`).
+
