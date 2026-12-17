@@ -21,6 +21,7 @@ public sealed partial class AiCopilotViewModel : ObservableObject
     private readonly WindowCaptureService _windowCapture;
     private readonly LiveBridgeService _liveBridge;
     private readonly TexturePipelineService _texturePipeline;
+    private readonly GenerativeTextureService _generativeTexture;
     private readonly ModKitAdapter _modKitAdapter;
     private readonly UnrealAdapter _unrealAdapter;
     private readonly UnityAdapter _unityAdapter;
@@ -60,7 +61,8 @@ public sealed partial class AiCopilotViewModel : ObservableObject
         IProcessRunner processRunner,
         Action<string> appendMainLog,
         Action<string> reportCliError,
-        Action? yieldFocusTo3D = null)
+        Action? yieldFocusTo3D = null,
+        GenerativeTextureService? generativeTextureService = null)
     {
         _getSettings = getSettings;
         _getActiveManifest = getActiveManifest;
@@ -71,6 +73,7 @@ public sealed partial class AiCopilotViewModel : ObservableObject
         _windowCapture = new WindowCaptureService();
         _liveBridge = new LiveBridgeService(processRunner);
         _texturePipeline = new TexturePipelineService();
+        _generativeTexture = generativeTextureService ?? new GenerativeTextureService();
         _modKitAdapter = new ModKitAdapter();
         _unrealAdapter = new UnrealAdapter(_texturePipeline, _liveBridge);
         _unityAdapter = new UnityAdapter(_texturePipeline, _liveBridge);
@@ -1970,6 +1973,67 @@ public sealed partial class AiCopilotViewModel : ObservableObject
             return ($"[ОШИБКА convert_genesis]: {res.Error}", false);
         }
 
+        if (toolLower is "assemble_hybrid_creature" or "assemble_hybrid")
+        {
+            var rawDict = JsonSerializer.Deserialize<Dictionary<string, object?>>(req.RawJson) ?? [];
+            var requestedStation = rawDict.GetValueOrDefault("station")?.ToString()?.Trim();
+            var explicitBlender = string.Equals(requestedStation, "blender", StringComparison.OrdinalIgnoreCase);
+
+            if (station == CopilotContext.DAZ && !explicitBlender)
+            {
+                return ($"[ОШИБКА {toolLower}]: Сборка гибридных существ (обрезка, стыковка мешей и join арматур) выполняется в Blender. Укажите `\"station\": \"blender\"` или передайте эстафету через `request_hub_handoff` -> `Blender`.", false);
+            }
+
+            if (station != CopilotContext.Blender && !explicitBlender)
+            {
+                return ($"[ОШИБКА {toolLower}]: Инструмент `{toolLower}` выполняется в Blender (текущая станция: {station}). Укажите `\"station\": \"blender\"` или передайте эстафету в Blender.", false);
+            }
+
+            _appendMainLog($"[Blender Agent {step}/{maxSteps}] Сборка гибридного существа ({toolLower})...");
+            var res = await _liveBridge.ExecuteBlenderAssembleHybridCreatureAsync(
+                settings,
+                rawDict,
+                CancellationToken.None,
+                timeoutMs: 120000,
+                headlessContext: BuildBlenderHeadlessContext(settings));
+
+            if (res.Ok)
+            {
+                RecordCreativeToolSuccess(CopilotContext.Blender, "assemble_hybrid_creature", res.Output);
+                AddSystemNote($"[Blender Agent {step}/{maxSteps}] {res.Output}", CopilotContext.Blender);
+                YieldFocusIfEnabled();
+
+                var qaNote = string.Empty;
+                if (!string.IsNullOrWhiteSpace(res.DataJson))
+                {
+                    try
+                    {
+                        using var doc = JsonDocument.Parse(res.DataJson);
+                        if (doc.RootElement.TryGetProperty("qaReport", out var qaProp) && qaProp.ValueKind == JsonValueKind.Object)
+                        {
+                            var qaReport = LiveBridgeService.ParseSceneQaReport(qaProp.GetRawText());
+                            if (qaReport is not null)
+                            {
+                                qaNote = $"\nQA:\n{LiveBridgeService.FormatSceneQaSummary(qaReport)}";
+                            }
+                        }
+                    }
+                    catch
+                    {
+                        // Необязательный разбор вложенного qaReport
+                    }
+                }
+
+                var dataNote = string.IsNullOrWhiteSpace(res.DataJson) ? string.Empty : $"\nData:\n{TruncateForContext(res.DataJson, 3500)}";
+                return ($"[РЕЗУЛЬТАТ assemble_hybrid_creature OK]: {res.Output}{qaNote}{dataNote}", false);
+            }
+
+            LastCopilotError = $"[Blender Agent/assemble_hybrid_creature] {res.Error}";
+            _reportCliError(LastCopilotError);
+            AddSystemNote($"[Blender Agent {step}/{maxSteps}] Ошибка assemble_hybrid_creature: {res.Error}", CopilotContext.Blender);
+            return ($"[ОШИБКА assemble_hybrid_creature]: {res.Error}", false);
+        }
+
         if (toolLower is "set_surface_material" or "daz_material_swap" or "list_surfaces"
             || (station == CopilotContext.DAZ && toolLower is "material_texture_swap" or "swap_material" or "set_material_pbr"))
         {
@@ -2133,7 +2197,12 @@ public sealed partial class AiCopilotViewModel : ObservableObject
             return ($"[ОШИБКА unity_action]: {res.Error}", false);
         }
 
-        // --- Engine Texture & Packaging Tools ---
+        // --- Engine Texture & Generative PBR Tools ---
+        if (toolLower is "generate_pbr_texture" or "generate_texture" or "sd_generate_texture")
+        {
+            return await ExecuteGeneratePbrTextureToolAsync(req.RawJson, station, settings, step, maxSteps);
+        }
+
         if (toolLower == "convert_textures_ue5")
         {
             _appendMainLog($"[{stationLabel} Agent {step}/{maxSteps}] Конвертация текстур в UE5 PBR...");
@@ -2459,6 +2528,287 @@ public sealed partial class AiCopilotViewModel : ObservableObject
             : "VLM-коллаж не прикреплён (проверь VlmModelName в настройках или открой PNG по путям выше). Сформулируй вывод или следующий шаг.");
 
         return string.Join('\n', lines);
+    }
+
+    public async Task<(string Observation, bool HandoffTriggered)> ExecuteGeneratePbrTextureToolAsync(
+        string rawJson,
+        CopilotContext station,
+        AppSettings settings,
+        int step = 1,
+        int maxSteps = 1)
+    {
+        var stationLabel = GetShortStationName(station);
+        var effectiveCtx = BuildEffectiveJobContext(settings);
+        var defaultTexDir = !string.IsNullOrWhiteSpace(effectiveCtx.Manifest.TexturesDir)
+            ? effectiveCtx.Manifest.TexturesDir
+            : Path.Combine(effectiveCtx.JobDirectory, "Textures");
+
+        var (request, rawDict) = ParseGenerativeTextureRequest(
+            rawJson,
+            defaultTexDir,
+            effectiveCtx.Manifest.AssetName,
+            settings);
+
+        if (string.IsNullOrWhiteSpace(request.Prompt))
+        {
+            return ("[ОШИБКА generate_pbr_texture]: Не указан параметр 'prompt' с описанием материала/текстуры.", false);
+        }
+
+        if (settings.UnloadAiBeforeSdGeneration)
+        {
+            _appendMainLog($"[{stationLabel} Agent {step}/{maxSteps}] Освобождение VRAM от LLM/VLM перед запуском локального SD/Flux...");
+            await _localAiService.UnloadVramModelAsync(settings, _appendMainLog, CancellationToken.None, force: true);
+        }
+
+        _appendMainLog($"[{stationLabel} Agent {step}/{maxSteps}] Локальная генерация PBR-текстур ({request.Width}x{request.Height}, hint={request.MaterialHint})...");
+        var genResult = await _generativeTexture.GenerateAndValidateAsync(request, settings, _appendMainLog, CancellationToken.None);
+        if (!genResult.Ok)
+        {
+            LastCopilotError = $"[{stationLabel} Agent/generate_pbr_texture] {genResult.Error}";
+            _reportCliError(LastCopilotError);
+            AddSystemNote($"[{stationLabel} Agent {step}/{maxSteps}] Ошибка generate_pbr_texture: {genResult.Error}", station);
+            return ($"[ОШИБКА generate_pbr_texture]: {genResult.Error}", false);
+        }
+
+        var lines = new List<string>
+        {
+            $"[РЕЗУЛЬТАТ generate_pbr_texture OK ({genResult.BackendUsed})]: Ассет='{request.AssetName}', Diffuse={genResult.DiffusePath}"
+        };
+        if (!string.IsNullOrWhiteSpace(genResult.NormalPath)) lines.Add($"- Normal (OpenGL): {genResult.NormalPath}");
+        if (!string.IsNullOrWhiteSpace(genResult.RoughnessPath)) lines.Add($"- Roughness: {genResult.RoughnessPath}");
+        if (!string.IsNullOrWhiteSpace(genResult.MetallicPath)) lines.Add($"- Metallic: {genResult.MetallicPath}");
+        if (!string.IsNullOrWhiteSpace(genResult.AoPath)) lines.Add($"- AO: {genResult.AoPath}");
+        if (genResult.ValidationReport is not null)
+        {
+            lines.Add($"- Валидация: {genResult.ValidationReport.Summary}");
+        }
+
+        // Опциональная упаковка под целевой движок (UE5 / inZOI / Unity)
+        var convertForTarget = TryReadJsonBool(rawDict, "convertForTarget");
+        var explicitProfile = TryReadJsonString(rawDict, "targetProfile");
+        if (convertForTarget == true || !string.IsNullOrWhiteSpace(explicitProfile))
+        {
+            var targetProfile = ParseTargetTextureProfile(explicitProfile, settings.TextureProfile);
+            var texContext = new JobContext
+            {
+                JobDirectory = request.OutputDir,
+                ManifestPath = effectiveCtx.ManifestPath,
+                Manifest = new PipelineManifest
+                {
+                    JobId = effectiveCtx.Manifest.JobId,
+                    AssetName = request.AssetName,
+                    AssetType = effectiveCtx.Manifest.AssetType,
+                    Direction = effectiveCtx.Manifest.Direction,
+                    TexturesDir = request.OutputDir
+                },
+                Settings = settings,
+                Log = _appendMainLog,
+                ReportCliError = _reportCliError
+            };
+
+            var converted = _texturePipeline.ProcessForTarget(texContext, targetProfile);
+            lines.Add($"- Конвертация {targetProfile}: Diffuse={converted.ConvertedDiffuseCount}, Normal={converted.ConvertedNormalCount}, Packed={converted.PackedOrmCount}, Mask={converted.ConvertedMaskCount}.");
+        }
+
+        // Опциональное авто-применение сгенерированных карт к сцене Blender или DAZ Studio
+        var applyFlag = TryReadJsonBool(rawDict, "applyToTarget");
+        var hasTargetFilter = !string.IsNullOrWhiteSpace(TryReadJsonString(rawDict, "target"))
+            || !string.IsNullOrWhiteSpace(TryReadJsonString(rawDict, "targetCategory"))
+            || !string.IsNullOrWhiteSpace(TryReadJsonString(rawDict, "slotPattern"))
+            || !string.IsNullOrWhiteSpace(TryReadJsonString(rawDict, "material"))
+            || !string.IsNullOrWhiteSpace(TryReadJsonString(rawDict, "slot"));
+
+        var shouldApply = (applyFlag == true || (applyFlag is null && hasTargetFilter))
+            && (station == CopilotContext.Blender || station == CopilotContext.DAZ);
+
+        if (shouldApply && !string.IsNullOrWhiteSpace(genResult.DiffusePath))
+        {
+            var swapDict = new Dictionary<string, object?>(rawDict, StringComparer.OrdinalIgnoreCase)
+            {
+                ["diffusePath"] = genResult.DiffusePath
+            };
+            if (!string.IsNullOrWhiteSpace(genResult.NormalPath)) swapDict["normalPath"] = genResult.NormalPath;
+            if (!string.IsNullOrWhiteSpace(genResult.RoughnessPath)) swapDict["roughnessPath"] = genResult.RoughnessPath;
+            if (!string.IsNullOrWhiteSpace(genResult.MetallicPath)) swapDict["metallicPath"] = genResult.MetallicPath;
+            if (!string.IsNullOrWhiteSpace(genResult.AoPath)) swapDict["aoPath"] = genResult.AoPath;
+
+            if (station == CopilotContext.Blender)
+            {
+                var headlessCtx = BuildBlenderHeadlessContext(settings);
+                var jobDir = !string.IsNullOrWhiteSpace(headlessCtx.SceneBlendPath)
+                    ? Path.GetDirectoryName(headlessCtx.SceneBlendPath)
+                    : null;
+                var payload = LiveBridgeService.BuildBlenderMaterialSwapPayload(swapDict, jobDir);
+                var applyRes = await _liveBridge.ExecuteBlenderStructuredActionAsync(
+                    payload,
+                    settings,
+                    CancellationToken.None,
+                    headlessContext: headlessCtx);
+
+                lines.Add(applyRes.Ok
+                    ? $"- Blender material_texture_swap OK: {applyRes.Output}"
+                    : $"- Blender material_texture_swap ошибка: {applyRes.Error}");
+            }
+            else if (station == CopilotContext.DAZ)
+            {
+                var payload = LiveBridgeService.BuildDazMaterialSwapPayload(swapDict);
+                var applyRes = await _liveBridge.ExecuteDazStructuredActionAsync(payload, settings, CancellationToken.None);
+
+                lines.Add(applyRes.Ok
+                    ? $"- DAZ set_surface_material OK: {applyRes.Output}"
+                    : $"- DAZ set_surface_material ошибка: {applyRes.Error}");
+            }
+        }
+
+        var fullMessage = string.Join('\n', lines);
+        RecordCreativeToolSuccess(station, "generate_pbr_texture", fullMessage);
+        AddSystemNote($"[{stationLabel} Agent {step}/{maxSteps}] PBR-текстуры сгенерированы ({request.AssetName}, {genResult.OutputFiles.Count} файлов).", station);
+        return (fullMessage, false);
+    }
+
+    public static (GenerativeTextureRequest Request, Dictionary<string, object?> RawFields) ParseGenerativeTextureRequest(
+        string rawJson,
+        string defaultOutputDir,
+        string? defaultAssetName,
+        AppSettings settings)
+    {
+        Dictionary<string, object?> rawDict;
+        try
+        {
+            rawDict = JsonSerializer.Deserialize<Dictionary<string, object?>>(rawJson) ?? [];
+        }
+        catch
+        {
+            rawDict = [];
+        }
+
+        var sizeOverride = TryReadJsonInt(rawDict, "size");
+        var rawWidth = TryReadJsonInt(rawDict, "width") ?? sizeOverride ?? settings.LocalSdDefaultSize;
+        var rawHeight = TryReadJsonInt(rawDict, "height") ?? sizeOverride ?? settings.LocalSdDefaultSize;
+
+        var req = new GenerativeTextureRequest
+        {
+            Prompt = TryReadJsonString(rawDict, "prompt")
+                ?? TryReadJsonString(rawDict, "query")
+                ?? string.Empty,
+            NegativePrompt = TryReadJsonString(rawDict, "negativePrompt")
+                ?? TryReadJsonString(rawDict, "negative_prompt")
+                ?? "blurry, watermark, text, logo, seams, border, vignette, shadow",
+            AssetName = TryReadJsonString(rawDict, "assetName")
+                ?? (string.IsNullOrWhiteSpace(defaultAssetName) ? "Generated_Material" : defaultAssetName),
+            OutputDir = TryReadJsonString(rawDict, "outputDir")
+                ?? defaultOutputDir,
+            Width = AppSettings.NormalizeSdResolution(rawWidth),
+            Height = AppSettings.NormalizeSdResolution(rawHeight),
+            Steps = AppSettings.NormalizeSdSteps(TryReadJsonInt(rawDict, "steps") ?? settings.LocalSdSteps),
+            CfgScale = TryReadJsonDouble(rawDict, "cfgScale") ?? 6.5,
+            Seed = TryReadJsonLong(rawDict, "seed") ?? -1,
+            SeamlessTiling = TryReadJsonBool(rawDict, "seamless") ?? TryReadJsonBool(rawDict, "seamlessTiling") ?? true,
+            GeneratePbrMaps = TryReadJsonBool(rawDict, "generatePbrMaps") ?? true,
+            MaterialHint = TryReadJsonString(rawDict, "materialHint")
+                ?? TryReadJsonString(rawDict, "preset")
+                ?? "fabric",
+            BackendOverride = TryReadJsonString(rawDict, "backend"),
+            SdBaseUrlOverride = TryReadJsonString(rawDict, "sdUrl") ?? TryReadJsonString(rawDict, "baseUrl"),
+            CheckpointOrWorkflow = TryReadJsonString(rawDict, "checkpoint") ?? TryReadJsonString(rawDict, "checkpointOrWorkflow")
+        };
+
+        return (req, rawDict);
+    }
+
+    private static TargetTextureProfile ParseTargetTextureProfile(string? raw, TargetTextureProfile fallback)
+    {
+        if (string.IsNullOrWhiteSpace(raw)) return fallback;
+        var norm = raw.Trim().ToLowerInvariant();
+        if (norm is "ue5" or "inzoi" or "ue5_inzoi" or "ue5inzoi" or "modkit") return TargetTextureProfile.Ue5Inzoi;
+        if (norm is "hdrp" or "unity_hdrp" or "unityhdrp") return TargetTextureProfile.UnityHdrp;
+        if (norm is "urp" or "unity" or "unity_urp" or "unityurp") return TargetTextureProfile.UnityUrp;
+        return fallback;
+    }
+
+    private static string? TryReadJsonString(IReadOnlyDictionary<string, object?> dict, string key)
+    {
+        if (!TryGetJsonValueCaseInsensitive(dict, key, out var raw) || raw is null) return null;
+        if (raw is JsonElement el)
+        {
+            return el.ValueKind switch
+            {
+                JsonValueKind.String => el.GetString(),
+                JsonValueKind.Number or JsonValueKind.True or JsonValueKind.False => el.ToString(),
+                _ => null
+            };
+        }
+        return raw.ToString();
+    }
+
+    private static bool? TryReadJsonBool(IReadOnlyDictionary<string, object?> dict, string key)
+    {
+        if (!TryGetJsonValueCaseInsensitive(dict, key, out var raw) || raw is null) return null;
+        if (raw is bool b) return b;
+        if (raw is JsonElement el)
+        {
+            if (el.ValueKind == JsonValueKind.True) return true;
+            if (el.ValueKind == JsonValueKind.False) return false;
+            if (el.ValueKind == JsonValueKind.String && bool.TryParse(el.GetString(), out var parsed)) return parsed;
+            return null;
+        }
+        return bool.TryParse(raw.ToString(), out var sParsed) ? sParsed : null;
+    }
+
+    private static int? TryReadJsonInt(IReadOnlyDictionary<string, object?> dict, string key)
+    {
+        if (!TryGetJsonValueCaseInsensitive(dict, key, out var raw) || raw is null) return null;
+        if (raw is int i) return i;
+        if (raw is long l) return (int)l;
+        if (raw is JsonElement el)
+        {
+            if (el.ValueKind == JsonValueKind.Number && el.TryGetInt32(out var parsed)) return parsed;
+            if (el.ValueKind == JsonValueKind.String && int.TryParse(el.GetString(), out var strParsed)) return strParsed;
+            return null;
+        }
+        return int.TryParse(raw.ToString(), out var p) ? p : null;
+    }
+
+    private static long? TryReadJsonLong(IReadOnlyDictionary<string, object?> dict, string key)
+    {
+        if (!TryGetJsonValueCaseInsensitive(dict, key, out var raw) || raw is null) return null;
+        if (raw is long l) return l;
+        if (raw is int i) return i;
+        if (raw is JsonElement el)
+        {
+            if (el.ValueKind == JsonValueKind.Number && el.TryGetInt64(out var parsed)) return parsed;
+            if (el.ValueKind == JsonValueKind.String && long.TryParse(el.GetString(), out var strParsed)) return strParsed;
+            return null;
+        }
+        return long.TryParse(raw.ToString(), out var p) ? p : null;
+    }
+
+    private static double? TryReadJsonDouble(IReadOnlyDictionary<string, object?> dict, string key)
+    {
+        if (!TryGetJsonValueCaseInsensitive(dict, key, out var raw) || raw is null) return null;
+        if (raw is double d) return d;
+        if (raw is JsonElement el)
+        {
+            if (el.ValueKind == JsonValueKind.Number && el.TryGetDouble(out var parsed)) return parsed;
+            if (el.ValueKind == JsonValueKind.String && double.TryParse(el.GetString(), System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var strParsed)) return strParsed;
+            return null;
+        }
+        return double.TryParse(raw.ToString(), System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var p) ? p : null;
+    }
+
+    private static bool TryGetJsonValueCaseInsensitive(IReadOnlyDictionary<string, object?> dict, string key, out object? value)
+    {
+        if (dict.TryGetValue(key, out value)) return true;
+        foreach (var kv in dict)
+        {
+            if (string.Equals(kv.Key, key, StringComparison.OrdinalIgnoreCase))
+            {
+                value = kv.Value;
+                return true;
+            }
+        }
+        value = null;
+        return false;
     }
 
     public static string BuildAgentToolSignature(string tool, string rawJson)

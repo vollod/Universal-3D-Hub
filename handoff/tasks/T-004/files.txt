@@ -1,6 +1,0 @@
-# Контекст для следующей задачи T-004
-
-Universal3DHub/Universal3DHub/Services/LiveBridgeService.cs:200-460
-Universal3DHub/Universal3DHub/ViewModels/AiCopilotViewModel.cs:1195-1435
-Universal3DHub/Universal3DHub/Services/ContextLoaderService.cs:175-225
-Universal3DHub/Universal3DHub.Tests/QaRenderAndCaptureTests.cs

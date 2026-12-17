@@ -244,7 +244,8 @@ public static class HybridCreatureSpecService
                 if (string.IsNullOrWhiteSpace(key)
                     || string.Equals(key, "tool", StringComparison.OrdinalIgnoreCase)
                     || string.Equals(key, "station", StringComparison.OrdinalIgnoreCase)
-                    || string.Equals(key, "recipe", StringComparison.OrdinalIgnoreCase))
+                    || string.Equals(key, "recipe", StringComparison.OrdinalIgnoreCase)
+                    || string.Equals(key, "archetype", StringComparison.OrdinalIgnoreCase))
                 {
                     continue;
                 }
@@ -253,6 +254,7 @@ public static class HybridCreatureSpecService
             }
         }
 
+        payload["archetype"] = spec.Archetype;
         payload["action"] = "assemble_hybrid_creature";
         return payload;
     }

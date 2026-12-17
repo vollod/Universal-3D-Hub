@@ -1,7 +1,0 @@
-# Контекст для следующей задачи T-010
-
-Universal3DHub/Universal3DHub/Models/AppSettings.cs:27-42
-Universal3DHub/Universal3DHub/Services/LiveBridgeService.cs:80-125
-Universal3DHub/Universal3DHub/ViewModels/AiCopilotViewModel.cs:1195-1220
-Scripts/daz_live_exec.dsa:340-440
-Universal3DHub/Universal3DHub.Tests/ContextLoaderAndCopilotTests.cs

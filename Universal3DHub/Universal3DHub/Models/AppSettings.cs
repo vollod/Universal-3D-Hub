@@ -60,6 +60,11 @@ public sealed class AppSettings
     public string CustomUnloadEndpointUrl { get; set; } = string.Empty;
     public bool UseAgentOrchestratorFastForCopilot { get; set; } = true;
     public bool PreferBlenderHeadless { get; set; } = true;
+    public string LocalSdBaseUrl { get; set; } = "http://127.0.0.1:7860";
+    public string LocalSdBackend { get; set; } = "auto";
+    public int LocalSdDefaultSize { get; set; } = 1024;
+    public int LocalSdSteps { get; set; } = 20;
+    public bool UnloadAiBeforeSdGeneration { get; set; } = true;
     public const int DefaultMaxCopilotAgentSteps = 14;
     public const int MinCopilotAgentSteps = 5;
     public const int MaxCopilotAgentStepsLimit = 30;
@@ -201,9 +206,29 @@ public sealed class AppSettings
             : Math.Clamp(value, MinCopilotAgentSteps, MaxCopilotAgentStepsLimit);
     }
 
+    public static int NormalizeSdResolution(int size)
+    {
+        if (size <= 0)
+        {
+            return 1024;
+        }
+
+        var clamped = Math.Clamp(size, 256, 2048);
+        return Math.Clamp((int)Math.Round(clamped / 64.0) * 64, 256, 2048);
+    }
+
+    public static int NormalizeSdSteps(int steps)
+    {
+        return steps <= 0
+            ? 20
+            : Math.Clamp(steps, 1, 80);
+    }
+
     public void NormalizeCopilotSettings()
     {
         MaxCopilotAgentSteps = NormalizeCopilotAgentSteps(MaxCopilotAgentSteps);
+        LocalSdDefaultSize = NormalizeSdResolution(LocalSdDefaultSize);
+        LocalSdSteps = NormalizeSdSteps(LocalSdSteps);
     }
 
     public AppSettings Clone()

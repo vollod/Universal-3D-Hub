@@ -30,6 +30,13 @@ public sealed record SceneQaReport(
     double? FloorDelta,
     IReadOnlyList<SceneQaIssue> Issues);
 
+public sealed record ScenePoseHierarchyCaptureResult(
+    bool Ok,
+    ScenePoseHierarchy? Hierarchy,
+    string Output,
+    string Error,
+    string? DataJson = null);
+
 /// <summary>
 /// Живой мост команд (Live Command Bridge) для всех 6 станций:
 /// - Blender 4.x/5.x (TCP 127.0.0.1:17346 -> Scripts/blender_live_addon.py)
@@ -45,6 +52,12 @@ public sealed partial class LiveBridgeService
     {
         PropertyNameCaseInsensitive = true,
         WriteIndented = true
+    };
+
+    private static readonly JsonSerializerOptions SolverJsonOptions = new()
+    {
+        PropertyNameCaseInsensitive = true,
+        Converters = { new JsonStringEnumConverter() }
     };
 
     private readonly IProcessRunner _processRunner;
@@ -444,6 +457,26 @@ public sealed partial class LiveBridgeService
         raw.Remove("station");
         raw["action"] = "assemble_hybrid_creature";
         return raw;
+    }
+
+    public Task<LiveExecutionResult> ExecuteBlenderAssembleHybridCreatureAsync(
+        AppSettings settings,
+        IReadOnlyDictionary<string, object?>? parameters = null,
+        CancellationToken ct = default,
+        int timeoutMs = 120000,
+        BlenderHeadlessContext? headlessContext = null)
+    {
+        var payload = BuildAssembleHybridCreaturePayload(parameters);
+        if (!string.IsNullOrWhiteSpace(settings.WorkspaceRoot) && !payload.ContainsKey("profilesPath"))
+        {
+            var profilesPath = Path.Combine(settings.WorkspaceRoot, "Docs", "hybrid_creature_profiles.json");
+            if (File.Exists(profilesPath))
+            {
+                payload["profilesPath"] = profilesPath;
+            }
+        }
+
+        return ExecuteBlenderStructuredActionAsync(payload, settings, ct, timeoutMs, headlessContext);
     }
 
     public static Dictionary<string, object?> BuildBlenderMaterialSwapPayload(
@@ -1050,6 +1083,283 @@ public sealed partial class LiveBridgeService
             ["cmd"] = "action"
         };
         return SendTcpCommandAsync(settings.UnityLivePort, payload, ct, timeoutMs);
+    }
+
+    public static Dictionary<string, object?> BuildCaptureScenePoseHierarchyPayload(
+        string? targetArmature = null,
+        SkeletonType skeletonHint = SkeletonType.None)
+    {
+        var payload = new Dictionary<string, object?>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["action"] = "capture_scene_pose_hierarchy"
+        };
+
+        if (!string.IsNullOrWhiteSpace(targetArmature))
+        {
+            var trimmed = targetArmature.Trim();
+            payload["target"] = trimmed;
+            payload["armatureName"] = trimmed;
+        }
+
+        if (skeletonHint != SkeletonType.None)
+        {
+            payload["skeletonHint"] = skeletonHint.ToString();
+        }
+
+        return payload;
+    }
+
+    public static Dictionary<string, object?> BuildApplyBakedAnimationPayload(
+        BakedAnimationTrack track,
+        string? targetName = null,
+        bool clearRange = true)
+    {
+        ArgumentNullException.ThrowIfNull(track);
+
+        var payload = new Dictionary<string, object?>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["action"] = "apply_baked_animation",
+            ["station"] = track.Station.ToString(),
+            ["skeleton_type"] = track.SkeletonType.ToString(),
+            ["fps"] = track.Fps,
+            ["start_frame"] = track.StartFrame,
+            ["end_frame"] = track.EndFrame,
+            ["unit_scale_from_cm"] = track.UnitScaleFromCm,
+            ["rotation_format"] = string.IsNullOrWhiteSpace(track.RotationFormat) ? "Quaternion" : track.RotationFormat,
+            ["clear_range"] = clearRange,
+            ["frames"] = track.Frames
+        };
+
+        if (!string.IsNullOrWhiteSpace(targetName))
+        {
+            payload["target"] = targetName.Trim();
+        }
+
+        return payload;
+    }
+
+    public static ScenePoseHierarchy? ParseScenePoseHierarchy(
+        string? dataJson,
+        NodeType defaultStation = NodeType.Blender,
+        SkeletonType defaultSkeleton = SkeletonType.Genesis8Female)
+    {
+        if (string.IsNullOrWhiteSpace(dataJson))
+        {
+            return null;
+        }
+
+        try
+        {
+            using var doc = JsonDocument.Parse(dataJson);
+            var root = doc.RootElement;
+            if (root.ValueKind == JsonValueKind.Object && root.TryGetProperty("hierarchy", out var nested) && nested.ValueKind == JsonValueKind.Object)
+            {
+                root = nested;
+            }
+            if (root.ValueKind != JsonValueKind.Object)
+            {
+                return null;
+            }
+
+            var rawObjectJson = root.GetRawText();
+            ScenePoseHierarchy? parsed = null;
+            try
+            {
+                parsed = JsonSerializer.Deserialize<ScenePoseHierarchy>(rawObjectJson, SolverJsonOptions);
+            }
+            catch
+            {
+                // Повтор ниже с нормализацией строковых перечислений
+            }
+
+            if (parsed is null)
+            {
+                var nodeDict = JsonSerializer.Deserialize<Dictionary<string, JsonElement>>(rawObjectJson, SolverJsonOptions)
+                    ?? new Dictionary<string, JsonElement>(StringComparer.OrdinalIgnoreCase);
+
+                var activeStation = defaultStation;
+                if (TryGetStringCaseInsensitive(nodeDict, "active_station", out var stStr)
+                    || TryGetStringCaseInsensitive(nodeDict, "station", out stStr))
+                {
+                    activeStation = ParseStationToken(stStr, defaultStation);
+                }
+
+                var skelType = defaultSkeleton;
+                if (TryGetStringCaseInsensitive(nodeDict, "skeleton_type", out var skStr)
+                    || TryGetStringCaseInsensitive(nodeDict, "skeletonType", out skStr))
+                {
+                    skelType = ParseSkeletonToken(skStr, defaultSkeleton);
+                }
+
+                parsed = new ScenePoseHierarchy
+                {
+                    ActiveStation = activeStation,
+                    SkeletonType = skelType,
+                    Archetype = TryGetStringCaseInsensitive(nodeDict, "archetype", out var archStr) && !string.IsNullOrWhiteSpace(archStr)
+                        ? archStr
+                        : "humanoid",
+                    ArmatureName = (TryGetStringCaseInsensitive(nodeDict, "armature_name", out var armStr) || TryGetStringCaseInsensitive(nodeDict, "armatureName", out armStr))
+                        ? armStr
+                        : string.Empty,
+                    Bones = DeserializeCollectionMember<SceneBoneNode>(nodeDict, "bones"),
+                    KeyframePoses = DeserializeCollectionMember<SceneKeyframePose>(nodeDict, "keyframe_poses", "keyframePoses"),
+                    PropNodes = DeserializeCollectionMember<ScenePropNode>(nodeDict, "prop_nodes", "propNodes"),
+                    MorphTargets = DeserializeCollectionMember<SceneMorphTarget>(nodeDict, "morph_targets", "morphTargets")
+                };
+            }
+            else
+            {
+                if (!root.TryGetProperty("active_station", out _) && !root.TryGetProperty("ActiveStation", out _))
+                {
+                    parsed.ActiveStation = defaultStation;
+                }
+                if (parsed.SkeletonType == SkeletonType.None && defaultSkeleton != SkeletonType.None)
+                {
+                    parsed.SkeletonType = defaultSkeleton;
+                }
+                if (string.IsNullOrWhiteSpace(parsed.Archetype))
+                {
+                    parsed.Archetype = "humanoid";
+                }
+            }
+
+            return parsed;
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    public async Task<ScenePoseHierarchyCaptureResult> CaptureScenePoseHierarchyAsync(
+        NodeType station,
+        AppSettings settings,
+        SkeletonType skeletonHint = SkeletonType.Genesis8Female,
+        string? targetArmature = null,
+        CancellationToken ct = default,
+        BlenderHeadlessContext? headlessContext = null)
+    {
+        var payload = BuildCaptureScenePoseHierarchyPayload(targetArmature, skeletonHint);
+        LiveExecutionResult exec = station switch
+        {
+            NodeType.DAZ => await ExecuteDazStructuredActionAsync(payload, settings, ct, timeoutSeconds: 45).ConfigureAwait(false),
+            NodeType.Blender => await ExecuteBlenderStructuredActionAsync(payload, settings, ct, timeoutMs: 60000, headlessContext).ConfigureAwait(false),
+            NodeType.Max3ds => await ExecuteMaxStructuredActionAsync(payload, settings, ct, timeoutMs: 60000).ConfigureAwait(false),
+            NodeType.Unreal => await ExecuteUnrealStructuredActionAsync(payload, settings, ct, timeoutMs: 60000).ConfigureAwait(false),
+            NodeType.Unity => await ExecuteUnityStructuredActionAsync(payload, settings, ct, timeoutMs: 60000).ConfigureAwait(false),
+            _ => new LiveExecutionResult(false, string.Empty, $"Станция {station} не поддерживает capture_scene_pose_hierarchy.")
+        };
+
+        if (!exec.Ok)
+        {
+            return new ScenePoseHierarchyCaptureResult(false, null, exec.Output, exec.Error, exec.DataJson);
+        }
+
+        var fallbackSkeleton = skeletonHint == SkeletonType.None ? SkeletonType.Genesis8Female : skeletonHint;
+        var hierarchy = ParseScenePoseHierarchy(exec.DataJson, station, fallbackSkeleton);
+        if (hierarchy is null)
+        {
+            return new ScenePoseHierarchyCaptureResult(
+                false,
+                null,
+                exec.Output,
+                $"Станция {station} вернула пустую или некорректную иерархию позы.",
+                exec.DataJson);
+        }
+
+        return new ScenePoseHierarchyCaptureResult(true, hierarchy, exec.Output, exec.Error, exec.DataJson);
+    }
+
+    public Task<LiveExecutionResult> ApplyBakedAnimationAsync(
+        NodeType station,
+        BakedAnimationTrack track,
+        AppSettings settings,
+        string? targetName = null,
+        bool clearRange = true,
+        CancellationToken ct = default,
+        BlenderHeadlessContext? headlessContext = null)
+    {
+        ArgumentNullException.ThrowIfNull(track);
+
+        var payload = BuildApplyBakedAnimationPayload(track, targetName, clearRange);
+        return station switch
+        {
+            NodeType.DAZ => ExecuteDazStructuredActionAsync(payload, settings, ct, timeoutSeconds: 120),
+            NodeType.Blender => ExecuteBlenderStructuredActionAsync(payload, settings, ct, timeoutMs: 120000, headlessContext),
+            NodeType.Max3ds => ExecuteMaxStructuredActionAsync(payload, settings, ct, timeoutMs: 120000),
+            NodeType.Unreal => ExecuteUnrealStructuredActionAsync(payload, settings, ct, timeoutMs: 120000),
+            NodeType.Unity => ExecuteUnityStructuredActionAsync(payload, settings, ct, timeoutMs: 120000),
+            _ => Task.FromResult(new LiveExecutionResult(false, string.Empty, $"Станция {station} не поддерживает apply_baked_animation."))
+        };
+    }
+
+    private static bool TryGetStringCaseInsensitive(
+        IReadOnlyDictionary<string, JsonElement> dict,
+        string key,
+        out string value)
+    {
+        if (dict.TryGetValue(key, out var elem) && elem.ValueKind == JsonValueKind.String)
+        {
+            value = elem.GetString() ?? string.Empty;
+            return true;
+        }
+        value = string.Empty;
+        return false;
+    }
+
+    private static List<T> DeserializeCollectionMember<T>(
+        IReadOnlyDictionary<string, JsonElement> dict,
+        params string[] candidateKeys)
+    {
+        foreach (var key in candidateKeys)
+        {
+            if (dict.TryGetValue(key, out var elem) && elem.ValueKind == JsonValueKind.Array)
+            {
+                return JsonSerializer.Deserialize<List<T>>(elem.GetRawText(), SolverJsonOptions) ?? [];
+            }
+        }
+        return [];
+    }
+
+    private static NodeType ParseStationToken(string raw, NodeType fallback)
+    {
+        if (Enum.TryParse<NodeType>(raw, ignoreCase: true, out var parsed))
+        {
+            return parsed;
+        }
+        return raw.Trim().ToLowerInvariant() switch
+        {
+            "daz" or "daz studio" => NodeType.DAZ,
+            "blender" => NodeType.Blender,
+            "max" or "3ds max" or "max3ds" => NodeType.Max3ds,
+            "ue5" or "unreal" or "unreal engine" => NodeType.Unreal,
+            "unity" => NodeType.Unity,
+            _ => fallback
+        };
+    }
+
+    private static SkeletonType ParseSkeletonToken(string raw, SkeletonType fallback)
+    {
+        if (Enum.TryParse<SkeletonType>(raw, ignoreCase: true, out var parsed))
+        {
+            return parsed;
+        }
+        var compact = raw.Replace(" ", string.Empty, StringComparison.Ordinal).ToLowerInvariant();
+        return compact switch
+        {
+            "genesis8female" or "genesis8" or "g8f" => SkeletonType.Genesis8Female,
+            "genesis8male" or "g8m" => SkeletonType.Genesis8Male,
+            "genesis9" or "g9" => SkeletonType.Genesis9,
+            "genesis3female" or "genesis3" or "g3f" => SkeletonType.Genesis3Female,
+            "genesis3male" or "g3m" => SkeletonType.Genesis3Male,
+            "genesis2female" or "g2f" => SkeletonType.Genesis2Female,
+            "genesis2male" or "g2m" => SkeletonType.Genesis2Male,
+            "genesis1" or "genesis" or "g1" => SkeletonType.Genesis1,
+            "ue5mannequin" or "ue5" => SkeletonType.Ue5Mannequin,
+            "unityhumanoid" or "unity" => SkeletonType.UnityHumanoid,
+            "inzoibase" or "inzoi" => SkeletonType.InzoiBase,
+            _ => fallback
+        };
     }
 
     public Task<LiveExecutionResult> InspectModKitWorkspaceAsync(

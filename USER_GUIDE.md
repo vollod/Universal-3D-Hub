@@ -321,11 +321,12 @@
 
 ## 16. Автоматические тесты (`Universal3DHub.Tests`) и GitHub Actions CI
 
-В решение `Universal3DHub\Universal3DHub.sln` включён проект модульного тестирования **xUnit (`Universal3DHub.Tests`)**, охватывающий критичную логику без необходимости запускать внешние 3D-редакторы:
-- **`BoneMappingServiceTests`** — проверяет загрузку `bone_mapping.json v3.0.0`, корректность маппинга всех 9 профилей `Genesis 1–9` в `InzoiBase`, цепочки на `Ue5Mannequin` и `UnityHumanoid`, переключение опций `ForceMergeTwistToParent` / `PreservePectoralBones` и обратный маршрут `ToDaz`.
+В решение `Universal3DHub\Universal3DHub.sln` включён проект модульного тестирования **xUnit (`Universal3DHub.Tests`)**, охватывающий критичную логику без необходимости запускать внешние 3D-редакторы (**200/200 тестов зелёные** по итогам этапа `T-001`–`T-019b` + `T-009`):
+- **`BoneMappingServiceTests`** — проверяет загрузку `bone_mapping.json`, корректность маппинга всех 9 профилей `Genesis 1–9` в `InzoiBase`, цепочки на `Ue5Mannequin` и `UnityHumanoid`, переключение опций `ForceMergeTwistToParent` / `PreservePectoralBones` и обратный маршрут `ToDaz`.
 - **`LocalAiParsingTests`** — тестирует очистку закрытых и незакрытых блоков `<think>` и строгий разбор JSON-ответов `LocalAiService.ParseStrictAiJson` (включая markdown-обёртки и поясняющий текст).
-- **`ContextLoaderAndCopilotTests`** — проверяет загрузку всех 19 файлов `Docs/` (15 скиллов), подстановку `CreativeContext` и станционных скиллов в промпт, а также разбор блоков кода `ParseMessageSegments` с фильтрацией служебных `agent_tool`.
-- **`TexturePipelineServiceTests`** — генерирует тестовые PNG и проверяет попиксельно инверсию зелёного канала Y (`255 - G`) для UE5 `_N`, упаковку `_ORM`, сохранение OpenGL-нормали без инверсии для Unity и упаковку `_MaskMap` (`Smoothness = 255 - Roughness`).
+- **`ContextLoaderAndCopilotTests`** — проверяет загрузку всех 20 документов `Docs/` (16 скиллов), подстановку `CreativeContext` и станционных скиллов в промпт, лимит шагов агента (`5..30`) и защиту от зацикливания.
+- **`TexturePipelineServiceTests` и `GenerativeTextureServiceTests`** — проверяют попиксельную инверсию Y (`255 - G`) для UE5 `_N`, упаковку `_ORM` / `_MaskMap`, а также локальную генерацию/валидацию PBR-карт SD/Flux (`generate_pbr_texture`) и разгрузку VRAM.
+- **Творческие и QA-тесты (`PoseToPoseAnimationTests`, `PoseFootIkTests`, `SemanticPoseInSceneTests`, `CrossGenClothingTests`, `BlenderLayeredClothingTests`, `DazWardrobeTests`, `BlenderMaterialSwapTests`, `DazMaterialSwapTests`, `BlenderModelingOpsTests`, `CrossGenesisConversionTests`, `HybridCreatureSpecTests`, `HybridCreatureAssemblerTests`, `QaRenderAndCaptureTests`, `DazLibraryIndexServiceTests`, `PipelineRecipeServiceTests`)** — проверяют контракты, рецепты и корректность сгенерированных пайплайнов Blender и DAZ.
 
 Запуск локально на Windows (.NET 9 SDK):
 ```bat

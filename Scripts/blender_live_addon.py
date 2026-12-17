@@ -53,6 +53,11 @@ try:
 except Exception:
     _modeling_ops = None
 
+try:
+    import blender_ops_hybrid as _hybrid_ops
+except Exception:
+    _hybrid_ops = None
+
 HOST = "127.0.0.1"
 DEFAULT_PORT = 17346
 
@@ -734,6 +739,12 @@ def _run_structured_action(payload: dict) -> dict:
     if action in ("pose_to_pose_animate", "animate_pose_to_pose", "pose_to_pose_animation"):
         return _pose_to_pose_animate(payload)
 
+    if action == "capture_scene_pose_hierarchy":
+        return _capture_scene_pose_hierarchy(payload)
+
+    if action == "apply_baked_animation":
+        return _apply_baked_animation(payload)
+
     if action in ("assign_pbr_material", "material_texture_swap", "swap_material", "set_material_pbr"):
         return _material_texture_swap(payload)
 
@@ -762,6 +773,21 @@ def _run_structured_action(payload: dict) -> dict:
         res = fn(payload)
         if res.get("ok"):
             _mark_command(action)
+        return res
+
+    if action in ("assemble_hybrid_creature", "assemble_hybrid", "transform_species_hybrid"):
+        global _hybrid_ops
+        if _hybrid_ops is None:
+            if _SCRIPT_DIR and _SCRIPT_DIR not in sys.path:
+                sys.path.insert(0, _SCRIPT_DIR)
+            import blender_ops_hybrid as _hybrid_ops
+        res = _hybrid_ops.assemble_hybrid_creature(
+            payload,
+            qa_fn=_validate_scene_qa,
+            render_fn=_render_qa_views,
+        )
+        if res.get("ok"):
+            _mark_command("assemble_hybrid_creature")
         return res
 
     if action in ("inspect_scene_spatial", "spatial_inspect", "inspect_spatial"):
@@ -1762,6 +1788,550 @@ def _pose_to_pose_animate(payload: dict) -> dict:
             "fcurvesCount": curve_info["fcurvesCount"],
             "footIk": foot_ik_result,
             "handContacts": hand_result,
+        },
+    }
+
+
+def _blender_to_cm_factor(scene) -> float:
+    unit_settings = getattr(scene, "unit_settings", None)
+    scale_len = float(getattr(unit_settings, "scale_length", 1.0) or 1.0) if unit_settings else 1.0
+    return 100.0 * scale_len
+
+
+def _ensure_slotted_action(id_owner, action_name: str):
+    if id_owner is None:
+        return None
+    ad = getattr(id_owner, "animation_data", None)
+    if ad is None and hasattr(id_owner, "animation_data_create"):
+        ad = id_owner.animation_data_create()
+    if ad is None:
+        return None
+    if ad.action is None:
+        ad.action = bpy.data.actions.new(name=action_name)
+    act = ad.action
+    if act is not None and hasattr(act, "slots") and getattr(ad, "action_slot", None) is None:
+        slot = None
+        if len(act.slots) > 0:
+            slot = act.slots[0]
+        elif hasattr(act.slots, "new"):
+            with contextlib.suppress(Exception):
+                slot = act.slots.new(
+                    id_type=getattr(id_owner, "id_type", "OBJECT"),
+                    name=getattr(id_owner, "name", action_name),
+                )
+        if slot is not None:
+            with contextlib.suppress(Exception):
+                ad.action_slot = slot
+    return ad
+
+
+def _solver_vec_from_blender_pos(vec, factor_cm: float) -> dict:
+    return {
+        "x": round(float(vec.x) * factor_cm, 4),
+        "y": round(float(vec.y) * factor_cm, 4),
+        "z": round(float(vec.z) * factor_cm, 4),
+    }
+
+
+def _solver_quat_from_blender(q) -> dict:
+    qn = q.normalized() if q.length > 1e-8 else Quaternion((1.0, 0.0, 0.0, 0.0))
+    return {
+        "x": round(float(qn.x), 6),
+        "y": round(float(qn.y), 6),
+        "z": round(float(qn.z), 6),
+        "w": round(float(qn.w), 6),
+    }
+
+
+def _detect_blender_skeleton_type(arm_obj, skeleton_hint: str | None = None) -> str:
+    bone_names = set(arm_obj.pose.bones.keys()) if arm_obj and arm_obj.pose else set()
+    if "l_upperarm" in bone_names or "spine4" in bone_names:
+        return "Genesis9"
+    if "lShldrBend" in bone_names or "abdomenLower" in bone_names:
+        return skeleton_hint if (skeleton_hint and skeleton_hint.startswith("Genesis")) else "Genesis8Female"
+    if "upperarm_l" in bone_names and "clavicle_l" in bone_names:
+        return "Ue5Mannequin"
+    if "LeftUpperArm" in bone_names or "Hips" in bone_names:
+        return "UnityHumanoid"
+    if skeleton_hint and skeleton_hint != "None":
+        return skeleton_hint
+    return "Genesis8Female"
+
+
+def _is_mesh_clothing_for_armature(obj, body_mesh_name: str | None) -> bool:
+    if obj.name == body_mesh_name:
+        return False
+    low = obj.name.lower()
+    cloth_kw = (
+        "cloth", "dress", "shirt", "jacket", "coat", "pants", "skirt", "trouser",
+        "boots", "shoes", "heel", "armor", "cloak", "robe", "hood", "glove",
+        "belt", "garment", "outfit", "hair", "bra", "panties", "shorts",
+    )
+    return any(k in low for k in cloth_kw) or body_mesh_name is not None
+
+
+def _collect_armature_bound_meshes(scene, arm_obj) -> list:
+    bound = []
+    for obj in scene.objects:
+        if obj.type != "MESH" or obj.data is None:
+            continue
+        is_bound = (obj.parent == arm_obj)
+        if not is_bound:
+            for mod in getattr(obj, "modifiers", []):
+                if mod.type == "ARMATURE" and getattr(mod, "object", None) == arm_obj:
+                    is_bound = True
+                    break
+        if is_bound:
+            bound.append(obj)
+    return bound
+
+
+def _topological_pose_bones(arm_obj) -> list:
+    ordered = []
+    visited = set()
+
+    def visit(pb):
+        if pb.name in visited:
+            return
+        if pb.parent is not None:
+            visit(pb.parent)
+        visited.add(pb.name)
+        ordered.append(pb)
+
+    for pb in arm_obj.pose.bones:
+        visit(pb)
+    return ordered
+
+
+def _capture_scene_pose_hierarchy(payload: dict) -> dict:
+    scene = bpy.context.scene
+    target_name = payload.get("target") or payload.get("armatureName")
+    arm_obj = bpy.data.objects.get(target_name) if target_name else None
+    if arm_obj is None:
+        arm_obj = (
+            bpy.context.active_object
+            if (bpy.context.active_object and bpy.context.active_object.type == "ARMATURE")
+            else next((o for o in scene.objects if o.type == "ARMATURE"), None)
+        )
+    if arm_obj is None or arm_obj.type != "ARMATURE":
+        return {"ok": False, "output": "", "error": "Арматура для capture_scene_pose_hierarchy не найдена."}
+
+    bpy.context.view_layer.update()
+    factor_cm = _blender_to_cm_factor(scene)
+    skeleton_hint = str(payload.get("skeletonHint") or "").strip() or None
+    skeleton_type = _detect_blender_skeleton_type(arm_obj, skeleton_hint)
+
+    arm_world = arm_obj.matrix_world
+    ordered_bones = _topological_pose_bones(arm_obj)
+    world_pos_by_name = {}
+    world_rot_by_name = {}
+    bones_out = []
+
+    for pb in ordered_bones:
+        bone_world = arm_world @ pb.matrix
+        w_pos, w_rot, w_scale = bone_world.decompose()
+        world_pos_by_name[pb.name] = w_pos
+        world_rot_by_name[pb.name] = w_rot
+
+        parent_name = pb.parent.name if pb.parent is not None else None
+        if parent_name and parent_name in world_pos_by_name:
+            p_pos = world_pos_by_name[parent_name]
+            p_rot = world_rot_by_name[parent_name]
+            local_pos_v = p_rot.inverted() @ (w_pos - p_pos)
+            local_rot_q = p_rot.inverted() @ w_rot
+            cal_len_cm = float((w_pos - p_pos).length * factor_cm)
+        else:
+            local_pos_v = w_pos
+            local_rot_q = w_rot
+            cal_len_cm = 0.0
+
+        bones_out.append({
+            "name": pb.name,
+            "parent_name": parent_name,
+            "world_position": _solver_vec_from_blender_pos(w_pos, factor_cm),
+            "world_rotation": _solver_quat_from_blender(w_rot),
+            "local_position": _solver_vec_from_blender_pos(local_pos_v, factor_cm),
+            "local_rotation": _solver_quat_from_blender(local_rot_q),
+            "scale": {
+                "x": round(float(w_scale.x), 4),
+                "y": round(float(w_scale.y), 4),
+                "z": round(float(w_scale.z), 4),
+            },
+            "calibrated_length_cm": round(cal_len_cm, 3),
+        })
+
+    # Считываем существующие ключевые кадры с Action / Slotted Actions арматуры
+    keyframe_poses = []
+    curves, _ = _iter_action_fcurves(arm_obj)
+    frame_set = set()
+    for fc in curves:
+        for kp in getattr(fc, "keyframe_points", []):
+            frame_set.add(int(round(float(kp.co[0]))))
+    sampled_frames = sorted(frame_set)[:24]
+    if sampled_frames:
+        prev_frame = int(scene.frame_current)
+        try:
+            for f_int in sampled_frames:
+                scene.frame_set(f_int)
+                bpy.context.view_layer.update()
+                pose_bones = {}
+                w_rot_map = {}
+                w_pos_map = {}
+                for pb in ordered_bones:
+                    bw = arm_obj.matrix_world @ pb.matrix
+                    wp, wr, _ = bw.decompose()
+                    w_pos_map[pb.name] = wp
+                    w_rot_map[pb.name] = wr
+                    if pb.parent and pb.parent.name in w_rot_map:
+                        lp = w_rot_map[pb.parent.name].inverted() @ (wp - w_pos_map[pb.parent.name])
+                        lr = w_rot_map[pb.parent.name].inverted() @ wr
+                    else:
+                        lp = wp
+                        lr = wr
+                    pose_bones[pb.name] = {
+                        "local_position": _solver_vec_from_blender_pos(lp, factor_cm),
+                        "local_rotation": _solver_quat_from_blender(lr),
+                    }
+                keyframe_poses.append({"frame": f_int, "bones": pose_bones})
+        finally:
+            with contextlib.suppress(Exception):
+                scene.frame_set(prev_frame)
+                bpy.context.view_layer.update()
+
+    bound_meshes = _collect_armature_bound_meshes(scene, arm_obj)
+    bound_set = set(o.name for o in bound_meshes)
+
+    body_mesh_name = None
+    max_verts = -1
+    for m_obj in bound_meshes:
+        low_m = m_obj.name.lower()
+        is_explicit_cloth = any(k in low_m for k in ("cloth", "dress", "shirt", "jacket", "skirt", "pants", "shoes", "boots", "hair"))
+        v_count = len(m_obj.data.vertices)
+        if not is_explicit_cloth and v_count > max_verts:
+            max_verts = v_count
+            body_mesh_name = m_obj.name
+
+    morph_targets = []
+    for m_obj in bound_meshes:
+        sk = getattr(m_obj.data, "shape_keys", None)
+        if sk is None:
+            continue
+        is_cloth = _is_mesh_clothing_for_armature(m_obj, body_mesh_name)
+        for kb in getattr(sk, "key_blocks", []):
+            if kb.name == "Basis":
+                continue
+            morph_targets.append({
+                "mesh_name": m_obj.name,
+                "morph_name": kb.name,
+                "value": round(float(kb.value), 4),
+                "is_clothing_mesh": is_cloth,
+            })
+
+    prop_nodes = []
+    for obj in scene.objects:
+        if obj == arm_obj or obj.type in ("CAMERA", "LIGHT", "ARMATURE"):
+            continue
+        if obj.name in bound_set:
+            continue
+        pw_pos, pw_rot, pw_scale = obj.matrix_world.decompose()
+        p_name = None
+        if getattr(obj, "parent", None) is not None:
+            p_name = obj.parent_bone if getattr(obj, "parent_bone", "") else obj.parent.name
+        prop_nodes.append({
+            "name": obj.name,
+            "parent_name": p_name,
+            "world_position": _solver_vec_from_blender_pos(pw_pos, factor_cm),
+            "world_rotation": _solver_quat_from_blender(pw_rot),
+            "scale": {
+                "x": round(float(pw_scale.x), 4),
+                "y": round(float(pw_scale.y), 4),
+                "z": round(float(pw_scale.z), 4),
+            },
+        })
+
+    data = {
+        "active_station": "Blender",
+        "skeleton_type": skeleton_type,
+        "archetype": "humanoid",
+        "armature_name": arm_obj.name,
+        "bones": bones_out,
+        "keyframe_poses": keyframe_poses,
+        "prop_nodes": prop_nodes,
+        "morph_targets": morph_targets,
+    }
+    return {
+        "ok": True,
+        "output": f"Захвачена иерархия позы Blender ({arm_obj.name}): костей={len(bones_out)}, пропсов={len(prop_nodes)}, морфов={len(morph_targets)}.",
+        "error": "",
+        "data": data,
+    }
+
+
+def _apply_baked_animation(payload: dict) -> dict:
+    scene = bpy.context.scene
+    target_name = payload.get("target")
+    arm_obj = bpy.data.objects.get(target_name) if target_name else None
+    if arm_obj is None:
+        arm_obj = (
+            bpy.context.active_object
+            if (bpy.context.active_object and bpy.context.active_object.type == "ARMATURE")
+            else next((o for o in scene.objects if o.type == "ARMATURE"), None)
+        )
+    if arm_obj is None or arm_obj.type != "ARMATURE":
+        return {"ok": False, "output": "", "error": "Арматура для apply_baked_animation не найдена."}
+
+    frames = payload.get("frames")
+    if not isinstance(frames, list) or len(frames) == 0:
+        return {"ok": False, "output": "", "error": "apply_baked_animation требует непустой массив frames."}
+
+    with contextlib.suppress(Exception):
+        bpy.ops.ed.undo_push(message=f"Universal3DHub apply_baked_animation ({arm_obj.name})")
+
+    fps_val = max(1, min(240, int(payload.get("fps", 30))))
+    scene.render.fps = fps_val
+    scene.render.fps_base = 1.0
+
+    factor_cm = _blender_to_cm_factor(scene)
+    cm_to_blender = 1.0 / factor_cm if factor_cm > 1e-6 else 0.01
+    clear_range = _parse_bool_flag(payload.get("clear_range"), True)
+
+    sorted_frames = sorted(
+        (f for f in frames if isinstance(f, dict)),
+        key=lambda f: int(f.get("frame", 0)),
+    )
+    all_frame_nums = [int(f.get("frame", 0)) for f in sorted_frames]
+    frame_min = min(all_frame_nums)
+    frame_max = max(all_frame_nums)
+    scene.frame_start = min(int(scene.frame_start), frame_min) if scene.frame_start > 0 else frame_min
+    scene.frame_end = max(int(scene.frame_end), frame_max)
+
+    bpy.ops.object.select_all(action="DESELECT")
+    arm_obj.select_set(True)
+    bpy.context.view_layer.objects.active = arm_obj
+    with contextlib.suppress(Exception):
+        bpy.ops.object.mode_set(mode="POSE")
+
+    _ensure_slotted_action(arm_obj, f"{arm_obj.name}_BioAction")
+
+    # Кэш костей (case-insensitive + stripped .001)
+    pbone_cache = {}
+    pbone_lower = {}
+    for pb in arm_obj.pose.bones:
+        pbone_cache[pb.name] = pb
+        pbone_lower[pb.name.lower()] = pb
+        pbone_lower[_SUFFIX_RE.sub("", pb.name).lower()] = pb
+
+    ordered_bones = _topological_pose_bones(arm_obj)
+
+    # Кэш пропсов и ShapeKeys (тело + одежда)
+    prop_cache = {}
+    prop_lower = {}
+    for obj in scene.objects:
+        prop_cache[obj.name] = obj
+        prop_lower[obj.name.lower()] = obj
+
+    morph_cache: dict[str, list] = {}
+    morph_lower: dict[str, list] = {}
+    bound_meshes = _collect_armature_bound_meshes(scene, arm_obj)
+    for m_obj in bound_meshes:
+        sk = getattr(m_obj.data, "shape_keys", None)
+        if sk is None:
+            continue
+        for kb in getattr(sk, "key_blocks", []):
+            if kb.name == "Basis":
+                continue
+            morph_cache.setdefault(kb.name, []).append((sk, kb))
+            morph_lower.setdefault(kb.name.lower(), []).append((sk, kb))
+
+    if clear_range:
+        _clear_action_range(arm_obj, frame_min, frame_max)
+        for sk_list in morph_cache.values():
+            for sk_owner, _kb in sk_list:
+                _clear_action_range(sk_owner, frame_min, frame_max)
+
+    arm_world = arm_obj.matrix_world
+    arm_inv_mat = arm_world.inverted()
+    arm_inv_rot = arm_world.to_quaternion().inverted()
+
+    rest_rel_by_bone = {}
+    for pb in ordered_bones:
+        if pb.parent is not None:
+            rest_rel_by_bone[pb.name] = pb.parent.bone.matrix_local.inverted() @ pb.bone.matrix_local
+        else:
+            rest_rel_by_bone[pb.name] = pb.bone.matrix_local.copy()
+
+    def _resolve_pbone(name_str: str):
+        pb = pbone_cache.get(name_str) or pbone_lower.get(name_str.lower())
+        if pb is None:
+            pb = _find_bone_by_candidates(arm_obj, (name_str,))
+        return pb
+
+    applied_bone_keys = 0
+    applied_prop_keys = 0
+    applied_morph_keys = 0
+    missing_bones = []
+    missing_props = []
+    slotted_morph_owners = set()
+    slotted_prop_owners = set()
+    prev_frame = int(scene.frame_current)
+
+    try:
+        for fr in sorted_frames:
+            f_int = int(fr.get("frame", 0))
+            scene.frame_set(f_int)
+
+            bones_map = fr.get("bones") if isinstance(fr.get("bones"), dict) else {}
+            frame_by_pbone_name = {}
+            for b_key, b_val in bones_map.items():
+                pb = _resolve_pbone(str(b_key))
+                if pb is None:
+                    if str(b_key) not in missing_bones:
+                        missing_bones.append(str(b_key))
+                    continue
+                frame_by_pbone_name[pb.name] = b_val
+
+            frame_arm_mats = {}
+            for pb in ordered_bones:
+                b_val = frame_by_pbone_name.get(pb.name)
+                if b_val is None or not isinstance(b_val, dict):
+                    frame_arm_mats[pb.name] = pb.matrix.copy()
+                    continue
+
+                wr = b_val.get("world_rotation")
+                lr = b_val.get("local_rotation")
+                parent_arm_mat = frame_arm_mats.get(pb.parent.name, pb.parent.matrix) if pb.parent else Matrix.Identity(4)
+                rest_rel = rest_rel_by_bone[pb.name]
+                ref_mat = parent_arm_mat @ rest_rel
+
+                if isinstance(wr, dict):
+                    w_quat = Quaternion((
+                        float(wr.get("w", 1.0)),
+                        float(wr.get("x", 0.0)),
+                        float(wr.get("y", 0.0)),
+                        float(wr.get("z", 0.0)),
+                    )).normalized()
+                    target_arm_rot = arm_inv_rot @ w_quat
+                elif isinstance(lr, dict):
+                    l_quat = Quaternion((
+                        float(lr.get("w", 1.0)),
+                        float(lr.get("x", 0.0)),
+                        float(lr.get("y", 0.0)),
+                        float(lr.get("z", 0.0)),
+                    )).normalized()
+                    if pb.parent is not None:
+                        target_arm_rot = parent_arm_mat.to_quaternion() @ l_quat
+                    else:
+                        target_arm_rot = arm_inv_rot @ l_quat
+                else:
+                    target_arm_rot = ref_mat.to_quaternion()
+
+                is_root_bone = (pb.parent is None) or (pb.name.lower() in ("pelvis", "hips", "hip", "root"))
+                wp = b_val.get("world_position")
+                if is_root_bone and isinstance(wp, dict):
+                    w_pos_vec = Vector((
+                        float(wp.get("x", 0.0)),
+                        float(wp.get("y", 0.0)),
+                        float(wp.get("z", 0.0)),
+                    )) * cm_to_blender
+                    target_arm_pos = arm_inv_mat @ w_pos_vec
+                else:
+                    target_arm_pos = ref_mat.to_translation()
+
+                target_arm_mat = Matrix.Translation(target_arm_pos) @ target_arm_rot.to_matrix().to_4x4()
+                basis_mat = ref_mat.inverted() @ target_arm_mat
+
+                pb.rotation_mode = "QUATERNION"
+                pb.rotation_quaternion = basis_mat.to_quaternion()
+                pb.keyframe_insert(data_path="rotation_quaternion", frame=f_int)
+                if is_root_bone and isinstance(wp, dict):
+                    pb.location = basis_mat.to_translation()
+                    pb.keyframe_insert(data_path="location", frame=f_int)
+
+                frame_arm_mats[pb.name] = target_arm_mat
+                applied_bone_keys += 1
+
+            props_map = fr.get("props") if isinstance(fr.get("props"), dict) else {}
+            for p_key, p_val in props_map.items():
+                if not isinstance(p_val, dict):
+                    continue
+                p_obj = prop_cache.get(str(p_key)) or prop_lower.get(str(p_key).lower())
+                if p_obj is None:
+                    if str(p_key) not in missing_props:
+                        missing_props.append(str(p_key))
+                    continue
+                if id(p_obj) not in slotted_prop_owners:
+                    _ensure_slotted_action(p_obj, f"{p_obj.name}_SocketAction")
+                    if clear_range:
+                        _clear_action_range(p_obj, frame_min, frame_max)
+                    slotted_prop_owners.add(id(p_obj))
+
+                p_wp = p_val.get("world_position")
+                if isinstance(p_wp, dict):
+                    p_obj.location = Vector((
+                        float(p_wp.get("x", 0.0)),
+                        float(p_wp.get("y", 0.0)),
+                        float(p_wp.get("z", 0.0)),
+                    )) * cm_to_blender
+                    p_obj.keyframe_insert(data_path="location", frame=f_int)
+
+                p_wr = p_val.get("world_rotation")
+                if isinstance(p_wr, dict):
+                    p_obj.rotation_mode = "QUATERNION"
+                    p_obj.rotation_quaternion = Quaternion((
+                        float(p_wr.get("w", 1.0)),
+                        float(p_wr.get("x", 0.0)),
+                        float(p_wr.get("y", 0.0)),
+                        float(p_wr.get("z", 0.0)),
+                    )).normalized()
+                    p_obj.keyframe_insert(data_path="rotation_quaternion", frame=f_int)
+                applied_prop_keys += 1
+
+            morphs_map = fr.get("morphs") if isinstance(fr.get("morphs"), dict) else {}
+            for m_key, m_val in morphs_map.items():
+                targets = morph_cache.get(str(m_key)) or morph_lower.get(str(m_key).lower())
+                if not targets:
+                    continue
+                f_val = float(m_val)
+                for sk_owner, kb in targets:
+                    if id(sk_owner) not in slotted_morph_owners:
+                        _ensure_slotted_action(sk_owner, f"{sk_owner.name}_MorphAction")
+                        slotted_morph_owners.add(id(sk_owner))
+                    kb.value = f_val
+                    kb.keyframe_insert(data_path="value", frame=f_int)
+                    applied_morph_keys += 1
+
+        curve_info = _apply_action_curve_interpolation(
+            arm_obj,
+            interpolation="LINEAR",
+            handle_type="AUTO_CLAMPED",
+            frame_min=frame_min,
+            frame_max=frame_max,
+        )
+    finally:
+        with contextlib.suppress(Exception):
+            scene.frame_set(prev_frame)
+            bpy.context.view_layer.update()
+
+    _mark_command("apply_baked_animation")
+    return {
+        "ok": True,
+        "output": (
+            f"Запечена анимация apply_baked_animation ({fps_val} FPS) на {arm_obj.name}: "
+            f"кадры {frame_min}..{frame_max}, костей={applied_bone_keys}, пропсов={applied_prop_keys}, морфов={applied_morph_keys}."
+        ),
+        "error": "",
+        "data": {
+            "armature": arm_obj.name,
+            "fps": fps_val,
+            "start_frame": frame_min,
+            "end_frame": frame_max,
+            "frames_count": len(sorted_frames),
+            "applied_bone_keys": applied_bone_keys,
+            "applied_prop_keys": applied_prop_keys,
+            "applied_morph_keys": applied_morph_keys,
+            "missing_bones": missing_bones,
+            "missing_props": missing_props,
+            "slottedActionsUsed": curve_info["slottedActionsUsed"],
         },
     }
 
@@ -5377,7 +5947,16 @@ def _run_headless_cli() -> int:
         if result.get("ok") and scene_path:
             cmd_name = str(payload.get("cmd", "ping")).strip().lower()
             action_name = str(payload.get("action", "")).strip().lower()
-            read_only_actions = {"inspect_scene", "inspect_scene_spatial", "spatial_inspect", "inspect_spatial", "render_qa_views", "validate_scene_qa", "list_addons"}
+            read_only_actions = {
+                "inspect_scene",
+                "inspect_scene_spatial",
+                "spatial_inspect",
+                "inspect_spatial",
+                "capture_scene_pose_hierarchy",
+                "render_qa_views",
+                "validate_scene_qa",
+                "list_addons",
+            }
             should_save = (
                 cmd_name == "exec"
                 or (cmd_name == "action" and action_name not in read_only_actions)

@@ -1,9 +1,0 @@
-Scripts/blender_live_addon.py
-Universal3DHub/Universal3DHub/Services/PipelineRecipeService.cs
-Universal3DHub/Universal3DHub/Services/ContextLoaderService.cs
-Universal3DHub/Universal3DHub.Tests/CrossGenClothingTests.cs
-handoff/STATE.json
-handoff/ROADMAP.md
-handoff/KNOWN-ISSUES.md
-handoff/tasks/T-008/brief.md
-handoff/tasks/T-008/files.txt

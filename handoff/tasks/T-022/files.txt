@@ -1,0 +1,4 @@
+Universal3DHub/Universal3DHub/Services/AnimationSolverService.cs
+Universal3DHub/Universal3DHub/Models/AnimationSolverModels.cs
+Universal3DHub/Universal3DHub.Tests/AnimationSolverServiceTests.cs
+PROMT.md

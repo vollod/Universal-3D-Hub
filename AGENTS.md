@@ -13,7 +13,7 @@ inZOI ModKit, UE5, Unity. Внутри — единый 3D-копилот: ци�
 | `Universal3DHub/Universal3DHub/` | приложение: `Services/`, `ViewModels/`, `Views/`, `Models/` |
 | `Universal3DHub/Universal3DHub.Tests/` | xUnit-тесты (единственный автоматический контроль качества) |
 | `Scripts/` | мосты: `daz_live_exec.dsa`, `blender_live_addon.py`, `blender_worker.py`, `max_*`, `ue5_*`, `UnityLiveBridge.cs` |
-| `Docs/skills/` | 15 скиллов по морфам, одежде, анимации, материалам |
+| `Docs/skills/` | 16 скиллов по морфам, одежде, моделированию, анимации, материалам |
 | `bone_mapping.json` | карта костей G1–G9 ↔ inZOI/UE5/Unity (1 МБ, 9 профилей) |
 | `handoff/` | почтовый ящик между агентами, читать `handoff/PROTOCOL.md` |
 | `tools/` | `make_bundle.py`, `apply_answer.py`, `verify.ps1` |
@@ -34,8 +34,8 @@ inZOI ModKit, UE5, Unity. Внутри — единый 3D-копилот: ци�
 dotnet build "Universal3DHub/Universal3DHub.sln" -c Release
 dotnet test  "Universal3DHub/Universal3DHub.sln" -c Release
 powershell -ExecutionPolicy Bypass -File tools\verify.ps1   # всё сразу
-python tools/make_bundle.py T-001           # пакет контекста для второй стороны
-python tools/apply_answer.py T-001          # применить ответ второй стороны
+python tools/make_bundle.py T-020           # пакет контекста для второй стороны
+python tools/apply_answer.py T-020          # применить ответ второй стороны
 ```
 
 ## Текущее состояние

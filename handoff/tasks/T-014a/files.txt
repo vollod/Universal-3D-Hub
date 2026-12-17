@@ -1,6 +1,0 @@
-Scripts/daz_live_exec.dsa
-Universal3DHub/Universal3DHub/Services/LiveBridgeService.cs
-Universal3DHub/Universal3DHub/ViewModels/AiCopilotViewModel.cs
-Universal3DHub/Universal3DHub/Services/ContextLoaderService.cs
-Docs/skills/daz_cross_gen_clothing.md
-Universal3DHub/Universal3DHub.Tests/DazWardrobeTests.cs

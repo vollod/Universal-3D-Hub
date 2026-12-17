@@ -1,0 +1,6 @@
+Universal3DHub/Universal3DHub/Models/BoneMappingModels.cs
+Universal3DHub/Universal3DHub/Services/BoneMappingService.cs
+Universal3DHub/Universal3DHub.Tests/BoneMappingServiceTests.cs
+bone_mapping.json:1-95
+bone_mapping.json:30320-32673
+PROMT.md

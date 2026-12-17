@@ -1,6 +1,0 @@
-# Контекст для следующей задачи T-003
-
-Scripts/blender_live_addon.py:555-715
-Universal3DHub/Universal3DHub/Services/LiveBridgeService.cs:200-330
-Universal3DHub/Universal3DHub/ViewModels/AiCopilotViewModel.cs:1190-1280
-Universal3DHub/Universal3DHub.Tests/QaRenderAndCaptureTests.cs

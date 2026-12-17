@@ -33,6 +33,15 @@ public sealed class BoneMappingDocument
 
     [JsonPropertyName("targetProfiles")]
     public Dictionary<string, TargetSkeletonProfile> TargetProfiles { get; set; } = new(StringComparer.OrdinalIgnoreCase);
+
+    [JsonPropertyName("kinematicChains")]
+    public KinematicChainsSpec KinematicChains { get; set; } = new();
+
+    [JsonPropertyName("secondaryPhysicsNodes")]
+    public SecondaryPhysicsNodesSpec SecondaryPhysicsNodes { get; set; } = new();
+
+    [JsonPropertyName("poseDrivenJcmRules")]
+    public List<PoseDrivenJcmRule> PoseDrivenJcmRules { get; set; } = [];
 }
 
 public sealed class TargetSkeletonProfile
@@ -75,6 +84,15 @@ public sealed class TargetSkeletonProfile
 
     [JsonPropertyName("canonicalToTargetMap")]
     public Dictionary<string, string> CanonicalToTargetMap { get; set; } = new(StringComparer.Ordinal);
+
+    [JsonPropertyName("kinematicChains")]
+    public KinematicChainsSpec KinematicChains { get; set; } = new();
+
+    [JsonPropertyName("secondaryPhysicsNodes")]
+    public SecondaryPhysicsNodesSpec SecondaryPhysicsNodes { get; set; } = new();
+
+    [JsonPropertyName("poseDrivenJcmRules")]
+    public List<PoseDrivenJcmRule> PoseDrivenJcmRules { get; set; } = [];
 }
 
 public sealed class BoneMappingProfile
@@ -111,6 +129,15 @@ public sealed class BoneMappingProfile
 
     [JsonPropertyName("toDaz")]
     public ToDazMappingSection ToDaz { get; set; } = new();
+
+    [JsonPropertyName("kinematicChains")]
+    public KinematicChainsSpec KinematicChains { get; set; } = new();
+
+    [JsonPropertyName("secondaryPhysicsNodes")]
+    public SecondaryPhysicsNodesSpec SecondaryPhysicsNodes { get; set; } = new();
+
+    [JsonPropertyName("poseDrivenJcmRules")]
+    public List<PoseDrivenJcmRule> PoseDrivenJcmRules { get; set; } = [];
 }
 
 public sealed class ProfileCoordinateSystemInfo
@@ -214,3 +241,94 @@ public sealed class ToDazMappingSection
     [JsonPropertyName("utilityBoneFallback")]
     public Dictionary<string, string> UtilityBoneFallback { get; set; } = new();
 }
+
+public sealed class KinematicChainsSpec
+{
+    [JsonPropertyName("spineChain")]
+    public List<string> SpineChain { get; set; } = [];
+
+    [JsonPropertyName("ikLimbs")]
+    public Dictionary<string, IkLimbChainSpec> IkLimbs { get; set; } = new(StringComparer.OrdinalIgnoreCase);
+
+    [JsonPropertyName("wingChains")]
+    public List<string> WingChains { get; set; } = [];
+
+    [JsonPropertyName("tailChains")]
+    public List<string> TailChains { get; set; } = [];
+
+    [JsonPropertyName("archetypeLimbPresets")]
+    public Dictionary<string, Dictionary<string, IkLimbChainSpec>> ArchetypeLimbPresets { get; set; } = new(StringComparer.OrdinalIgnoreCase);
+}
+
+public sealed class IkLimbChainSpec
+{
+    [JsonPropertyName("root")]
+    public string Root { get; set; } = string.Empty;
+
+    [JsonPropertyName("mid")]
+    public string Mid { get; set; } = string.Empty;
+
+    [JsonPropertyName("effector")]
+    public string Effector { get; set; } = string.Empty;
+
+    [JsonPropertyName("poleAxisHint")]
+    public string PoleAxisHint { get; set; } = "-Y";
+}
+
+public sealed class SecondaryPhysicsNodesSpec
+{
+    [JsonPropertyName("pectorals")]
+    public List<string> Pectorals { get; set; } = [];
+
+    [JsonPropertyName("breathingBones")]
+    public List<string> BreathingBones { get; set; } = [];
+
+    [JsonPropertyName("breathingMorphs")]
+    public List<string> BreathingMorphs { get; set; } = [];
+
+    [JsonPropertyName("hairBones")]
+    public List<string> HairBones { get; set; } = [];
+
+    [JsonPropertyName("clothBones")]
+    public List<string> ClothBones { get; set; } = [];
+
+    [JsonPropertyName("jewelryPendulums")]
+    public List<string> JewelryPendulums { get; set; } = [];
+}
+
+public sealed class PoseDrivenJcmRule
+{
+    [JsonPropertyName("ruleId")]
+    public string RuleId { get; set; } = string.Empty;
+
+    [JsonPropertyName("boneCanonical")]
+    public string BoneCanonical { get; set; } = string.Empty;
+
+    [JsonPropertyName("boneLocal")]
+    public string BoneLocal { get; set; } = string.Empty;
+
+    [JsonPropertyName("axis")]
+    public string Axis { get; set; } = "X";
+
+    [JsonPropertyName("minAngleDeg")]
+    public double MinAngleDeg { get; set; }
+
+    [JsonPropertyName("maxAngleDeg")]
+    public double MaxAngleDeg { get; set; }
+
+    [JsonPropertyName("morphNamesByTarget")]
+    public Dictionary<string, List<string>> MorphNamesByTarget { get; set; } = new(StringComparer.OrdinalIgnoreCase);
+
+    [JsonPropertyName("includeClothingMeshes")]
+    public bool IncludeClothingMeshes { get; set; } = true;
+
+    [JsonPropertyName("clothMorphPatterns")]
+    public List<string> ClothMorphPatterns { get; set; } = [];
+}
+
+public sealed record StationCoordinateSpaceSpec(
+    NodeType Station,
+    string UpAxis,
+    string ForwardAxis,
+    bool IsLeftHanded,
+    double ScaleFromCm);

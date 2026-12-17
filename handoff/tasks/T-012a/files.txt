@@ -1,9 +1,0 @@
-Scripts/blender_ops_modeling.py
-Scripts/blender_live_addon.py
-Universal3DHub/Universal3DHub/Services/ContextLoaderService.cs
-Universal3DHub/Universal3DHub.Tests/BlenderModelingOpsTests.cs
-handoff/STATE.json
-handoff/ROADMAP.md
-handoff/KNOWN-ISSUES.md
-handoff/tasks/T-012a/brief.md
-handoff/tasks/T-012a/files.txt

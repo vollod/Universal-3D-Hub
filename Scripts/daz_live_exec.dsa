@@ -1085,6 +1085,541 @@
         };
     }
 
+    function safeSolverFloat(v, nFallback) {
+        var n = Number(v);
+        return isFinite(n) ? n : nFallback;
+    }
+
+    function dazVecToSolverObj(oVec) {
+        if (!oVec) return { x: 0, y: 0, z: 0 };
+        return {
+            x: safeSolverFloat(oVec.x, 0),
+            y: safeSolverFloat(oVec.y, 0),
+            z: safeSolverFloat(oVec.z, 0)
+        };
+    }
+
+    function dazQuatToSolverObj(oQuat) {
+        if (!oQuat) return { x: 0, y: 0, z: 0, w: 1 };
+        var x = safeSolverFloat(oQuat.x, 0);
+        var y = safeSolverFloat(oQuat.y, 0);
+        var z = safeSolverFloat(oQuat.z, 0);
+        var w = safeSolverFloat(oQuat.w, 1);
+        var len = Math.sqrt(x * x + y * y + z * z + w * w);
+        if (len < 1e-8) return { x: 0, y: 0, z: 0, w: 1 };
+        return { x: x / len, y: y / len, z: z / len, w: w / len };
+    }
+
+    function findMainCharacterFigureDaz(sTargetHint) {
+        var oHintNode = sTargetHint ? findTargetNode(sTargetHint) : null;
+        if (oHintNode && (oHintNode.inherits("DzFigure") || oHintNode.inherits("DzSkeleton"))) {
+            return oHintNode;
+        }
+        var oPrimary = Scene.getPrimarySelection();
+        if (oPrimary) {
+            var oWalk = oPrimary;
+            while (oWalk) {
+                if (oWalk.inherits("DzFigure") || oWalk.inherits("DzSkeleton")) {
+                    var oFollowPrimary = (typeof oWalk.getFollowTarget === "function") ? oWalk.getFollowTarget() : null;
+                    if (!oFollowPrimary) return oWalk;
+                    return oFollowPrimary;
+                }
+                oWalk = (typeof oWalk.getNodeParent === "function") ? oWalk.getNodeParent() : null;
+            }
+        }
+        var nTotal = Scene.getNumNodes();
+        var oFirstFig = null;
+        for (var i = 0; i < nTotal; i++) {
+            var oNode = Scene.getNode(i);
+            if (!oNode) continue;
+            if (oNode.inherits("DzFigure") || oNode.inherits("DzSkeleton")) {
+                if (!oFirstFig) oFirstFig = oNode;
+                var oFollow = (typeof oNode.getFollowTarget === "function") ? oNode.getFollowTarget() : null;
+                if (!oFollow) return oNode;
+            }
+        }
+        return oFirstFig || oHintNode;
+    }
+
+    function detectDazSkeletonTypeString(oFigure, sHint) {
+        var sHintStr = String(sHint || "").trim();
+        var sHay = (oFigure ? (String(oFigure.getName() || "") + " " + String(oFigure.getLabel() || "")) : "").toLowerCase();
+        var bIsMale = (sHay.indexOf("male") !== -1 && sHay.indexOf("female") === -1)
+            || sHay.indexOf("michael") !== -1
+            || sHay.indexOf("lucas") !== -1
+            || sHay.indexOf("gianni") !== -1
+            || sHay.indexOf("leo") !== -1;
+
+        if (sHay.indexOf("genesis 9") !== -1 || sHay.indexOf("genesis9") !== -1 || sHay.indexOf("g9") !== -1) {
+            return "Genesis9";
+        }
+        if (sHay.indexOf("genesis 8") !== -1 || sHay.indexOf("genesis8") !== -1 || sHay.indexOf("g8") !== -1) {
+            return bIsMale ? "Genesis8Male" : "Genesis8Female";
+        }
+        if (sHay.indexOf("genesis 3") !== -1 || sHay.indexOf("genesis3") !== -1 || sHay.indexOf("g3") !== -1) {
+            return bIsMale ? "Genesis3Male" : "Genesis3Female";
+        }
+        if (sHay.indexOf("genesis 2") !== -1 || sHay.indexOf("genesis2") !== -1 || sHay.indexOf("g2") !== -1) {
+            return bIsMale ? "Genesis2Male" : "Genesis2Female";
+        }
+        if (sHay.indexOf("genesis") !== -1) {
+            if (oFigure && typeof oFigure.findBone === "function") {
+                if (oFigure.findBone("l_upperarm")) return "Genesis9";
+                if (oFigure.findBone("lShldrBend")) return bIsMale ? "Genesis8Male" : "Genesis8Female";
+            }
+            return "Genesis1";
+        }
+        if (oFigure && typeof oFigure.findBone === "function") {
+            if (oFigure.findBone("l_upperarm")) return "Genesis9";
+            if (oFigure.findBone("lShldrBend")) return "Genesis8Female";
+            if (oFigure.findBone("lShldr")) return "Genesis1";
+        }
+        return sHintStr || "Genesis8Female";
+    }
+
+    function collectMorphTargetsFromDazNode(oNode, bIsClothingMesh, aOut, nMaxCount) {
+        if (!oNode || aOut.length >= nMaxCount) return;
+        var oObj = (typeof oNode.getObject === "function") ? oNode.getObject() : null;
+        if (!oObj || typeof oObj.getNumModifiers !== "function") return;
+        var sMeshName = String(oNode.getName() || oNode.getLabel() || "");
+        var nMods = oObj.getNumModifiers();
+        var oSeen = {};
+        for (var m = 0; m < nMods && aOut.length < nMaxCount; m++) {
+            var oMod = oObj.getModifier(m);
+            if (!oMod) continue;
+            var oChan = (typeof oMod.getValueChannel === "function") ? oMod.getValueChannel() : null;
+            if (!oChan || typeof oChan.getValue !== "function") continue;
+            var sMorphName = String(oChan.getName() || "");
+            if (!sMorphName || oSeen[sMorphName]) continue;
+            var vVal = oChan.getValue();
+            if (typeof vVal !== "number") continue;
+            var sLower = sMorphName.toLowerCase();
+            var bRelevant = (Math.abs(vVal) > 1e-4)
+                || (sLower.indexOf("jcm") !== -1)
+                || (sLower.indexOf("ctrl") !== -1)
+                || (sLower.indexOf("breath") !== -1)
+                || (sLower.indexOf("fold") !== -1)
+                || (sLower.indexOf("creas") !== -1)
+                || bIsClothingMesh;
+            if (!bRelevant) continue;
+            oSeen[sMorphName] = true;
+            aOut.push({
+                mesh_name: sMeshName,
+                morph_name: sMorphName,
+                value: safeSolverFloat(vVal, 0),
+                is_clothing_mesh: bIsClothingMesh
+            });
+        }
+    }
+
+    function runCaptureScenePoseHierarchyAction(oPayload, hubPrint) {
+        var sTargetHint = String(oPayload.target || oPayload.armatureName || "").trim();
+        var oFigure = findMainCharacterFigureDaz(sTargetHint);
+        if (!oFigure) {
+            throw new Error("Активная фигура (DzFigure) для capture_scene_pose_hierarchy не найдена.");
+        }
+
+        var nStep = (typeof Scene.getTimeStep === "function") ? Scene.getTimeStep() : 160;
+        if (nStep <= 0) nStep = 160;
+
+        var sSkeletonType = detectDazSkeletonTypeString(oFigure, oPayload.skeletonHint);
+        var aBonesOut = [];
+        var oBonePosByName = {};
+        var aRawBones = (typeof oFigure.getAllBones === "function") ? oFigure.getAllBones() : [];
+
+        for (var i = 0; i < aRawBones.length; i++) {
+            var oBone = aRawBones[i];
+            if (!oBone) continue;
+            var sBoneName = String(oBone.getName() || "");
+            if (!sBoneName) continue;
+            var oParent = (typeof oBone.getNodeParent === "function") ? oBone.getNodeParent() : null;
+            var sParentName = (oParent && oParent !== oFigure) ? String(oParent.getName() || "") : null;
+            var oWPos = (typeof oBone.getWSPos === "function") ? oBone.getWSPos() : null;
+            var oWRot = (typeof oBone.getWSRot === "function") ? oBone.getWSRot() : null;
+            var oLPos = (typeof oBone.getLocalPos === "function") ? oBone.getLocalPos() : null;
+            var oLRot = (typeof oBone.getLocalRot === "function") ? oBone.getLocalRot() : null;
+            var oScaleCtrl = (typeof oBone.getScaleControl === "function") ? oBone.getScaleControl() : null;
+            var nUniformScale = (oScaleCtrl && typeof oScaleCtrl.getValue === "function") ? safeSolverFloat(oScaleCtrl.getValue(), 1) : 1;
+
+            var oWPosObj = dazVecToSolverObj(oWPos);
+            oBonePosByName[sBoneName] = oWPosObj;
+
+            var nCalLenCm = 0;
+            if (sParentName && oBonePosByName[sParentName]) {
+                var oP = oBonePosByName[sParentName];
+                var dx = oWPosObj.x - oP.x;
+                var dy = oWPosObj.y - oP.y;
+                var dz = oWPosObj.z - oP.z;
+                nCalLenCm = Math.sqrt(dx * dx + dy * dy + dz * dz);
+            }
+
+            aBonesOut.push({
+                name: sBoneName,
+                parent_name: sParentName,
+                world_position: oWPosObj,
+                world_rotation: dazQuatToSolverObj(oWRot),
+                local_position: dazVecToSolverObj(oLPos),
+                local_rotation: dazQuatToSolverObj(oLRot),
+                scale: { x: nUniformScale, y: nUniformScale, z: nUniformScale },
+                calibrated_length_cm: Math.round(nCalLenCm * 1000) / 1000
+            });
+        }
+
+        // Повторно уточним calibrated_length_cm для костей, чей родитель шёл позже
+        for (var bi = 0; bi < aBonesOut.length; bi++) {
+            var oEntry = aBonesOut[bi];
+            if (oEntry.calibrated_length_cm === 0 && oEntry.parent_name && oBonePosByName[oEntry.parent_name]) {
+                var oParentPos = oBonePosByName[oEntry.parent_name];
+                var ddx = oEntry.world_position.x - oParentPos.x;
+                var ddy = oEntry.world_position.y - oParentPos.y;
+                var ddz = oEntry.world_position.z - oParentPos.z;
+                oEntry.calibrated_length_cm = Math.round(Math.sqrt(ddx * ddx + ddy * ddy + ddz * ddz) * 1000) / 1000;
+            }
+        }
+
+        // Собираем ключевые кадры с костей, если на таймлайне уже есть позы
+        var oKeyFrameTicks = {};
+        for (var kb = 0; kb < aRawBones.length; kb++) {
+            var oKBone = aRawBones[kb];
+            if (!oKBone || typeof oKBone.getXRotControl !== "function") continue;
+            var aCtrls = [oKBone.getXRotControl(), oKBone.getYRotControl(), oKBone.getZRotControl()];
+            for (var ci = 0; ci < aCtrls.length; ci++) {
+                var oCtrl = aCtrls[ci];
+                if (!oCtrl || typeof oCtrl.getNumKeys !== "function") continue;
+                var nKeys = Math.min(oCtrl.getNumKeys(), 64);
+                for (var kk = 0; kk < nKeys; kk++) {
+                    var nKT = oCtrl.getKeyTime(kk);
+                    var nFrameIdx = Math.round(nKT / nStep);
+                    oKeyFrameTicks[nFrameIdx] = nKT;
+                }
+            }
+        }
+
+        var aFrameNums = [];
+        for (var sFn in oKeyFrameTicks) {
+            if (oKeyFrameTicks.hasOwnProperty(sFn)) aFrameNums.push(Number(sFn));
+        }
+        aFrameNums.sort(function (a, b) { return a - b; });
+        if (aFrameNums.length > 24) aFrameNums = aFrameNums.slice(0, 24);
+
+        var aKeyframePoses = [];
+        for (var fi = 0; fi < aFrameNums.length; fi++) {
+            var nFr = aFrameNums[fi];
+            var nTick = oKeyFrameTicks[nFr];
+            var oPoseBones = {};
+            for (var pb = 0; pb < aRawBones.length; pb++) {
+                var oPBone = aRawBones[pb];
+                if (!oPBone) continue;
+                var sPName = String(oPBone.getName() || "");
+                if (!sPName) continue;
+                var oLRotT = (typeof oPBone.getLocalRot === "function") ? oPBone.getLocalRot(nTick) : null;
+                var oLPosT = (typeof oPBone.getLocalPos === "function") ? oPBone.getLocalPos(nTick) : null;
+                oPoseBones[sPName] = {
+                    local_position: dazVecToSolverObj(oLPosT),
+                    local_rotation: dazQuatToSolverObj(oLRotT)
+                };
+            }
+            aKeyframePoses.push({ frame: nFr, bones: oPoseBones });
+        }
+
+        // Собираем пропсы и одежду/морфы тела и одежды
+        var aPropNodes = [];
+        var aMorphTargets = [];
+        collectMorphTargetsFromDazNode(oFigure, false, aMorphTargets, 450);
+
+        var aAllNodes = Scene.getNodeList();
+        for (var ni = 0; ni < aAllNodes.length; ni++) {
+            var oNode = aAllNodes[ni];
+            if (!oNode || oNode === oFigure) continue;
+            if (oNode.inherits("DzBone") || oNode.inherits("DzCamera") || oNode.inherits("DzLight")) continue;
+
+            var bIsFig = oNode.inherits("DzFigure") || oNode.inherits("DzSkeleton");
+            var oFollowTgt = (bIsFig && typeof oNode.getFollowTarget === "function") ? oNode.getFollowTarget() : null;
+            if (oFollowTgt === oFigure) {
+                collectMorphTargetsFromDazNode(oNode, true, aMorphTargets, 600);
+                continue;
+            }
+
+            if (!oNode.isVisible()) continue;
+            var oPropParent = (typeof oNode.getNodeParent === "function") ? oNode.getNodeParent() : null;
+            var oPropWPos = (typeof oNode.getWSPos === "function") ? oNode.getWSPos() : null;
+            var oPropWRot = (typeof oNode.getWSRot === "function") ? oNode.getWSRot() : null;
+            aPropNodes.push({
+                name: String(oNode.getName() || ""),
+                parent_name: oPropParent ? String(oPropParent.getName() || "") : null,
+                world_position: dazVecToSolverObj(oPropWPos),
+                world_rotation: dazQuatToSolverObj(oPropWRot),
+                scale: { x: 1, y: 1, z: 1 }
+            });
+        }
+
+        if (hubPrint) {
+            hubPrint("DAZ capture_scene_pose_hierarchy: костей=" + aBonesOut.length + ", пропсов=" + aPropNodes.length + ", морфов=" + aMorphTargets.length);
+        }
+
+        return {
+            active_station: "DAZ",
+            skeleton_type: sSkeletonType,
+            archetype: "humanoid",
+            armature_name: String(oFigure.getName() || oFigure.getLabel() || "Genesis"),
+            bones: aBonesOut,
+            keyframe_poses: aKeyframePoses,
+            prop_nodes: aPropNodes,
+            morph_targets: aMorphTargets
+        };
+    }
+
+    function runApplyBakedAnimationAction(oPayload, hubPrint) {
+        var oFigure = findMainCharacterFigureDaz(String(oPayload.target || "").trim());
+        if (!oFigure) {
+            throw new Error("Активная фигура (DzFigure) для apply_baked_animation не найдена.");
+        }
+
+        var aFrames = oPayload.frames;
+        if (!(aFrames instanceof Array) || aFrames.length === 0) {
+            throw new Error("apply_baked_animation требует непустой массив frames.");
+        }
+
+        var nFps = (oPayload.fps !== undefined && isFinite(Number(oPayload.fps)) && Number(oPayload.fps) > 0)
+            ? Number(oPayload.fps)
+            : 30;
+        if (typeof Scene.setTimeStep === "function") {
+            Scene.setTimeStep(Math.round(TICKS_PER_SECOND / nFps));
+        }
+        var nStep = (typeof Scene.getTimeStep === "function") ? Scene.getTimeStep() : Math.round(TICKS_PER_SECOND / nFps);
+        if (nStep <= 0) nStep = 160;
+
+        var nMinFrame = Number(oPayload.start_frame !== undefined ? oPayload.start_frame : aFrames[0].frame || 0);
+        var nMaxFrame = Number(oPayload.end_frame !== undefined ? oPayload.end_frame : aFrames[aFrames.length - 1].frame || 0);
+        for (var fi = 0; fi < aFrames.length; fi++) {
+            var nCurF = Number(aFrames[fi].frame || 0);
+            if (nCurF < nMinFrame) nMinFrame = nCurF;
+            if (nCurF > nMaxFrame) nMaxFrame = nCurF;
+        }
+        if (nMaxFrame > 0 && typeof Scene.getAnimRange === "function" && typeof Scene.setAnimRange === "function") {
+            var oRange = Scene.getAnimRange();
+            var nNeedEnd = Math.round(nMaxFrame * nStep);
+            if (oRange && oRange.end < nNeedEnd) {
+                Scene.setAnimRange(new DzTimeRange(oRange.start, nNeedEnd));
+            }
+        }
+
+        // Предварительное кэширование словарей DzNode и DzProperty ДО цикла по кадрам (требование производительности)
+        var oBoneNodeCache = {};
+        var oBoneNodeLower = {};
+        var oBoneCtrlCache = {};
+        if (typeof oFigure.getAllBones === "function") {
+            var aFigBones = oFigure.getAllBones();
+            for (var bIdx = 0; bIdx < aFigBones.length; bIdx++) {
+                var oB = aFigBones[bIdx];
+                if (!oB) continue;
+                var sBN = String(oB.getName() || "");
+                if (!sBN) continue;
+                oBoneNodeCache[sBN] = oB;
+                oBoneNodeLower[sBN.toLowerCase()] = oB;
+            }
+        }
+
+        var oPropNodeCache = {};
+        var oPropNodeLower = {};
+        var oMorphCtrlCache = {};
+        var oMorphCtrlLower = {};
+
+        function registerModifiersForCache(oNode) {
+            if (!oNode) return;
+            var oObj = (typeof oNode.getObject === "function") ? oNode.getObject() : null;
+            if (!oObj || typeof oObj.getNumModifiers !== "function") return;
+            var nMods = oObj.getNumModifiers();
+            for (var m = 0; m < nMods; m++) {
+                var oMod = oObj.getModifier(m);
+                if (!oMod) continue;
+                var oChan = (typeof oMod.getValueChannel === "function") ? oMod.getValueChannel() : null;
+                if (!oChan || typeof oChan.setValue !== "function") continue;
+                var sMN = String(oChan.getName() || "");
+                if (!sMN) continue;
+                if (!oMorphCtrlCache[sMN]) oMorphCtrlCache[sMN] = [];
+                oMorphCtrlCache[sMN].push(oChan);
+                var sMNL = sMN.toLowerCase();
+                if (!oMorphCtrlLower[sMNL]) oMorphCtrlLower[sMNL] = oMorphCtrlCache[sMN];
+            }
+        }
+
+        registerModifiersForCache(oFigure);
+        var aSceneNodes = Scene.getNodeList();
+        for (var sn = 0; sn < aSceneNodes.length; sn++) {
+            var oSN = aSceneNodes[sn];
+            if (!oSN || oSN === oFigure) continue;
+            if (oSN.inherits("DzBone") || oSN.inherits("DzCamera") || oSN.inherits("DzLight")) continue;
+            var bFig = oSN.inherits("DzFigure") || oSN.inherits("DzSkeleton");
+            if (bFig && typeof oSN.getFollowTarget === "function" && oSN.getFollowTarget() === oFigure) {
+                registerModifiersForCache(oSN);
+            }
+            var sSName = String(oSN.getName() || "");
+            if (sSName) {
+                oPropNodeCache[sSName] = oSN;
+                oPropNodeLower[sSName.toLowerCase()] = oSN;
+            }
+        }
+
+        function getOrCacheBoneControls(sBoneName) {
+            if (oBoneCtrlCache.hasOwnProperty(sBoneName)) return oBoneCtrlCache[sBoneName];
+            var oBN = oBoneNodeCache[sBoneName] || oBoneNodeLower[sBoneName.toLowerCase()] || null;
+            if (!oBN && typeof oFigure.findBone === "function") {
+                oBN = oFigure.findBone(sBoneName);
+            }
+            if (!oBN) {
+                oBoneCtrlCache[sBoneName] = null;
+                return null;
+            }
+            var oParentB = (typeof oBN.getNodeParent === "function") ? oBN.getNodeParent() : null;
+            var oBundle = {
+                node: oBN,
+                isRoot: (!oParentB || oParentB === oFigure || sBoneName === "hip" || sBoneName === "pelvis"),
+                xRot: (typeof oBN.getXRotControl === "function") ? oBN.getXRotControl() : findPropertyOnNode(oBN, "XRotate"),
+                yRot: (typeof oBN.getYRotControl === "function") ? oBN.getYRotControl() : findPropertyOnNode(oBN, "YRotate"),
+                zRot: (typeof oBN.getZRotControl === "function") ? oBN.getZRotControl() : findPropertyOnNode(oBN, "ZRotate"),
+                xTrans: (typeof oBN.getXPosControl === "function") ? oBN.getXPosControl() : findPropertyOnNode(oBN, "XTranslate"),
+                yTrans: (typeof oBN.getYPosControl === "function") ? oBN.getYPosControl() : findPropertyOnNode(oBN, "YTranslate"),
+                zTrans: (typeof oBN.getZPosControl === "function") ? oBN.getZPosControl() : findPropertyOnNode(oBN, "ZTranslate")
+            };
+            oBoneCtrlCache[sBoneName] = oBundle;
+            return oBundle;
+        }
+
+        var bClearRange = (oPayload.clear_range !== false);
+        var nStartTicks = Math.round(nMinFrame * nStep);
+        var nEndTicks = Math.round(nMaxFrame * nStep);
+        var oClearedCtrls = {};
+        if (bClearRange) {
+            for (var bKey in oBoneNodeCache) {
+                if (!oBoneNodeCache.hasOwnProperty(bKey)) continue;
+                var oBundleClr = getOrCacheBoneControls(bKey);
+                if (!oBundleClr) continue;
+                var aBC = [oBundleClr.xRot, oBundleClr.yRot, oBundleClr.zRot, oBundleClr.xTrans, oBundleClr.yTrans, oBundleClr.zTrans];
+                for (var bci = 0; bci < aBC.length; bci++) {
+                    if (aBC[bci]) clearControlKeysInRange(aBC[bci], nStartTicks, nEndTicks);
+                }
+            }
+        }
+
+        var nBoneKeys = 0;
+        var nPropKeys = 0;
+        var nMorphKeys = 0;
+        var oMissingBones = {};
+        var oMissingProps = {};
+
+        for (var f = 0; f < aFrames.length; f++) {
+            var oFr = aFrames[f];
+            if (!oFr || typeof oFr !== "object") continue;
+            var nTime = Math.round(Number(oFr.frame || 0) * nStep);
+
+            if (oFr.bones && typeof oFr.bones === "object") {
+                for (var sBName in oFr.bones) {
+                    if (!oFr.bones.hasOwnProperty(sBName)) continue;
+                    var oBData = oFr.bones[sBName];
+                    if (!oBData) continue;
+                    var oBCache = getOrCacheBoneControls(sBName);
+                    if (!oBCache) {
+                        oMissingBones[sBName] = true;
+                        continue;
+                    }
+
+                    var bAppliedRot = false;
+                    if (oBData.local_rotation && typeof oBCache.node.setLocalRot === "function" && typeof DzQuat !== "undefined") {
+                        try {
+                            var oLR = oBData.local_rotation;
+                            var oQuat = new DzQuat(safeSolverFloat(oLR.x, 0), safeSolverFloat(oLR.y, 0), safeSolverFloat(oLR.z, 0), safeSolverFloat(oLR.w, 1), true);
+                            oBCache.node.setLocalRot(nTime, oQuat);
+                            bAppliedRot = true;
+                            nBoneKeys++;
+                        } catch (errQuat) {
+                            bAppliedRot = false;
+                        }
+                    }
+                    if (!bAppliedRot && oBData.rotation_euler_deg) {
+                        var oDeg = oBData.rotation_euler_deg;
+                        if (oBCache.xRot && typeof oBCache.xRot.setValue === "function") oBCache.xRot.setValue(nTime, safeSolverFloat(oDeg.x, 0));
+                        if (oBCache.yRot && typeof oBCache.yRot.setValue === "function") oBCache.yRot.setValue(nTime, safeSolverFloat(oDeg.y, 0));
+                        if (oBCache.zRot && typeof oBCache.zRot.setValue === "function") oBCache.zRot.setValue(nTime, safeSolverFloat(oDeg.z, 0));
+                        nBoneKeys++;
+                    }
+
+                    if (oBCache.isRoot && oBData.local_position) {
+                        var oLP = oBData.local_position;
+                        if (oBCache.xTrans && typeof oBCache.xTrans.setValue === "function") oBCache.xTrans.setValue(nTime, safeSolverFloat(oLP.x, 0));
+                        if (oBCache.yTrans && typeof oBCache.yTrans.setValue === "function") oBCache.yTrans.setValue(nTime, safeSolverFloat(oLP.y, 0));
+                        if (oBCache.zTrans && typeof oBCache.zTrans.setValue === "function") oBCache.zTrans.setValue(nTime, safeSolverFloat(oLP.z, 0));
+                    }
+                }
+            }
+
+            if (oFr.props && typeof oFr.props === "object") {
+                for (var sPName in oFr.props) {
+                    if (!oFr.props.hasOwnProperty(sPName)) continue;
+                    var oPData = oFr.props[sPName];
+                    if (!oPData) continue;
+                    var oPNode = oPropNodeCache[sPName] || oPropNodeLower[sPName.toLowerCase()] || null;
+                    if (!oPNode) {
+                        oMissingProps[sPName] = true;
+                        continue;
+                    }
+                    if (oPData.world_position && typeof oPNode.setWSPos === "function" && typeof DzVec3 !== "undefined") {
+                        var oWP = oPData.world_position;
+                        oPNode.setWSPos(nTime, new DzVec3(safeSolverFloat(oWP.x, 0), safeSolverFloat(oWP.y, 0), safeSolverFloat(oWP.z, 0)));
+                    }
+                    if (oPData.world_rotation && typeof oPNode.setWSRot === "function" && typeof DzQuat !== "undefined") {
+                        var oWR = oPData.world_rotation;
+                        oPNode.setWSRot(nTime, new DzQuat(safeSolverFloat(oWR.x, 0), safeSolverFloat(oWR.y, 0), safeSolverFloat(oWR.z, 0), safeSolverFloat(oWR.w, 1), true));
+                    }
+                    nPropKeys++;
+                }
+            }
+
+            if (oFr.morphs && typeof oFr.morphs === "object") {
+                for (var sMName in oFr.morphs) {
+                    if (!oFr.morphs.hasOwnProperty(sMName)) continue;
+                    var nMVal = safeSolverFloat(oFr.morphs[sMName], 0);
+                    var aChans = oMorphCtrlCache[sMName] || oMorphCtrlLower[sMName.toLowerCase()] || null;
+                    if (!aChans) continue;
+                    for (var mc = 0; mc < aChans.length; mc++) {
+                        if (bClearRange && !oClearedCtrls[sMName + "::" + mc]) {
+                            clearControlKeysInRange(aChans[mc], nStartTicks, nEndTicks);
+                            oClearedCtrls[sMName + "::" + mc] = true;
+                        }
+                        aChans[mc].setValue(nTime, nMVal);
+                        nMorphKeys++;
+                    }
+                }
+            }
+        }
+
+        var aMissingBonesOut = [];
+        for (var mb in oMissingBones) {
+            if (oMissingBones.hasOwnProperty(mb)) aMissingBonesOut.push(mb);
+        }
+        var aMissingPropsOut = [];
+        for (var mp in oMissingProps) {
+            if (oMissingProps.hasOwnProperty(mp)) aMissingPropsOut.push(mp);
+        }
+
+        if (hubPrint) {
+            hubPrint("DAZ apply_baked_animation (" + nFps + " FPS, кадры " + nMinFrame + ".." + nMaxFrame + "): ключей костей=" + nBoneKeys + ", пропсов=" + nPropKeys + ", морфов=" + nMorphKeys);
+        }
+
+        return {
+            armature: String(oFigure.getName() || oFigure.getLabel() || "Genesis"),
+            fps: nFps,
+            start_frame: nMinFrame,
+            end_frame: nMaxFrame,
+            frames_count: aFrames.length,
+            applied_bone_keys: nBoneKeys,
+            applied_prop_keys: nPropKeys,
+            applied_morph_keys: nMorphKeys,
+            missing_bones: aMissingBonesOut,
+            missing_props: aMissingPropsOut
+        };
+    }
+
     function computeNodeWorldBBoxCm(oNode) {
         if (!oNode || typeof oNode.getWSBoundingBox !== "function") {
             return null;
@@ -2895,13 +3430,28 @@
             return true;
         }
 
-        if (sAction === "set_morphs" || sAction === "load_and_fit" || sAction === "pose_and_keyframe" || sAction === "pose_to_pose_animate" || sAction === "animate_pose_to_pose" || sAction === "fit_pose_to_surface" || sAction === "semantic_pose_in_scene" || sAction === "semantic_pose" || sAction === "import_3d_file") {
+        if (sAction === "capture_scene_pose_hierarchy") {
+            try {
+                oCapturedData = runCaptureScenePoseHierarchyAction(oPayload, hubPrint);
+                oRes.data = oCapturedData;
+                oRes.output = aLogs.join("\n") || ("Захвачена иерархия позы DAZ: костей=" + oCapturedData.bones.length + ", пропсов=" + oCapturedData.prop_nodes.length + ", морфов=" + oCapturedData.morph_targets.length + ".");
+            } catch (errCapPose) {
+                oRes.ok = false;
+                oRes.error = String(errCapPose);
+            }
+            writeJsonFile(sBridgeDir + "/daz_result.json", oRes);
+            return true;
+        }
+
+        if (sAction === "set_morphs" || sAction === "load_and_fit" || sAction === "pose_and_keyframe" || sAction === "pose_to_pose_animate" || sAction === "animate_pose_to_pose" || sAction === "apply_baked_animation" || sAction === "fit_pose_to_surface" || sAction === "semantic_pose_in_scene" || sAction === "semantic_pose" || sAction === "import_3d_file") {
             beginUndo();
             try {
                 if (sAction === "set_morphs") {
                     oCapturedData = runSetMorphsAction(oPayload, hubPrint);
                 } else if (sAction === "load_and_fit") {
                     oCapturedData = runLoadAndFitAction(oPayload, hubPrint);
+                } else if (sAction === "apply_baked_animation") {
+                    oCapturedData = runApplyBakedAnimationAction(oPayload, hubPrint);
                 } else if (sAction === "pose_and_keyframe" || sAction === "pose_to_pose_animate" || sAction === "animate_pose_to_pose") {
                     oCapturedData = runPoseAndKeyframeAction(oPayload, hubPrint);
                 } else if (sAction === "fit_pose_to_surface" || sAction === "semantic_pose_in_scene" || sAction === "semantic_pose") {

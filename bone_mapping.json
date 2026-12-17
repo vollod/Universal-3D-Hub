@@ -1,5 +1,5 @@
 {
-  "schemaVersion": "3.0.0",
+  "schemaVersion": "3.1.0",
   "sourceSkeleton": "Genesis8Female",
   "targetSkeleton": "InzoiBase",
   "sourceBoneCount": 170,
@@ -5375,7 +5375,377 @@
           "interaction_foot_r_source": "rFoot"
         },
         "unmappedPolicy": "merge_to_nearest_mapped_parent"
-      }
+      },
+      "kinematicChains": {
+        "spineChain": [
+          "hip",
+          "abdomen",
+          "abdomen2",
+          "chest",
+          "neck",
+          "head"
+        ],
+        "ikLimbs": {
+          "left_leg": {
+            "root": "lThigh",
+            "mid": "lShin",
+            "effector": "lFoot",
+            "poleAxisHint": "+Z"
+          },
+          "right_leg": {
+            "root": "rThigh",
+            "mid": "rShin",
+            "effector": "rFoot",
+            "poleAxisHint": "+Z"
+          }
+        },
+        "wingChains": [
+          "lWing*",
+          "rWing*",
+          "wing_*",
+          "Wing_*"
+        ],
+        "tailChains": [
+          "tail_*",
+          "Tail_*",
+          "tailSeg*",
+          "tentacle_*",
+          "Tentacle_*",
+          "naga_*",
+          "Naga_*"
+        ],
+        "archetypeLimbPresets": {}
+      },
+      "secondaryPhysicsNodes": {
+        "pectorals": [
+          "lPectoral",
+          "rPectoral"
+        ],
+        "breathingBones": [
+          "chest",
+          "abdomen2"
+        ],
+        "breathingMorphs": [
+          "CTRLBreathing",
+          "PBMChestExpand",
+          "Breathing_Chest",
+          "Breast_Volume"
+        ],
+        "hairBones": [
+          "hair_*",
+          "Hair_*",
+          "ponytail_*",
+          "bangs_*",
+          "strand_*",
+          "lHair*",
+          "rHair*"
+        ],
+        "clothBones": [
+          "skirt_*",
+          "Skirt_*",
+          "cape_*",
+          "Cape_*",
+          "coat_*",
+          "sleeve_*",
+          "ribbon_*",
+          "cloth_*"
+        ],
+        "jewelryPendulums": [
+          "earring_*",
+          "Earring_*",
+          "pendant_*",
+          "necklace_*",
+          "chain_*",
+          "charm_*",
+          "tassel_*"
+        ]
+      },
+      "poseDrivenJcmRules": [
+        {
+          "ruleId": "thigh_fwd_l",
+          "boneCanonical": "thigh_l",
+          "boneLocal": "lThigh",
+          "axis": "X",
+          "minAngleDeg": 15.0,
+          "maxAngleDeg": 115.0,
+          "morphNamesByTarget": {
+            "Genesis8": [
+              "pJCMThighFwd_115_L",
+              "pJCMThighFwd_57_L"
+            ],
+            "Genesis9": [
+              "body_bs_ThighFwd_115_L",
+              "pJCMThighFwd_115_L"
+            ],
+            "Genesis3": [
+              "pJCMThighFwd_115_L",
+              "pJCMThighFwd_57_L"
+            ],
+            "Canonical": [
+              "JCM_ThighFwd_L",
+              "Fix_HipBend_L"
+            ]
+          },
+          "includeClothingMeshes": true,
+          "clothMorphPatterns": [
+            "*ThighFwd*L*",
+            "*HipFold*L*",
+            "Fix_*Thigh*L*"
+          ]
+        },
+        {
+          "ruleId": "thigh_fwd_r",
+          "boneCanonical": "thigh_r",
+          "boneLocal": "rThigh",
+          "axis": "X",
+          "minAngleDeg": 15.0,
+          "maxAngleDeg": 115.0,
+          "morphNamesByTarget": {
+            "Genesis8": [
+              "pJCMThighFwd_115_R",
+              "pJCMThighFwd_57_R"
+            ],
+            "Genesis9": [
+              "body_bs_ThighFwd_115_R",
+              "pJCMThighFwd_115_R"
+            ],
+            "Genesis3": [
+              "pJCMThighFwd_115_R",
+              "pJCMThighFwd_57_R"
+            ],
+            "Canonical": [
+              "JCM_ThighFwd_R",
+              "Fix_HipBend_R"
+            ]
+          },
+          "includeClothingMeshes": true,
+          "clothMorphPatterns": [
+            "*ThighFwd*R*",
+            "*HipFold*R*",
+            "Fix_*Thigh*R*"
+          ]
+        },
+        {
+          "ruleId": "knee_bend_l",
+          "boneCanonical": "calf_l",
+          "boneLocal": "lShin",
+          "axis": "X",
+          "minAngleDeg": 20.0,
+          "maxAngleDeg": 155.0,
+          "morphNamesByTarget": {
+            "Genesis8": [
+              "pJCMShinBend_155_L",
+              "pJCMShinBend_90_L"
+            ],
+            "Genesis9": [
+              "body_bs_ShinBend_155_L",
+              "pJCMShinBend_155_L"
+            ],
+            "Genesis3": [
+              "pJCMShinBend_155_L",
+              "pJCMShinBend_90_L"
+            ],
+            "Canonical": [
+              "JCM_KneeBend_L",
+              "Fix_KneeBend_L"
+            ]
+          },
+          "includeClothingMeshes": true,
+          "clothMorphPatterns": [
+            "*ShinBend*L*",
+            "*KneeFold*L*",
+            "Fix_*Knee*L*"
+          ]
+        },
+        {
+          "ruleId": "knee_bend_r",
+          "boneCanonical": "calf_r",
+          "boneLocal": "rShin",
+          "axis": "X",
+          "minAngleDeg": 20.0,
+          "maxAngleDeg": 155.0,
+          "morphNamesByTarget": {
+            "Genesis8": [
+              "pJCMShinBend_155_R",
+              "pJCMShinBend_90_R"
+            ],
+            "Genesis9": [
+              "body_bs_ShinBend_155_R",
+              "pJCMShinBend_155_R"
+            ],
+            "Genesis3": [
+              "pJCMShinBend_155_R",
+              "pJCMShinBend_90_R"
+            ],
+            "Canonical": [
+              "JCM_KneeBend_R",
+              "Fix_KneeBend_R"
+            ]
+          },
+          "includeClothingMeshes": true,
+          "clothMorphPatterns": [
+            "*ShinBend*R*",
+            "*KneeFold*R*",
+            "Fix_*Knee*R*"
+          ]
+        },
+        {
+          "ruleId": "shoulder_down_l",
+          "boneCanonical": "upperarm_l",
+          "boneLocal": "lShldr",
+          "axis": "Z",
+          "minAngleDeg": 10.0,
+          "maxAngleDeg": 55.0,
+          "morphNamesByTarget": {
+            "Genesis8": [
+              "pJCMShldrDown_40_L",
+              "pJCMShldrFront_L"
+            ],
+            "Genesis9": [
+              "body_bs_UpperArmDown_L",
+              "pJCMShldrDown_40_L"
+            ],
+            "Genesis3": [
+              "pJCMShldrDown_40_L"
+            ],
+            "Canonical": [
+              "JCM_ShoulderDown_L",
+              "Fix_ArmpitFold_L"
+            ]
+          },
+          "includeClothingMeshes": true,
+          "clothMorphPatterns": [
+            "*ShldrDown*L*",
+            "*Armpit*L*",
+            "Fix_*Sleeve*L*"
+          ]
+        },
+        {
+          "ruleId": "shoulder_down_r",
+          "boneCanonical": "upperarm_r",
+          "boneLocal": "rShldr",
+          "axis": "Z",
+          "minAngleDeg": 10.0,
+          "maxAngleDeg": 55.0,
+          "morphNamesByTarget": {
+            "Genesis8": [
+              "pJCMShldrDown_40_R",
+              "pJCMShldrFront_R"
+            ],
+            "Genesis9": [
+              "body_bs_UpperArmDown_R",
+              "pJCMShldrDown_40_R"
+            ],
+            "Genesis3": [
+              "pJCMShldrDown_40_R"
+            ],
+            "Canonical": [
+              "JCM_ShoulderDown_R",
+              "Fix_ArmpitFold_R"
+            ]
+          },
+          "includeClothingMeshes": true,
+          "clothMorphPatterns": [
+            "*ShldrDown*R*",
+            "*Armpit*R*",
+            "Fix_*Sleeve*R*"
+          ]
+        },
+        {
+          "ruleId": "elbow_bend_l",
+          "boneCanonical": "lowerarm_l",
+          "boneLocal": "lForeArm",
+          "axis": "Y",
+          "minAngleDeg": 20.0,
+          "maxAngleDeg": 135.0,
+          "morphNamesByTarget": {
+            "Genesis8": [
+              "pJCMForeArmFwd_135_L",
+              "pJCMForeArmFwd_75_L"
+            ],
+            "Genesis9": [
+              "body_bs_ForearmBend_135_L",
+              "pJCMForeArmFwd_135_L"
+            ],
+            "Genesis3": [
+              "pJCMForeArmFwd_135_L"
+            ],
+            "Canonical": [
+              "JCM_ElbowBend_L",
+              "Fix_ElbowFold_L"
+            ]
+          },
+          "includeClothingMeshes": true,
+          "clothMorphPatterns": [
+            "*ForeArmFwd*L*",
+            "*ElbowFold*L*",
+            "Fix_*Elbow*L*"
+          ]
+        },
+        {
+          "ruleId": "elbow_bend_r",
+          "boneCanonical": "lowerarm_r",
+          "boneLocal": "rForeArm",
+          "axis": "Y",
+          "minAngleDeg": 20.0,
+          "maxAngleDeg": 135.0,
+          "morphNamesByTarget": {
+            "Genesis8": [
+              "pJCMForeArmFwd_135_R",
+              "pJCMForeArmFwd_75_R"
+            ],
+            "Genesis9": [
+              "body_bs_ForearmBend_135_R",
+              "pJCMForeArmFwd_135_R"
+            ],
+            "Genesis3": [
+              "pJCMForeArmFwd_135_R"
+            ],
+            "Canonical": [
+              "JCM_ElbowBend_R",
+              "Fix_ElbowFold_R"
+            ]
+          },
+          "includeClothingMeshes": true,
+          "clothMorphPatterns": [
+            "*ForeArmFwd*R*",
+            "*ElbowFold*R*",
+            "Fix_*Elbow*R*"
+          ]
+        },
+        {
+          "ruleId": "abdomen_fwd",
+          "boneCanonical": "spine_01",
+          "boneLocal": "abdomen",
+          "axis": "X",
+          "minAngleDeg": 10.0,
+          "maxAngleDeg": 45.0,
+          "morphNamesByTarget": {
+            "Genesis8": [
+              "pJCMAbdomenFwd_35",
+              "pJCMAbdomenLowerFwd_Navel"
+            ],
+            "Genesis9": [
+              "body_bs_Spine1Fwd_35",
+              "pJCMAbdomenFwd_35"
+            ],
+            "Genesis3": [
+              "pJCMAbdomenFwd_35"
+            ],
+            "Canonical": [
+              "JCM_AbdomenFwd",
+              "Fix_WaistCrease"
+            ]
+          },
+          "includeClothingMeshes": true,
+          "clothMorphPatterns": [
+            "*AbdomenFwd*",
+            "*WaistFold*",
+            "*WaistCrease*",
+            "Fix_*Torso*"
+          ]
+        }
+      ]
     },
     "Genesis1Male": {
       "skeletonKey": "Genesis1Male",
@@ -7844,7 +8214,377 @@
           "interaction_foot_r_source": "rFoot"
         },
         "unmappedPolicy": "merge_to_nearest_mapped_parent"
-      }
+      },
+      "kinematicChains": {
+        "spineChain": [
+          "hip",
+          "abdomen",
+          "abdomen2",
+          "chest",
+          "neck",
+          "head"
+        ],
+        "ikLimbs": {
+          "left_leg": {
+            "root": "lThigh",
+            "mid": "lShin",
+            "effector": "lFoot",
+            "poleAxisHint": "+Z"
+          },
+          "right_leg": {
+            "root": "rThigh",
+            "mid": "rShin",
+            "effector": "rFoot",
+            "poleAxisHint": "+Z"
+          }
+        },
+        "wingChains": [
+          "lWing*",
+          "rWing*",
+          "wing_*",
+          "Wing_*"
+        ],
+        "tailChains": [
+          "tail_*",
+          "Tail_*",
+          "tailSeg*",
+          "tentacle_*",
+          "Tentacle_*",
+          "naga_*",
+          "Naga_*"
+        ],
+        "archetypeLimbPresets": {}
+      },
+      "secondaryPhysicsNodes": {
+        "pectorals": [
+          "lPectoral",
+          "rPectoral"
+        ],
+        "breathingBones": [
+          "chest",
+          "abdomen2"
+        ],
+        "breathingMorphs": [
+          "CTRLBreathing",
+          "PBMChestExpand",
+          "Breathing_Chest",
+          "Breast_Volume"
+        ],
+        "hairBones": [
+          "hair_*",
+          "Hair_*",
+          "ponytail_*",
+          "bangs_*",
+          "strand_*",
+          "lHair*",
+          "rHair*"
+        ],
+        "clothBones": [
+          "skirt_*",
+          "Skirt_*",
+          "cape_*",
+          "Cape_*",
+          "coat_*",
+          "sleeve_*",
+          "ribbon_*",
+          "cloth_*"
+        ],
+        "jewelryPendulums": [
+          "earring_*",
+          "Earring_*",
+          "pendant_*",
+          "necklace_*",
+          "chain_*",
+          "charm_*",
+          "tassel_*"
+        ]
+      },
+      "poseDrivenJcmRules": [
+        {
+          "ruleId": "thigh_fwd_l",
+          "boneCanonical": "thigh_l",
+          "boneLocal": "lThigh",
+          "axis": "X",
+          "minAngleDeg": 15.0,
+          "maxAngleDeg": 115.0,
+          "morphNamesByTarget": {
+            "Genesis8": [
+              "pJCMThighFwd_115_L",
+              "pJCMThighFwd_57_L"
+            ],
+            "Genesis9": [
+              "body_bs_ThighFwd_115_L",
+              "pJCMThighFwd_115_L"
+            ],
+            "Genesis3": [
+              "pJCMThighFwd_115_L",
+              "pJCMThighFwd_57_L"
+            ],
+            "Canonical": [
+              "JCM_ThighFwd_L",
+              "Fix_HipBend_L"
+            ]
+          },
+          "includeClothingMeshes": true,
+          "clothMorphPatterns": [
+            "*ThighFwd*L*",
+            "*HipFold*L*",
+            "Fix_*Thigh*L*"
+          ]
+        },
+        {
+          "ruleId": "thigh_fwd_r",
+          "boneCanonical": "thigh_r",
+          "boneLocal": "rThigh",
+          "axis": "X",
+          "minAngleDeg": 15.0,
+          "maxAngleDeg": 115.0,
+          "morphNamesByTarget": {
+            "Genesis8": [
+              "pJCMThighFwd_115_R",
+              "pJCMThighFwd_57_R"
+            ],
+            "Genesis9": [
+              "body_bs_ThighFwd_115_R",
+              "pJCMThighFwd_115_R"
+            ],
+            "Genesis3": [
+              "pJCMThighFwd_115_R",
+              "pJCMThighFwd_57_R"
+            ],
+            "Canonical": [
+              "JCM_ThighFwd_R",
+              "Fix_HipBend_R"
+            ]
+          },
+          "includeClothingMeshes": true,
+          "clothMorphPatterns": [
+            "*ThighFwd*R*",
+            "*HipFold*R*",
+            "Fix_*Thigh*R*"
+          ]
+        },
+        {
+          "ruleId": "knee_bend_l",
+          "boneCanonical": "calf_l",
+          "boneLocal": "lShin",
+          "axis": "X",
+          "minAngleDeg": 20.0,
+          "maxAngleDeg": 155.0,
+          "morphNamesByTarget": {
+            "Genesis8": [
+              "pJCMShinBend_155_L",
+              "pJCMShinBend_90_L"
+            ],
+            "Genesis9": [
+              "body_bs_ShinBend_155_L",
+              "pJCMShinBend_155_L"
+            ],
+            "Genesis3": [
+              "pJCMShinBend_155_L",
+              "pJCMShinBend_90_L"
+            ],
+            "Canonical": [
+              "JCM_KneeBend_L",
+              "Fix_KneeBend_L"
+            ]
+          },
+          "includeClothingMeshes": true,
+          "clothMorphPatterns": [
+            "*ShinBend*L*",
+            "*KneeFold*L*",
+            "Fix_*Knee*L*"
+          ]
+        },
+        {
+          "ruleId": "knee_bend_r",
+          "boneCanonical": "calf_r",
+          "boneLocal": "rShin",
+          "axis": "X",
+          "minAngleDeg": 20.0,
+          "maxAngleDeg": 155.0,
+          "morphNamesByTarget": {
+            "Genesis8": [
+              "pJCMShinBend_155_R",
+              "pJCMShinBend_90_R"
+            ],
+            "Genesis9": [
+              "body_bs_ShinBend_155_R",
+              "pJCMShinBend_155_R"
+            ],
+            "Genesis3": [
+              "pJCMShinBend_155_R",
+              "pJCMShinBend_90_R"
+            ],
+            "Canonical": [
+              "JCM_KneeBend_R",
+              "Fix_KneeBend_R"
+            ]
+          },
+          "includeClothingMeshes": true,
+          "clothMorphPatterns": [
+            "*ShinBend*R*",
+            "*KneeFold*R*",
+            "Fix_*Knee*R*"
+          ]
+        },
+        {
+          "ruleId": "shoulder_down_l",
+          "boneCanonical": "upperarm_l",
+          "boneLocal": "lShldr",
+          "axis": "Z",
+          "minAngleDeg": 10.0,
+          "maxAngleDeg": 55.0,
+          "morphNamesByTarget": {
+            "Genesis8": [
+              "pJCMShldrDown_40_L",
+              "pJCMShldrFront_L"
+            ],
+            "Genesis9": [
+              "body_bs_UpperArmDown_L",
+              "pJCMShldrDown_40_L"
+            ],
+            "Genesis3": [
+              "pJCMShldrDown_40_L"
+            ],
+            "Canonical": [
+              "JCM_ShoulderDown_L",
+              "Fix_ArmpitFold_L"
+            ]
+          },
+          "includeClothingMeshes": true,
+          "clothMorphPatterns": [
+            "*ShldrDown*L*",
+            "*Armpit*L*",
+            "Fix_*Sleeve*L*"
+          ]
+        },
+        {
+          "ruleId": "shoulder_down_r",
+          "boneCanonical": "upperarm_r",
+          "boneLocal": "rShldr",
+          "axis": "Z",
+          "minAngleDeg": 10.0,
+          "maxAngleDeg": 55.0,
+          "morphNamesByTarget": {
+            "Genesis8": [
+              "pJCMShldrDown_40_R",
+              "pJCMShldrFront_R"
+            ],
+            "Genesis9": [
+              "body_bs_UpperArmDown_R",
+              "pJCMShldrDown_40_R"
+            ],
+            "Genesis3": [
+              "pJCMShldrDown_40_R"
+            ],
+            "Canonical": [
+              "JCM_ShoulderDown_R",
+              "Fix_ArmpitFold_R"
+            ]
+          },
+          "includeClothingMeshes": true,
+          "clothMorphPatterns": [
+            "*ShldrDown*R*",
+            "*Armpit*R*",
+            "Fix_*Sleeve*R*"
+          ]
+        },
+        {
+          "ruleId": "elbow_bend_l",
+          "boneCanonical": "lowerarm_l",
+          "boneLocal": "lForeArm",
+          "axis": "Y",
+          "minAngleDeg": 20.0,
+          "maxAngleDeg": 135.0,
+          "morphNamesByTarget": {
+            "Genesis8": [
+              "pJCMForeArmFwd_135_L",
+              "pJCMForeArmFwd_75_L"
+            ],
+            "Genesis9": [
+              "body_bs_ForearmBend_135_L",
+              "pJCMForeArmFwd_135_L"
+            ],
+            "Genesis3": [
+              "pJCMForeArmFwd_135_L"
+            ],
+            "Canonical": [
+              "JCM_ElbowBend_L",
+              "Fix_ElbowFold_L"
+            ]
+          },
+          "includeClothingMeshes": true,
+          "clothMorphPatterns": [
+            "*ForeArmFwd*L*",
+            "*ElbowFold*L*",
+            "Fix_*Elbow*L*"
+          ]
+        },
+        {
+          "ruleId": "elbow_bend_r",
+          "boneCanonical": "lowerarm_r",
+          "boneLocal": "rForeArm",
+          "axis": "Y",
+          "minAngleDeg": 20.0,
+          "maxAngleDeg": 135.0,
+          "morphNamesByTarget": {
+            "Genesis8": [
+              "pJCMForeArmFwd_135_R",
+              "pJCMForeArmFwd_75_R"
+            ],
+            "Genesis9": [
+              "body_bs_ForearmBend_135_R",
+              "pJCMForeArmFwd_135_R"
+            ],
+            "Genesis3": [
+              "pJCMForeArmFwd_135_R"
+            ],
+            "Canonical": [
+              "JCM_ElbowBend_R",
+              "Fix_ElbowFold_R"
+            ]
+          },
+          "includeClothingMeshes": true,
+          "clothMorphPatterns": [
+            "*ForeArmFwd*R*",
+            "*ElbowFold*R*",
+            "Fix_*Elbow*R*"
+          ]
+        },
+        {
+          "ruleId": "abdomen_fwd",
+          "boneCanonical": "spine_01",
+          "boneLocal": "abdomen",
+          "axis": "X",
+          "minAngleDeg": 10.0,
+          "maxAngleDeg": 45.0,
+          "morphNamesByTarget": {
+            "Genesis8": [
+              "pJCMAbdomenFwd_35",
+              "pJCMAbdomenLowerFwd_Navel"
+            ],
+            "Genesis9": [
+              "body_bs_Spine1Fwd_35",
+              "pJCMAbdomenFwd_35"
+            ],
+            "Genesis3": [
+              "pJCMAbdomenFwd_35"
+            ],
+            "Canonical": [
+              "JCM_AbdomenFwd",
+              "Fix_WaistCrease"
+            ]
+          },
+          "includeClothingMeshes": true,
+          "clothMorphPatterns": [
+            "*AbdomenFwd*",
+            "*WaistFold*",
+            "*WaistCrease*",
+            "Fix_*Torso*"
+          ]
+        }
+      ]
     },
     "Genesis2Female": {
       "skeletonKey": "Genesis2Female",
@@ -10337,7 +11077,377 @@
           "interaction_foot_r_source": "rFoot"
         },
         "unmappedPolicy": "merge_to_nearest_mapped_parent"
-      }
+      },
+      "kinematicChains": {
+        "spineChain": [
+          "hip",
+          "abdomen",
+          "abdomen2",
+          "chest",
+          "neck",
+          "head"
+        ],
+        "ikLimbs": {
+          "left_leg": {
+            "root": "lThigh",
+            "mid": "lShin",
+            "effector": "lFoot",
+            "poleAxisHint": "+Z"
+          },
+          "right_leg": {
+            "root": "rThigh",
+            "mid": "rShin",
+            "effector": "rFoot",
+            "poleAxisHint": "+Z"
+          }
+        },
+        "wingChains": [
+          "lWing*",
+          "rWing*",
+          "wing_*",
+          "Wing_*"
+        ],
+        "tailChains": [
+          "tail_*",
+          "Tail_*",
+          "tailSeg*",
+          "tentacle_*",
+          "Tentacle_*",
+          "naga_*",
+          "Naga_*"
+        ],
+        "archetypeLimbPresets": {}
+      },
+      "secondaryPhysicsNodes": {
+        "pectorals": [
+          "lPectoral",
+          "rPectoral"
+        ],
+        "breathingBones": [
+          "chest",
+          "abdomen2"
+        ],
+        "breathingMorphs": [
+          "CTRLBreathing",
+          "PBMChestExpand",
+          "Breathing_Chest",
+          "Breast_Volume"
+        ],
+        "hairBones": [
+          "hair_*",
+          "Hair_*",
+          "ponytail_*",
+          "bangs_*",
+          "strand_*",
+          "lHair*",
+          "rHair*"
+        ],
+        "clothBones": [
+          "skirt_*",
+          "Skirt_*",
+          "cape_*",
+          "Cape_*",
+          "coat_*",
+          "sleeve_*",
+          "ribbon_*",
+          "cloth_*"
+        ],
+        "jewelryPendulums": [
+          "earring_*",
+          "Earring_*",
+          "pendant_*",
+          "necklace_*",
+          "chain_*",
+          "charm_*",
+          "tassel_*"
+        ]
+      },
+      "poseDrivenJcmRules": [
+        {
+          "ruleId": "thigh_fwd_l",
+          "boneCanonical": "thigh_l",
+          "boneLocal": "lThigh",
+          "axis": "X",
+          "minAngleDeg": 15.0,
+          "maxAngleDeg": 115.0,
+          "morphNamesByTarget": {
+            "Genesis8": [
+              "pJCMThighFwd_115_L",
+              "pJCMThighFwd_57_L"
+            ],
+            "Genesis9": [
+              "body_bs_ThighFwd_115_L",
+              "pJCMThighFwd_115_L"
+            ],
+            "Genesis3": [
+              "pJCMThighFwd_115_L",
+              "pJCMThighFwd_57_L"
+            ],
+            "Canonical": [
+              "JCM_ThighFwd_L",
+              "Fix_HipBend_L"
+            ]
+          },
+          "includeClothingMeshes": true,
+          "clothMorphPatterns": [
+            "*ThighFwd*L*",
+            "*HipFold*L*",
+            "Fix_*Thigh*L*"
+          ]
+        },
+        {
+          "ruleId": "thigh_fwd_r",
+          "boneCanonical": "thigh_r",
+          "boneLocal": "rThigh",
+          "axis": "X",
+          "minAngleDeg": 15.0,
+          "maxAngleDeg": 115.0,
+          "morphNamesByTarget": {
+            "Genesis8": [
+              "pJCMThighFwd_115_R",
+              "pJCMThighFwd_57_R"
+            ],
+            "Genesis9": [
+              "body_bs_ThighFwd_115_R",
+              "pJCMThighFwd_115_R"
+            ],
+            "Genesis3": [
+              "pJCMThighFwd_115_R",
+              "pJCMThighFwd_57_R"
+            ],
+            "Canonical": [
+              "JCM_ThighFwd_R",
+              "Fix_HipBend_R"
+            ]
+          },
+          "includeClothingMeshes": true,
+          "clothMorphPatterns": [
+            "*ThighFwd*R*",
+            "*HipFold*R*",
+            "Fix_*Thigh*R*"
+          ]
+        },
+        {
+          "ruleId": "knee_bend_l",
+          "boneCanonical": "calf_l",
+          "boneLocal": "lShin",
+          "axis": "X",
+          "minAngleDeg": 20.0,
+          "maxAngleDeg": 155.0,
+          "morphNamesByTarget": {
+            "Genesis8": [
+              "pJCMShinBend_155_L",
+              "pJCMShinBend_90_L"
+            ],
+            "Genesis9": [
+              "body_bs_ShinBend_155_L",
+              "pJCMShinBend_155_L"
+            ],
+            "Genesis3": [
+              "pJCMShinBend_155_L",
+              "pJCMShinBend_90_L"
+            ],
+            "Canonical": [
+              "JCM_KneeBend_L",
+              "Fix_KneeBend_L"
+            ]
+          },
+          "includeClothingMeshes": true,
+          "clothMorphPatterns": [
+            "*ShinBend*L*",
+            "*KneeFold*L*",
+            "Fix_*Knee*L*"
+          ]
+        },
+        {
+          "ruleId": "knee_bend_r",
+          "boneCanonical": "calf_r",
+          "boneLocal": "rShin",
+          "axis": "X",
+          "minAngleDeg": 20.0,
+          "maxAngleDeg": 155.0,
+          "morphNamesByTarget": {
+            "Genesis8": [
+              "pJCMShinBend_155_R",
+              "pJCMShinBend_90_R"
+            ],
+            "Genesis9": [
+              "body_bs_ShinBend_155_R",
+              "pJCMShinBend_155_R"
+            ],
+            "Genesis3": [
+              "pJCMShinBend_155_R",
+              "pJCMShinBend_90_R"
+            ],
+            "Canonical": [
+              "JCM_KneeBend_R",
+              "Fix_KneeBend_R"
+            ]
+          },
+          "includeClothingMeshes": true,
+          "clothMorphPatterns": [
+            "*ShinBend*R*",
+            "*KneeFold*R*",
+            "Fix_*Knee*R*"
+          ]
+        },
+        {
+          "ruleId": "shoulder_down_l",
+          "boneCanonical": "upperarm_l",
+          "boneLocal": "lShldr",
+          "axis": "Z",
+          "minAngleDeg": 10.0,
+          "maxAngleDeg": 55.0,
+          "morphNamesByTarget": {
+            "Genesis8": [
+              "pJCMShldrDown_40_L",
+              "pJCMShldrFront_L"
+            ],
+            "Genesis9": [
+              "body_bs_UpperArmDown_L",
+              "pJCMShldrDown_40_L"
+            ],
+            "Genesis3": [
+              "pJCMShldrDown_40_L"
+            ],
+            "Canonical": [
+              "JCM_ShoulderDown_L",
+              "Fix_ArmpitFold_L"
+            ]
+          },
+          "includeClothingMeshes": true,
+          "clothMorphPatterns": [
+            "*ShldrDown*L*",
+            "*Armpit*L*",
+            "Fix_*Sleeve*L*"
+          ]
+        },
+        {
+          "ruleId": "shoulder_down_r",
+          "boneCanonical": "upperarm_r",
+          "boneLocal": "rShldr",
+          "axis": "Z",
+          "minAngleDeg": 10.0,
+          "maxAngleDeg": 55.0,
+          "morphNamesByTarget": {
+            "Genesis8": [
+              "pJCMShldrDown_40_R",
+              "pJCMShldrFront_R"
+            ],
+            "Genesis9": [
+              "body_bs_UpperArmDown_R",
+              "pJCMShldrDown_40_R"
+            ],
+            "Genesis3": [
+              "pJCMShldrDown_40_R"
+            ],
+            "Canonical": [
+              "JCM_ShoulderDown_R",
+              "Fix_ArmpitFold_R"
+            ]
+          },
+          "includeClothingMeshes": true,
+          "clothMorphPatterns": [
+            "*ShldrDown*R*",
+            "*Armpit*R*",
+            "Fix_*Sleeve*R*"
+          ]
+        },
+        {
+          "ruleId": "elbow_bend_l",
+          "boneCanonical": "lowerarm_l",
+          "boneLocal": "lForeArm",
+          "axis": "Y",
+          "minAngleDeg": 20.0,
+          "maxAngleDeg": 135.0,
+          "morphNamesByTarget": {
+            "Genesis8": [
+              "pJCMForeArmFwd_135_L",
+              "pJCMForeArmFwd_75_L"
+            ],
+            "Genesis9": [
+              "body_bs_ForearmBend_135_L",
+              "pJCMForeArmFwd_135_L"
+            ],
+            "Genesis3": [
+              "pJCMForeArmFwd_135_L"
+            ],
+            "Canonical": [
+              "JCM_ElbowBend_L",
+              "Fix_ElbowFold_L"
+            ]
+          },
+          "includeClothingMeshes": true,
+          "clothMorphPatterns": [
+            "*ForeArmFwd*L*",
+            "*ElbowFold*L*",
+            "Fix_*Elbow*L*"
+          ]
+        },
+        {
+          "ruleId": "elbow_bend_r",
+          "boneCanonical": "lowerarm_r",
+          "boneLocal": "rForeArm",
+          "axis": "Y",
+          "minAngleDeg": 20.0,
+          "maxAngleDeg": 135.0,
+          "morphNamesByTarget": {
+            "Genesis8": [
+              "pJCMForeArmFwd_135_R",
+              "pJCMForeArmFwd_75_R"
+            ],
+            "Genesis9": [
+              "body_bs_ForearmBend_135_R",
+              "pJCMForeArmFwd_135_R"
+            ],
+            "Genesis3": [
+              "pJCMForeArmFwd_135_R"
+            ],
+            "Canonical": [
+              "JCM_ElbowBend_R",
+              "Fix_ElbowFold_R"
+            ]
+          },
+          "includeClothingMeshes": true,
+          "clothMorphPatterns": [
+            "*ForeArmFwd*R*",
+            "*ElbowFold*R*",
+            "Fix_*Elbow*R*"
+          ]
+        },
+        {
+          "ruleId": "abdomen_fwd",
+          "boneCanonical": "spine_01",
+          "boneLocal": "abdomen",
+          "axis": "X",
+          "minAngleDeg": 10.0,
+          "maxAngleDeg": 45.0,
+          "morphNamesByTarget": {
+            "Genesis8": [
+              "pJCMAbdomenFwd_35",
+              "pJCMAbdomenLowerFwd_Navel"
+            ],
+            "Genesis9": [
+              "body_bs_Spine1Fwd_35",
+              "pJCMAbdomenFwd_35"
+            ],
+            "Genesis3": [
+              "pJCMAbdomenFwd_35"
+            ],
+            "Canonical": [
+              "JCM_AbdomenFwd",
+              "Fix_WaistCrease"
+            ]
+          },
+          "includeClothingMeshes": true,
+          "clothMorphPatterns": [
+            "*AbdomenFwd*",
+            "*WaistFold*",
+            "*WaistCrease*",
+            "Fix_*Torso*"
+          ]
+        }
+      ]
     },
     "Genesis2Male": {
       "skeletonKey": "Genesis2Male",
@@ -12830,7 +13940,377 @@
           "interaction_foot_r_source": "rFoot"
         },
         "unmappedPolicy": "merge_to_nearest_mapped_parent"
-      }
+      },
+      "kinematicChains": {
+        "spineChain": [
+          "hip",
+          "abdomen",
+          "abdomen2",
+          "chest",
+          "neck",
+          "head"
+        ],
+        "ikLimbs": {
+          "left_leg": {
+            "root": "lThigh",
+            "mid": "lShin",
+            "effector": "lFoot",
+            "poleAxisHint": "+Z"
+          },
+          "right_leg": {
+            "root": "rThigh",
+            "mid": "rShin",
+            "effector": "rFoot",
+            "poleAxisHint": "+Z"
+          }
+        },
+        "wingChains": [
+          "lWing*",
+          "rWing*",
+          "wing_*",
+          "Wing_*"
+        ],
+        "tailChains": [
+          "tail_*",
+          "Tail_*",
+          "tailSeg*",
+          "tentacle_*",
+          "Tentacle_*",
+          "naga_*",
+          "Naga_*"
+        ],
+        "archetypeLimbPresets": {}
+      },
+      "secondaryPhysicsNodes": {
+        "pectorals": [
+          "lPectoral",
+          "rPectoral"
+        ],
+        "breathingBones": [
+          "chest",
+          "abdomen2"
+        ],
+        "breathingMorphs": [
+          "CTRLBreathing",
+          "PBMChestExpand",
+          "Breathing_Chest",
+          "Breast_Volume"
+        ],
+        "hairBones": [
+          "hair_*",
+          "Hair_*",
+          "ponytail_*",
+          "bangs_*",
+          "strand_*",
+          "lHair*",
+          "rHair*"
+        ],
+        "clothBones": [
+          "skirt_*",
+          "Skirt_*",
+          "cape_*",
+          "Cape_*",
+          "coat_*",
+          "sleeve_*",
+          "ribbon_*",
+          "cloth_*"
+        ],
+        "jewelryPendulums": [
+          "earring_*",
+          "Earring_*",
+          "pendant_*",
+          "necklace_*",
+          "chain_*",
+          "charm_*",
+          "tassel_*"
+        ]
+      },
+      "poseDrivenJcmRules": [
+        {
+          "ruleId": "thigh_fwd_l",
+          "boneCanonical": "thigh_l",
+          "boneLocal": "lThigh",
+          "axis": "X",
+          "minAngleDeg": 15.0,
+          "maxAngleDeg": 115.0,
+          "morphNamesByTarget": {
+            "Genesis8": [
+              "pJCMThighFwd_115_L",
+              "pJCMThighFwd_57_L"
+            ],
+            "Genesis9": [
+              "body_bs_ThighFwd_115_L",
+              "pJCMThighFwd_115_L"
+            ],
+            "Genesis3": [
+              "pJCMThighFwd_115_L",
+              "pJCMThighFwd_57_L"
+            ],
+            "Canonical": [
+              "JCM_ThighFwd_L",
+              "Fix_HipBend_L"
+            ]
+          },
+          "includeClothingMeshes": true,
+          "clothMorphPatterns": [
+            "*ThighFwd*L*",
+            "*HipFold*L*",
+            "Fix_*Thigh*L*"
+          ]
+        },
+        {
+          "ruleId": "thigh_fwd_r",
+          "boneCanonical": "thigh_r",
+          "boneLocal": "rThigh",
+          "axis": "X",
+          "minAngleDeg": 15.0,
+          "maxAngleDeg": 115.0,
+          "morphNamesByTarget": {
+            "Genesis8": [
+              "pJCMThighFwd_115_R",
+              "pJCMThighFwd_57_R"
+            ],
+            "Genesis9": [
+              "body_bs_ThighFwd_115_R",
+              "pJCMThighFwd_115_R"
+            ],
+            "Genesis3": [
+              "pJCMThighFwd_115_R",
+              "pJCMThighFwd_57_R"
+            ],
+            "Canonical": [
+              "JCM_ThighFwd_R",
+              "Fix_HipBend_R"
+            ]
+          },
+          "includeClothingMeshes": true,
+          "clothMorphPatterns": [
+            "*ThighFwd*R*",
+            "*HipFold*R*",
+            "Fix_*Thigh*R*"
+          ]
+        },
+        {
+          "ruleId": "knee_bend_l",
+          "boneCanonical": "calf_l",
+          "boneLocal": "lShin",
+          "axis": "X",
+          "minAngleDeg": 20.0,
+          "maxAngleDeg": 155.0,
+          "morphNamesByTarget": {
+            "Genesis8": [
+              "pJCMShinBend_155_L",
+              "pJCMShinBend_90_L"
+            ],
+            "Genesis9": [
+              "body_bs_ShinBend_155_L",
+              "pJCMShinBend_155_L"
+            ],
+            "Genesis3": [
+              "pJCMShinBend_155_L",
+              "pJCMShinBend_90_L"
+            ],
+            "Canonical": [
+              "JCM_KneeBend_L",
+              "Fix_KneeBend_L"
+            ]
+          },
+          "includeClothingMeshes": true,
+          "clothMorphPatterns": [
+            "*ShinBend*L*",
+            "*KneeFold*L*",
+            "Fix_*Knee*L*"
+          ]
+        },
+        {
+          "ruleId": "knee_bend_r",
+          "boneCanonical": "calf_r",
+          "boneLocal": "rShin",
+          "axis": "X",
+          "minAngleDeg": 20.0,
+          "maxAngleDeg": 155.0,
+          "morphNamesByTarget": {
+            "Genesis8": [
+              "pJCMShinBend_155_R",
+              "pJCMShinBend_90_R"
+            ],
+            "Genesis9": [
+              "body_bs_ShinBend_155_R",
+              "pJCMShinBend_155_R"
+            ],
+            "Genesis3": [
+              "pJCMShinBend_155_R",
+              "pJCMShinBend_90_R"
+            ],
+            "Canonical": [
+              "JCM_KneeBend_R",
+              "Fix_KneeBend_R"
+            ]
+          },
+          "includeClothingMeshes": true,
+          "clothMorphPatterns": [
+            "*ShinBend*R*",
+            "*KneeFold*R*",
+            "Fix_*Knee*R*"
+          ]
+        },
+        {
+          "ruleId": "shoulder_down_l",
+          "boneCanonical": "upperarm_l",
+          "boneLocal": "lShldr",
+          "axis": "Z",
+          "minAngleDeg": 10.0,
+          "maxAngleDeg": 55.0,
+          "morphNamesByTarget": {
+            "Genesis8": [
+              "pJCMShldrDown_40_L",
+              "pJCMShldrFront_L"
+            ],
+            "Genesis9": [
+              "body_bs_UpperArmDown_L",
+              "pJCMShldrDown_40_L"
+            ],
+            "Genesis3": [
+              "pJCMShldrDown_40_L"
+            ],
+            "Canonical": [
+              "JCM_ShoulderDown_L",
+              "Fix_ArmpitFold_L"
+            ]
+          },
+          "includeClothingMeshes": true,
+          "clothMorphPatterns": [
+            "*ShldrDown*L*",
+            "*Armpit*L*",
+            "Fix_*Sleeve*L*"
+          ]
+        },
+        {
+          "ruleId": "shoulder_down_r",
+          "boneCanonical": "upperarm_r",
+          "boneLocal": "rShldr",
+          "axis": "Z",
+          "minAngleDeg": 10.0,
+          "maxAngleDeg": 55.0,
+          "morphNamesByTarget": {
+            "Genesis8": [
+              "pJCMShldrDown_40_R",
+              "pJCMShldrFront_R"
+            ],
+            "Genesis9": [
+              "body_bs_UpperArmDown_R",
+              "pJCMShldrDown_40_R"
+            ],
+            "Genesis3": [
+              "pJCMShldrDown_40_R"
+            ],
+            "Canonical": [
+              "JCM_ShoulderDown_R",
+              "Fix_ArmpitFold_R"
+            ]
+          },
+          "includeClothingMeshes": true,
+          "clothMorphPatterns": [
+            "*ShldrDown*R*",
+            "*Armpit*R*",
+            "Fix_*Sleeve*R*"
+          ]
+        },
+        {
+          "ruleId": "elbow_bend_l",
+          "boneCanonical": "lowerarm_l",
+          "boneLocal": "lForeArm",
+          "axis": "Y",
+          "minAngleDeg": 20.0,
+          "maxAngleDeg": 135.0,
+          "morphNamesByTarget": {
+            "Genesis8": [
+              "pJCMForeArmFwd_135_L",
+              "pJCMForeArmFwd_75_L"
+            ],
+            "Genesis9": [
+              "body_bs_ForearmBend_135_L",
+              "pJCMForeArmFwd_135_L"
+            ],
+            "Genesis3": [
+              "pJCMForeArmFwd_135_L"
+            ],
+            "Canonical": [
+              "JCM_ElbowBend_L",
+              "Fix_ElbowFold_L"
+            ]
+          },
+          "includeClothingMeshes": true,
+          "clothMorphPatterns": [
+            "*ForeArmFwd*L*",
+            "*ElbowFold*L*",
+            "Fix_*Elbow*L*"
+          ]
+        },
+        {
+          "ruleId": "elbow_bend_r",
+          "boneCanonical": "lowerarm_r",
+          "boneLocal": "rForeArm",
+          "axis": "Y",
+          "minAngleDeg": 20.0,
+          "maxAngleDeg": 135.0,
+          "morphNamesByTarget": {
+            "Genesis8": [
+              "pJCMForeArmFwd_135_R",
+              "pJCMForeArmFwd_75_R"
+            ],
+            "Genesis9": [
+              "body_bs_ForearmBend_135_R",
+              "pJCMForeArmFwd_135_R"
+            ],
+            "Genesis3": [
+              "pJCMForeArmFwd_135_R"
+            ],
+            "Canonical": [
+              "JCM_ElbowBend_R",
+              "Fix_ElbowFold_R"
+            ]
+          },
+          "includeClothingMeshes": true,
+          "clothMorphPatterns": [
+            "*ForeArmFwd*R*",
+            "*ElbowFold*R*",
+            "Fix_*Elbow*R*"
+          ]
+        },
+        {
+          "ruleId": "abdomen_fwd",
+          "boneCanonical": "spine_01",
+          "boneLocal": "abdomen",
+          "axis": "X",
+          "minAngleDeg": 10.0,
+          "maxAngleDeg": 45.0,
+          "morphNamesByTarget": {
+            "Genesis8": [
+              "pJCMAbdomenFwd_35",
+              "pJCMAbdomenLowerFwd_Navel"
+            ],
+            "Genesis9": [
+              "body_bs_Spine1Fwd_35",
+              "pJCMAbdomenFwd_35"
+            ],
+            "Genesis3": [
+              "pJCMAbdomenFwd_35"
+            ],
+            "Canonical": [
+              "JCM_AbdomenFwd",
+              "Fix_WaistCrease"
+            ]
+          },
+          "includeClothingMeshes": true,
+          "clothMorphPatterns": [
+            "*AbdomenFwd*",
+            "*WaistFold*",
+            "*WaistCrease*",
+            "Fix_*Torso*"
+          ]
+        }
+      ]
     },
     "Genesis3Female": {
       "skeletonKey": "Genesis3Female",
@@ -15746,7 +17226,379 @@
           "interaction_foot_r_source": "rFoot"
         },
         "unmappedPolicy": "merge_to_nearest_mapped_parent"
-      }
+      },
+      "kinematicChains": {
+        "spineChain": [
+          "hip",
+          "abdomenLower",
+          "abdomenUpper",
+          "chestLower",
+          "chestUpper",
+          "neckLower",
+          "neckUpper",
+          "head"
+        ],
+        "ikLimbs": {
+          "left_leg": {
+            "root": "lThighBend",
+            "mid": "lShin",
+            "effector": "lFoot",
+            "poleAxisHint": "+Z"
+          },
+          "right_leg": {
+            "root": "rThighBend",
+            "mid": "rShin",
+            "effector": "rFoot",
+            "poleAxisHint": "+Z"
+          }
+        },
+        "wingChains": [
+          "lWing*",
+          "rWing*",
+          "wing_*",
+          "Wing_*"
+        ],
+        "tailChains": [
+          "tail_*",
+          "Tail_*",
+          "tailSeg*",
+          "tentacle_*",
+          "Tentacle_*",
+          "naga_*",
+          "Naga_*"
+        ],
+        "archetypeLimbPresets": {}
+      },
+      "secondaryPhysicsNodes": {
+        "pectorals": [
+          "lPectoral",
+          "rPectoral"
+        ],
+        "breathingBones": [
+          "chestLower",
+          "chestUpper"
+        ],
+        "breathingMorphs": [
+          "CTRLBreathing",
+          "PBMChestExpand",
+          "Breathing_Chest",
+          "Breast_Volume"
+        ],
+        "hairBones": [
+          "hair_*",
+          "Hair_*",
+          "ponytail_*",
+          "bangs_*",
+          "strand_*",
+          "lHair*",
+          "rHair*"
+        ],
+        "clothBones": [
+          "skirt_*",
+          "Skirt_*",
+          "cape_*",
+          "Cape_*",
+          "coat_*",
+          "sleeve_*",
+          "ribbon_*",
+          "cloth_*"
+        ],
+        "jewelryPendulums": [
+          "earring_*",
+          "Earring_*",
+          "pendant_*",
+          "necklace_*",
+          "chain_*",
+          "charm_*",
+          "tassel_*"
+        ]
+      },
+      "poseDrivenJcmRules": [
+        {
+          "ruleId": "thigh_fwd_l",
+          "boneCanonical": "thigh_l",
+          "boneLocal": "lThighBend",
+          "axis": "X",
+          "minAngleDeg": 15.0,
+          "maxAngleDeg": 115.0,
+          "morphNamesByTarget": {
+            "Genesis8": [
+              "pJCMThighFwd_115_L",
+              "pJCMThighFwd_57_L"
+            ],
+            "Genesis9": [
+              "body_bs_ThighFwd_115_L",
+              "pJCMThighFwd_115_L"
+            ],
+            "Genesis3": [
+              "pJCMThighFwd_115_L",
+              "pJCMThighFwd_57_L"
+            ],
+            "Canonical": [
+              "JCM_ThighFwd_L",
+              "Fix_HipBend_L"
+            ]
+          },
+          "includeClothingMeshes": true,
+          "clothMorphPatterns": [
+            "*ThighFwd*L*",
+            "*HipFold*L*",
+            "Fix_*Thigh*L*"
+          ]
+        },
+        {
+          "ruleId": "thigh_fwd_r",
+          "boneCanonical": "thigh_r",
+          "boneLocal": "rThighBend",
+          "axis": "X",
+          "minAngleDeg": 15.0,
+          "maxAngleDeg": 115.0,
+          "morphNamesByTarget": {
+            "Genesis8": [
+              "pJCMThighFwd_115_R",
+              "pJCMThighFwd_57_R"
+            ],
+            "Genesis9": [
+              "body_bs_ThighFwd_115_R",
+              "pJCMThighFwd_115_R"
+            ],
+            "Genesis3": [
+              "pJCMThighFwd_115_R",
+              "pJCMThighFwd_57_R"
+            ],
+            "Canonical": [
+              "JCM_ThighFwd_R",
+              "Fix_HipBend_R"
+            ]
+          },
+          "includeClothingMeshes": true,
+          "clothMorphPatterns": [
+            "*ThighFwd*R*",
+            "*HipFold*R*",
+            "Fix_*Thigh*R*"
+          ]
+        },
+        {
+          "ruleId": "knee_bend_l",
+          "boneCanonical": "calf_l",
+          "boneLocal": "lShin",
+          "axis": "X",
+          "minAngleDeg": 20.0,
+          "maxAngleDeg": 155.0,
+          "morphNamesByTarget": {
+            "Genesis8": [
+              "pJCMShinBend_155_L",
+              "pJCMShinBend_90_L"
+            ],
+            "Genesis9": [
+              "body_bs_ShinBend_155_L",
+              "pJCMShinBend_155_L"
+            ],
+            "Genesis3": [
+              "pJCMShinBend_155_L",
+              "pJCMShinBend_90_L"
+            ],
+            "Canonical": [
+              "JCM_KneeBend_L",
+              "Fix_KneeBend_L"
+            ]
+          },
+          "includeClothingMeshes": true,
+          "clothMorphPatterns": [
+            "*ShinBend*L*",
+            "*KneeFold*L*",
+            "Fix_*Knee*L*"
+          ]
+        },
+        {
+          "ruleId": "knee_bend_r",
+          "boneCanonical": "calf_r",
+          "boneLocal": "rShin",
+          "axis": "X",
+          "minAngleDeg": 20.0,
+          "maxAngleDeg": 155.0,
+          "morphNamesByTarget": {
+            "Genesis8": [
+              "pJCMShinBend_155_R",
+              "pJCMShinBend_90_R"
+            ],
+            "Genesis9": [
+              "body_bs_ShinBend_155_R",
+              "pJCMShinBend_155_R"
+            ],
+            "Genesis3": [
+              "pJCMShinBend_155_R",
+              "pJCMShinBend_90_R"
+            ],
+            "Canonical": [
+              "JCM_KneeBend_R",
+              "Fix_KneeBend_R"
+            ]
+          },
+          "includeClothingMeshes": true,
+          "clothMorphPatterns": [
+            "*ShinBend*R*",
+            "*KneeFold*R*",
+            "Fix_*Knee*R*"
+          ]
+        },
+        {
+          "ruleId": "shoulder_down_l",
+          "boneCanonical": "upperarm_l",
+          "boneLocal": "lShldrBend",
+          "axis": "Z",
+          "minAngleDeg": 10.0,
+          "maxAngleDeg": 55.0,
+          "morphNamesByTarget": {
+            "Genesis8": [
+              "pJCMShldrDown_40_L",
+              "pJCMShldrFront_L"
+            ],
+            "Genesis9": [
+              "body_bs_UpperArmDown_L",
+              "pJCMShldrDown_40_L"
+            ],
+            "Genesis3": [
+              "pJCMShldrDown_40_L"
+            ],
+            "Canonical": [
+              "JCM_ShoulderDown_L",
+              "Fix_ArmpitFold_L"
+            ]
+          },
+          "includeClothingMeshes": true,
+          "clothMorphPatterns": [
+            "*ShldrDown*L*",
+            "*Armpit*L*",
+            "Fix_*Sleeve*L*"
+          ]
+        },
+        {
+          "ruleId": "shoulder_down_r",
+          "boneCanonical": "upperarm_r",
+          "boneLocal": "rShldrBend",
+          "axis": "Z",
+          "minAngleDeg": 10.0,
+          "maxAngleDeg": 55.0,
+          "morphNamesByTarget": {
+            "Genesis8": [
+              "pJCMShldrDown_40_R",
+              "pJCMShldrFront_R"
+            ],
+            "Genesis9": [
+              "body_bs_UpperArmDown_R",
+              "pJCMShldrDown_40_R"
+            ],
+            "Genesis3": [
+              "pJCMShldrDown_40_R"
+            ],
+            "Canonical": [
+              "JCM_ShoulderDown_R",
+              "Fix_ArmpitFold_R"
+            ]
+          },
+          "includeClothingMeshes": true,
+          "clothMorphPatterns": [
+            "*ShldrDown*R*",
+            "*Armpit*R*",
+            "Fix_*Sleeve*R*"
+          ]
+        },
+        {
+          "ruleId": "elbow_bend_l",
+          "boneCanonical": "lowerarm_l",
+          "boneLocal": "lForearmBend",
+          "axis": "Y",
+          "minAngleDeg": 20.0,
+          "maxAngleDeg": 135.0,
+          "morphNamesByTarget": {
+            "Genesis8": [
+              "pJCMForeArmFwd_135_L",
+              "pJCMForeArmFwd_75_L"
+            ],
+            "Genesis9": [
+              "body_bs_ForearmBend_135_L",
+              "pJCMForeArmFwd_135_L"
+            ],
+            "Genesis3": [
+              "pJCMForeArmFwd_135_L"
+            ],
+            "Canonical": [
+              "JCM_ElbowBend_L",
+              "Fix_ElbowFold_L"
+            ]
+          },
+          "includeClothingMeshes": true,
+          "clothMorphPatterns": [
+            "*ForeArmFwd*L*",
+            "*ElbowFold*L*",
+            "Fix_*Elbow*L*"
+          ]
+        },
+        {
+          "ruleId": "elbow_bend_r",
+          "boneCanonical": "lowerarm_r",
+          "boneLocal": "rForearmBend",
+          "axis": "Y",
+          "minAngleDeg": 20.0,
+          "maxAngleDeg": 135.0,
+          "morphNamesByTarget": {
+            "Genesis8": [
+              "pJCMForeArmFwd_135_R",
+              "pJCMForeArmFwd_75_R"
+            ],
+            "Genesis9": [
+              "body_bs_ForearmBend_135_R",
+              "pJCMForeArmFwd_135_R"
+            ],
+            "Genesis3": [
+              "pJCMForeArmFwd_135_R"
+            ],
+            "Canonical": [
+              "JCM_ElbowBend_R",
+              "Fix_ElbowFold_R"
+            ]
+          },
+          "includeClothingMeshes": true,
+          "clothMorphPatterns": [
+            "*ForeArmFwd*R*",
+            "*ElbowFold*R*",
+            "Fix_*Elbow*R*"
+          ]
+        },
+        {
+          "ruleId": "abdomen_fwd",
+          "boneCanonical": "spine_01",
+          "boneLocal": "abdomenLower",
+          "axis": "X",
+          "minAngleDeg": 10.0,
+          "maxAngleDeg": 45.0,
+          "morphNamesByTarget": {
+            "Genesis8": [
+              "pJCMAbdomenFwd_35",
+              "pJCMAbdomenLowerFwd_Navel"
+            ],
+            "Genesis9": [
+              "body_bs_Spine1Fwd_35",
+              "pJCMAbdomenFwd_35"
+            ],
+            "Genesis3": [
+              "pJCMAbdomenFwd_35"
+            ],
+            "Canonical": [
+              "JCM_AbdomenFwd",
+              "Fix_WaistCrease"
+            ]
+          },
+          "includeClothingMeshes": true,
+          "clothMorphPatterns": [
+            "*AbdomenFwd*",
+            "*WaistFold*",
+            "*WaistCrease*",
+            "Fix_*Torso*"
+          ]
+        }
+      ]
     },
     "Genesis3Male": {
       "skeletonKey": "Genesis3Male",
@@ -18662,7 +20514,379 @@
           "interaction_foot_r_source": "rFoot"
         },
         "unmappedPolicy": "merge_to_nearest_mapped_parent"
-      }
+      },
+      "kinematicChains": {
+        "spineChain": [
+          "hip",
+          "abdomenLower",
+          "abdomenUpper",
+          "chestLower",
+          "chestUpper",
+          "neckLower",
+          "neckUpper",
+          "head"
+        ],
+        "ikLimbs": {
+          "left_leg": {
+            "root": "lThighBend",
+            "mid": "lShin",
+            "effector": "lFoot",
+            "poleAxisHint": "+Z"
+          },
+          "right_leg": {
+            "root": "rThighBend",
+            "mid": "rShin",
+            "effector": "rFoot",
+            "poleAxisHint": "+Z"
+          }
+        },
+        "wingChains": [
+          "lWing*",
+          "rWing*",
+          "wing_*",
+          "Wing_*"
+        ],
+        "tailChains": [
+          "tail_*",
+          "Tail_*",
+          "tailSeg*",
+          "tentacle_*",
+          "Tentacle_*",
+          "naga_*",
+          "Naga_*"
+        ],
+        "archetypeLimbPresets": {}
+      },
+      "secondaryPhysicsNodes": {
+        "pectorals": [
+          "lPectoral",
+          "rPectoral"
+        ],
+        "breathingBones": [
+          "chestLower",
+          "chestUpper"
+        ],
+        "breathingMorphs": [
+          "CTRLBreathing",
+          "PBMChestExpand",
+          "Breathing_Chest",
+          "Breast_Volume"
+        ],
+        "hairBones": [
+          "hair_*",
+          "Hair_*",
+          "ponytail_*",
+          "bangs_*",
+          "strand_*",
+          "lHair*",
+          "rHair*"
+        ],
+        "clothBones": [
+          "skirt_*",
+          "Skirt_*",
+          "cape_*",
+          "Cape_*",
+          "coat_*",
+          "sleeve_*",
+          "ribbon_*",
+          "cloth_*"
+        ],
+        "jewelryPendulums": [
+          "earring_*",
+          "Earring_*",
+          "pendant_*",
+          "necklace_*",
+          "chain_*",
+          "charm_*",
+          "tassel_*"
+        ]
+      },
+      "poseDrivenJcmRules": [
+        {
+          "ruleId": "thigh_fwd_l",
+          "boneCanonical": "thigh_l",
+          "boneLocal": "lThighBend",
+          "axis": "X",
+          "minAngleDeg": 15.0,
+          "maxAngleDeg": 115.0,
+          "morphNamesByTarget": {
+            "Genesis8": [
+              "pJCMThighFwd_115_L",
+              "pJCMThighFwd_57_L"
+            ],
+            "Genesis9": [
+              "body_bs_ThighFwd_115_L",
+              "pJCMThighFwd_115_L"
+            ],
+            "Genesis3": [
+              "pJCMThighFwd_115_L",
+              "pJCMThighFwd_57_L"
+            ],
+            "Canonical": [
+              "JCM_ThighFwd_L",
+              "Fix_HipBend_L"
+            ]
+          },
+          "includeClothingMeshes": true,
+          "clothMorphPatterns": [
+            "*ThighFwd*L*",
+            "*HipFold*L*",
+            "Fix_*Thigh*L*"
+          ]
+        },
+        {
+          "ruleId": "thigh_fwd_r",
+          "boneCanonical": "thigh_r",
+          "boneLocal": "rThighBend",
+          "axis": "X",
+          "minAngleDeg": 15.0,
+          "maxAngleDeg": 115.0,
+          "morphNamesByTarget": {
+            "Genesis8": [
+              "pJCMThighFwd_115_R",
+              "pJCMThighFwd_57_R"
+            ],
+            "Genesis9": [
+              "body_bs_ThighFwd_115_R",
+              "pJCMThighFwd_115_R"
+            ],
+            "Genesis3": [
+              "pJCMThighFwd_115_R",
+              "pJCMThighFwd_57_R"
+            ],
+            "Canonical": [
+              "JCM_ThighFwd_R",
+              "Fix_HipBend_R"
+            ]
+          },
+          "includeClothingMeshes": true,
+          "clothMorphPatterns": [
+            "*ThighFwd*R*",
+            "*HipFold*R*",
+            "Fix_*Thigh*R*"
+          ]
+        },
+        {
+          "ruleId": "knee_bend_l",
+          "boneCanonical": "calf_l",
+          "boneLocal": "lShin",
+          "axis": "X",
+          "minAngleDeg": 20.0,
+          "maxAngleDeg": 155.0,
+          "morphNamesByTarget": {
+            "Genesis8": [
+              "pJCMShinBend_155_L",
+              "pJCMShinBend_90_L"
+            ],
+            "Genesis9": [
+              "body_bs_ShinBend_155_L",
+              "pJCMShinBend_155_L"
+            ],
+            "Genesis3": [
+              "pJCMShinBend_155_L",
+              "pJCMShinBend_90_L"
+            ],
+            "Canonical": [
+              "JCM_KneeBend_L",
+              "Fix_KneeBend_L"
+            ]
+          },
+          "includeClothingMeshes": true,
+          "clothMorphPatterns": [
+            "*ShinBend*L*",
+            "*KneeFold*L*",
+            "Fix_*Knee*L*"
+          ]
+        },
+        {
+          "ruleId": "knee_bend_r",
+          "boneCanonical": "calf_r",
+          "boneLocal": "rShin",
+          "axis": "X",
+          "minAngleDeg": 20.0,
+          "maxAngleDeg": 155.0,
+          "morphNamesByTarget": {
+            "Genesis8": [
+              "pJCMShinBend_155_R",
+              "pJCMShinBend_90_R"
+            ],
+            "Genesis9": [
+              "body_bs_ShinBend_155_R",
+              "pJCMShinBend_155_R"
+            ],
+            "Genesis3": [
+              "pJCMShinBend_155_R",
+              "pJCMShinBend_90_R"
+            ],
+            "Canonical": [
+              "JCM_KneeBend_R",
+              "Fix_KneeBend_R"
+            ]
+          },
+          "includeClothingMeshes": true,
+          "clothMorphPatterns": [
+            "*ShinBend*R*",
+            "*KneeFold*R*",
+            "Fix_*Knee*R*"
+          ]
+        },
+        {
+          "ruleId": "shoulder_down_l",
+          "boneCanonical": "upperarm_l",
+          "boneLocal": "lShldrBend",
+          "axis": "Z",
+          "minAngleDeg": 10.0,
+          "maxAngleDeg": 55.0,
+          "morphNamesByTarget": {
+            "Genesis8": [
+              "pJCMShldrDown_40_L",
+              "pJCMShldrFront_L"
+            ],
+            "Genesis9": [
+              "body_bs_UpperArmDown_L",
+              "pJCMShldrDown_40_L"
+            ],
+            "Genesis3": [
+              "pJCMShldrDown_40_L"
+            ],
+            "Canonical": [
+              "JCM_ShoulderDown_L",
+              "Fix_ArmpitFold_L"
+            ]
+          },
+          "includeClothingMeshes": true,
+          "clothMorphPatterns": [
+            "*ShldrDown*L*",
+            "*Armpit*L*",
+            "Fix_*Sleeve*L*"
+          ]
+        },
+        {
+          "ruleId": "shoulder_down_r",
+          "boneCanonical": "upperarm_r",
+          "boneLocal": "rShldrBend",
+          "axis": "Z",
+          "minAngleDeg": 10.0,
+          "maxAngleDeg": 55.0,
+          "morphNamesByTarget": {
+            "Genesis8": [
+              "pJCMShldrDown_40_R",
+              "pJCMShldrFront_R"
+            ],
+            "Genesis9": [
+              "body_bs_UpperArmDown_R",
+              "pJCMShldrDown_40_R"
+            ],
+            "Genesis3": [
+              "pJCMShldrDown_40_R"
+            ],
+            "Canonical": [
+              "JCM_ShoulderDown_R",
+              "Fix_ArmpitFold_R"
+            ]
+          },
+          "includeClothingMeshes": true,
+          "clothMorphPatterns": [
+            "*ShldrDown*R*",
+            "*Armpit*R*",
+            "Fix_*Sleeve*R*"
+          ]
+        },
+        {
+          "ruleId": "elbow_bend_l",
+          "boneCanonical": "lowerarm_l",
+          "boneLocal": "lForearmBend",
+          "axis": "Y",
+          "minAngleDeg": 20.0,
+          "maxAngleDeg": 135.0,
+          "morphNamesByTarget": {
+            "Genesis8": [
+              "pJCMForeArmFwd_135_L",
+              "pJCMForeArmFwd_75_L"
+            ],
+            "Genesis9": [
+              "body_bs_ForearmBend_135_L",
+              "pJCMForeArmFwd_135_L"
+            ],
+            "Genesis3": [
+              "pJCMForeArmFwd_135_L"
+            ],
+            "Canonical": [
+              "JCM_ElbowBend_L",
+              "Fix_ElbowFold_L"
+            ]
+          },
+          "includeClothingMeshes": true,
+          "clothMorphPatterns": [
+            "*ForeArmFwd*L*",
+            "*ElbowFold*L*",
+            "Fix_*Elbow*L*"
+          ]
+        },
+        {
+          "ruleId": "elbow_bend_r",
+          "boneCanonical": "lowerarm_r",
+          "boneLocal": "rForearmBend",
+          "axis": "Y",
+          "minAngleDeg": 20.0,
+          "maxAngleDeg": 135.0,
+          "morphNamesByTarget": {
+            "Genesis8": [
+              "pJCMForeArmFwd_135_R",
+              "pJCMForeArmFwd_75_R"
+            ],
+            "Genesis9": [
+              "body_bs_ForearmBend_135_R",
+              "pJCMForeArmFwd_135_R"
+            ],
+            "Genesis3": [
+              "pJCMForeArmFwd_135_R"
+            ],
+            "Canonical": [
+              "JCM_ElbowBend_R",
+              "Fix_ElbowFold_R"
+            ]
+          },
+          "includeClothingMeshes": true,
+          "clothMorphPatterns": [
+            "*ForeArmFwd*R*",
+            "*ElbowFold*R*",
+            "Fix_*Elbow*R*"
+          ]
+        },
+        {
+          "ruleId": "abdomen_fwd",
+          "boneCanonical": "spine_01",
+          "boneLocal": "abdomenLower",
+          "axis": "X",
+          "minAngleDeg": 10.0,
+          "maxAngleDeg": 45.0,
+          "morphNamesByTarget": {
+            "Genesis8": [
+              "pJCMAbdomenFwd_35",
+              "pJCMAbdomenLowerFwd_Navel"
+            ],
+            "Genesis9": [
+              "body_bs_Spine1Fwd_35",
+              "pJCMAbdomenFwd_35"
+            ],
+            "Genesis3": [
+              "pJCMAbdomenFwd_35"
+            ],
+            "Canonical": [
+              "JCM_AbdomenFwd",
+              "Fix_WaistCrease"
+            ]
+          },
+          "includeClothingMeshes": true,
+          "clothMorphPatterns": [
+            "*AbdomenFwd*",
+            "*WaistFold*",
+            "*WaistCrease*",
+            "Fix_*Torso*"
+          ]
+        }
+      ]
     },
     "Genesis8Female": {
       "skeletonKey": "Genesis8Female",
@@ -21573,7 +23797,379 @@
           "interaction_foot_r_source": "rFoot"
         },
         "unmappedPolicy": "merge_to_nearest_mapped_parent"
-      }
+      },
+      "kinematicChains": {
+        "spineChain": [
+          "hip",
+          "abdomenLower",
+          "abdomenUpper",
+          "chestLower",
+          "chestUpper",
+          "neckLower",
+          "neckUpper",
+          "head"
+        ],
+        "ikLimbs": {
+          "left_leg": {
+            "root": "lThighBend",
+            "mid": "lShin",
+            "effector": "lFoot",
+            "poleAxisHint": "+Z"
+          },
+          "right_leg": {
+            "root": "rThighBend",
+            "mid": "rShin",
+            "effector": "rFoot",
+            "poleAxisHint": "+Z"
+          }
+        },
+        "wingChains": [
+          "lWing*",
+          "rWing*",
+          "wing_*",
+          "Wing_*"
+        ],
+        "tailChains": [
+          "tail_*",
+          "Tail_*",
+          "tailSeg*",
+          "tentacle_*",
+          "Tentacle_*",
+          "naga_*",
+          "Naga_*"
+        ],
+        "archetypeLimbPresets": {}
+      },
+      "secondaryPhysicsNodes": {
+        "pectorals": [
+          "lPectoral",
+          "rPectoral"
+        ],
+        "breathingBones": [
+          "chestLower",
+          "chestUpper"
+        ],
+        "breathingMorphs": [
+          "CTRLBreathing",
+          "PBMChestExpand",
+          "Breathing_Chest",
+          "Breast_Volume"
+        ],
+        "hairBones": [
+          "hair_*",
+          "Hair_*",
+          "ponytail_*",
+          "bangs_*",
+          "strand_*",
+          "lHair*",
+          "rHair*"
+        ],
+        "clothBones": [
+          "skirt_*",
+          "Skirt_*",
+          "cape_*",
+          "Cape_*",
+          "coat_*",
+          "sleeve_*",
+          "ribbon_*",
+          "cloth_*"
+        ],
+        "jewelryPendulums": [
+          "earring_*",
+          "Earring_*",
+          "pendant_*",
+          "necklace_*",
+          "chain_*",
+          "charm_*",
+          "tassel_*"
+        ]
+      },
+      "poseDrivenJcmRules": [
+        {
+          "ruleId": "thigh_fwd_l",
+          "boneCanonical": "thigh_l",
+          "boneLocal": "lThighBend",
+          "axis": "X",
+          "minAngleDeg": 15.0,
+          "maxAngleDeg": 115.0,
+          "morphNamesByTarget": {
+            "Genesis8": [
+              "pJCMThighFwd_115_L",
+              "pJCMThighFwd_57_L"
+            ],
+            "Genesis9": [
+              "body_bs_ThighFwd_115_L",
+              "pJCMThighFwd_115_L"
+            ],
+            "Genesis3": [
+              "pJCMThighFwd_115_L",
+              "pJCMThighFwd_57_L"
+            ],
+            "Canonical": [
+              "JCM_ThighFwd_L",
+              "Fix_HipBend_L"
+            ]
+          },
+          "includeClothingMeshes": true,
+          "clothMorphPatterns": [
+            "*ThighFwd*L*",
+            "*HipFold*L*",
+            "Fix_*Thigh*L*"
+          ]
+        },
+        {
+          "ruleId": "thigh_fwd_r",
+          "boneCanonical": "thigh_r",
+          "boneLocal": "rThighBend",
+          "axis": "X",
+          "minAngleDeg": 15.0,
+          "maxAngleDeg": 115.0,
+          "morphNamesByTarget": {
+            "Genesis8": [
+              "pJCMThighFwd_115_R",
+              "pJCMThighFwd_57_R"
+            ],
+            "Genesis9": [
+              "body_bs_ThighFwd_115_R",
+              "pJCMThighFwd_115_R"
+            ],
+            "Genesis3": [
+              "pJCMThighFwd_115_R",
+              "pJCMThighFwd_57_R"
+            ],
+            "Canonical": [
+              "JCM_ThighFwd_R",
+              "Fix_HipBend_R"
+            ]
+          },
+          "includeClothingMeshes": true,
+          "clothMorphPatterns": [
+            "*ThighFwd*R*",
+            "*HipFold*R*",
+            "Fix_*Thigh*R*"
+          ]
+        },
+        {
+          "ruleId": "knee_bend_l",
+          "boneCanonical": "calf_l",
+          "boneLocal": "lShin",
+          "axis": "X",
+          "minAngleDeg": 20.0,
+          "maxAngleDeg": 155.0,
+          "morphNamesByTarget": {
+            "Genesis8": [
+              "pJCMShinBend_155_L",
+              "pJCMShinBend_90_L"
+            ],
+            "Genesis9": [
+              "body_bs_ShinBend_155_L",
+              "pJCMShinBend_155_L"
+            ],
+            "Genesis3": [
+              "pJCMShinBend_155_L",
+              "pJCMShinBend_90_L"
+            ],
+            "Canonical": [
+              "JCM_KneeBend_L",
+              "Fix_KneeBend_L"
+            ]
+          },
+          "includeClothingMeshes": true,
+          "clothMorphPatterns": [
+            "*ShinBend*L*",
+            "*KneeFold*L*",
+            "Fix_*Knee*L*"
+          ]
+        },
+        {
+          "ruleId": "knee_bend_r",
+          "boneCanonical": "calf_r",
+          "boneLocal": "rShin",
+          "axis": "X",
+          "minAngleDeg": 20.0,
+          "maxAngleDeg": 155.0,
+          "morphNamesByTarget": {
+            "Genesis8": [
+              "pJCMShinBend_155_R",
+              "pJCMShinBend_90_R"
+            ],
+            "Genesis9": [
+              "body_bs_ShinBend_155_R",
+              "pJCMShinBend_155_R"
+            ],
+            "Genesis3": [
+              "pJCMShinBend_155_R",
+              "pJCMShinBend_90_R"
+            ],
+            "Canonical": [
+              "JCM_KneeBend_R",
+              "Fix_KneeBend_R"
+            ]
+          },
+          "includeClothingMeshes": true,
+          "clothMorphPatterns": [
+            "*ShinBend*R*",
+            "*KneeFold*R*",
+            "Fix_*Knee*R*"
+          ]
+        },
+        {
+          "ruleId": "shoulder_down_l",
+          "boneCanonical": "upperarm_l",
+          "boneLocal": "lShldrBend",
+          "axis": "Z",
+          "minAngleDeg": 10.0,
+          "maxAngleDeg": 55.0,
+          "morphNamesByTarget": {
+            "Genesis8": [
+              "pJCMShldrDown_40_L",
+              "pJCMShldrFront_L"
+            ],
+            "Genesis9": [
+              "body_bs_UpperArmDown_L",
+              "pJCMShldrDown_40_L"
+            ],
+            "Genesis3": [
+              "pJCMShldrDown_40_L"
+            ],
+            "Canonical": [
+              "JCM_ShoulderDown_L",
+              "Fix_ArmpitFold_L"
+            ]
+          },
+          "includeClothingMeshes": true,
+          "clothMorphPatterns": [
+            "*ShldrDown*L*",
+            "*Armpit*L*",
+            "Fix_*Sleeve*L*"
+          ]
+        },
+        {
+          "ruleId": "shoulder_down_r",
+          "boneCanonical": "upperarm_r",
+          "boneLocal": "rShldrBend",
+          "axis": "Z",
+          "minAngleDeg": 10.0,
+          "maxAngleDeg": 55.0,
+          "morphNamesByTarget": {
+            "Genesis8": [
+              "pJCMShldrDown_40_R",
+              "pJCMShldrFront_R"
+            ],
+            "Genesis9": [
+              "body_bs_UpperArmDown_R",
+              "pJCMShldrDown_40_R"
+            ],
+            "Genesis3": [
+              "pJCMShldrDown_40_R"
+            ],
+            "Canonical": [
+              "JCM_ShoulderDown_R",
+              "Fix_ArmpitFold_R"
+            ]
+          },
+          "includeClothingMeshes": true,
+          "clothMorphPatterns": [
+            "*ShldrDown*R*",
+            "*Armpit*R*",
+            "Fix_*Sleeve*R*"
+          ]
+        },
+        {
+          "ruleId": "elbow_bend_l",
+          "boneCanonical": "lowerarm_l",
+          "boneLocal": "lForearmBend",
+          "axis": "Y",
+          "minAngleDeg": 20.0,
+          "maxAngleDeg": 135.0,
+          "morphNamesByTarget": {
+            "Genesis8": [
+              "pJCMForeArmFwd_135_L",
+              "pJCMForeArmFwd_75_L"
+            ],
+            "Genesis9": [
+              "body_bs_ForearmBend_135_L",
+              "pJCMForeArmFwd_135_L"
+            ],
+            "Genesis3": [
+              "pJCMForeArmFwd_135_L"
+            ],
+            "Canonical": [
+              "JCM_ElbowBend_L",
+              "Fix_ElbowFold_L"
+            ]
+          },
+          "includeClothingMeshes": true,
+          "clothMorphPatterns": [
+            "*ForeArmFwd*L*",
+            "*ElbowFold*L*",
+            "Fix_*Elbow*L*"
+          ]
+        },
+        {
+          "ruleId": "elbow_bend_r",
+          "boneCanonical": "lowerarm_r",
+          "boneLocal": "rForearmBend",
+          "axis": "Y",
+          "minAngleDeg": 20.0,
+          "maxAngleDeg": 135.0,
+          "morphNamesByTarget": {
+            "Genesis8": [
+              "pJCMForeArmFwd_135_R",
+              "pJCMForeArmFwd_75_R"
+            ],
+            "Genesis9": [
+              "body_bs_ForearmBend_135_R",
+              "pJCMForeArmFwd_135_R"
+            ],
+            "Genesis3": [
+              "pJCMForeArmFwd_135_R"
+            ],
+            "Canonical": [
+              "JCM_ElbowBend_R",
+              "Fix_ElbowFold_R"
+            ]
+          },
+          "includeClothingMeshes": true,
+          "clothMorphPatterns": [
+            "*ForeArmFwd*R*",
+            "*ElbowFold*R*",
+            "Fix_*Elbow*R*"
+          ]
+        },
+        {
+          "ruleId": "abdomen_fwd",
+          "boneCanonical": "spine_01",
+          "boneLocal": "abdomenLower",
+          "axis": "X",
+          "minAngleDeg": 10.0,
+          "maxAngleDeg": 45.0,
+          "morphNamesByTarget": {
+            "Genesis8": [
+              "pJCMAbdomenFwd_35",
+              "pJCMAbdomenLowerFwd_Navel"
+            ],
+            "Genesis9": [
+              "body_bs_Spine1Fwd_35",
+              "pJCMAbdomenFwd_35"
+            ],
+            "Genesis3": [
+              "pJCMAbdomenFwd_35"
+            ],
+            "Canonical": [
+              "JCM_AbdomenFwd",
+              "Fix_WaistCrease"
+            ]
+          },
+          "includeClothingMeshes": true,
+          "clothMorphPatterns": [
+            "*AbdomenFwd*",
+            "*WaistFold*",
+            "*WaistCrease*",
+            "Fix_*Torso*"
+          ]
+        }
+      ]
     },
     "Genesis8Male": {
       "skeletonKey": "Genesis8Male",
@@ -24484,7 +27080,379 @@
           "interaction_foot_r_source": "rFoot"
         },
         "unmappedPolicy": "merge_to_nearest_mapped_parent"
-      }
+      },
+      "kinematicChains": {
+        "spineChain": [
+          "hip",
+          "abdomenLower",
+          "abdomenUpper",
+          "chestLower",
+          "chestUpper",
+          "neckLower",
+          "neckUpper",
+          "head"
+        ],
+        "ikLimbs": {
+          "left_leg": {
+            "root": "lThighBend",
+            "mid": "lShin",
+            "effector": "lFoot",
+            "poleAxisHint": "+Z"
+          },
+          "right_leg": {
+            "root": "rThighBend",
+            "mid": "rShin",
+            "effector": "rFoot",
+            "poleAxisHint": "+Z"
+          }
+        },
+        "wingChains": [
+          "lWing*",
+          "rWing*",
+          "wing_*",
+          "Wing_*"
+        ],
+        "tailChains": [
+          "tail_*",
+          "Tail_*",
+          "tailSeg*",
+          "tentacle_*",
+          "Tentacle_*",
+          "naga_*",
+          "Naga_*"
+        ],
+        "archetypeLimbPresets": {}
+      },
+      "secondaryPhysicsNodes": {
+        "pectorals": [
+          "lPectoral",
+          "rPectoral"
+        ],
+        "breathingBones": [
+          "chestLower",
+          "chestUpper"
+        ],
+        "breathingMorphs": [
+          "CTRLBreathing",
+          "PBMChestExpand",
+          "Breathing_Chest",
+          "Breast_Volume"
+        ],
+        "hairBones": [
+          "hair_*",
+          "Hair_*",
+          "ponytail_*",
+          "bangs_*",
+          "strand_*",
+          "lHair*",
+          "rHair*"
+        ],
+        "clothBones": [
+          "skirt_*",
+          "Skirt_*",
+          "cape_*",
+          "Cape_*",
+          "coat_*",
+          "sleeve_*",
+          "ribbon_*",
+          "cloth_*"
+        ],
+        "jewelryPendulums": [
+          "earring_*",
+          "Earring_*",
+          "pendant_*",
+          "necklace_*",
+          "chain_*",
+          "charm_*",
+          "tassel_*"
+        ]
+      },
+      "poseDrivenJcmRules": [
+        {
+          "ruleId": "thigh_fwd_l",
+          "boneCanonical": "thigh_l",
+          "boneLocal": "lThighBend",
+          "axis": "X",
+          "minAngleDeg": 15.0,
+          "maxAngleDeg": 115.0,
+          "morphNamesByTarget": {
+            "Genesis8": [
+              "pJCMThighFwd_115_L",
+              "pJCMThighFwd_57_L"
+            ],
+            "Genesis9": [
+              "body_bs_ThighFwd_115_L",
+              "pJCMThighFwd_115_L"
+            ],
+            "Genesis3": [
+              "pJCMThighFwd_115_L",
+              "pJCMThighFwd_57_L"
+            ],
+            "Canonical": [
+              "JCM_ThighFwd_L",
+              "Fix_HipBend_L"
+            ]
+          },
+          "includeClothingMeshes": true,
+          "clothMorphPatterns": [
+            "*ThighFwd*L*",
+            "*HipFold*L*",
+            "Fix_*Thigh*L*"
+          ]
+        },
+        {
+          "ruleId": "thigh_fwd_r",
+          "boneCanonical": "thigh_r",
+          "boneLocal": "rThighBend",
+          "axis": "X",
+          "minAngleDeg": 15.0,
+          "maxAngleDeg": 115.0,
+          "morphNamesByTarget": {
+            "Genesis8": [
+              "pJCMThighFwd_115_R",
+              "pJCMThighFwd_57_R"
+            ],
+            "Genesis9": [
+              "body_bs_ThighFwd_115_R",
+              "pJCMThighFwd_115_R"
+            ],
+            "Genesis3": [
+              "pJCMThighFwd_115_R",
+              "pJCMThighFwd_57_R"
+            ],
+            "Canonical": [
+              "JCM_ThighFwd_R",
+              "Fix_HipBend_R"
+            ]
+          },
+          "includeClothingMeshes": true,
+          "clothMorphPatterns": [
+            "*ThighFwd*R*",
+            "*HipFold*R*",
+            "Fix_*Thigh*R*"
+          ]
+        },
+        {
+          "ruleId": "knee_bend_l",
+          "boneCanonical": "calf_l",
+          "boneLocal": "lShin",
+          "axis": "X",
+          "minAngleDeg": 20.0,
+          "maxAngleDeg": 155.0,
+          "morphNamesByTarget": {
+            "Genesis8": [
+              "pJCMShinBend_155_L",
+              "pJCMShinBend_90_L"
+            ],
+            "Genesis9": [
+              "body_bs_ShinBend_155_L",
+              "pJCMShinBend_155_L"
+            ],
+            "Genesis3": [
+              "pJCMShinBend_155_L",
+              "pJCMShinBend_90_L"
+            ],
+            "Canonical": [
+              "JCM_KneeBend_L",
+              "Fix_KneeBend_L"
+            ]
+          },
+          "includeClothingMeshes": true,
+          "clothMorphPatterns": [
+            "*ShinBend*L*",
+            "*KneeFold*L*",
+            "Fix_*Knee*L*"
+          ]
+        },
+        {
+          "ruleId": "knee_bend_r",
+          "boneCanonical": "calf_r",
+          "boneLocal": "rShin",
+          "axis": "X",
+          "minAngleDeg": 20.0,
+          "maxAngleDeg": 155.0,
+          "morphNamesByTarget": {
+            "Genesis8": [
+              "pJCMShinBend_155_R",
+              "pJCMShinBend_90_R"
+            ],
+            "Genesis9": [
+              "body_bs_ShinBend_155_R",
+              "pJCMShinBend_155_R"
+            ],
+            "Genesis3": [
+              "pJCMShinBend_155_R",
+              "pJCMShinBend_90_R"
+            ],
+            "Canonical": [
+              "JCM_KneeBend_R",
+              "Fix_KneeBend_R"
+            ]
+          },
+          "includeClothingMeshes": true,
+          "clothMorphPatterns": [
+            "*ShinBend*R*",
+            "*KneeFold*R*",
+            "Fix_*Knee*R*"
+          ]
+        },
+        {
+          "ruleId": "shoulder_down_l",
+          "boneCanonical": "upperarm_l",
+          "boneLocal": "lShldrBend",
+          "axis": "Z",
+          "minAngleDeg": 10.0,
+          "maxAngleDeg": 55.0,
+          "morphNamesByTarget": {
+            "Genesis8": [
+              "pJCMShldrDown_40_L",
+              "pJCMShldrFront_L"
+            ],
+            "Genesis9": [
+              "body_bs_UpperArmDown_L",
+              "pJCMShldrDown_40_L"
+            ],
+            "Genesis3": [
+              "pJCMShldrDown_40_L"
+            ],
+            "Canonical": [
+              "JCM_ShoulderDown_L",
+              "Fix_ArmpitFold_L"
+            ]
+          },
+          "includeClothingMeshes": true,
+          "clothMorphPatterns": [
+            "*ShldrDown*L*",
+            "*Armpit*L*",
+            "Fix_*Sleeve*L*"
+          ]
+        },
+        {
+          "ruleId": "shoulder_down_r",
+          "boneCanonical": "upperarm_r",
+          "boneLocal": "rShldrBend",
+          "axis": "Z",
+          "minAngleDeg": 10.0,
+          "maxAngleDeg": 55.0,
+          "morphNamesByTarget": {
+            "Genesis8": [
+              "pJCMShldrDown_40_R",
+              "pJCMShldrFront_R"
+            ],
+            "Genesis9": [
+              "body_bs_UpperArmDown_R",
+              "pJCMShldrDown_40_R"
+            ],
+            "Genesis3": [
+              "pJCMShldrDown_40_R"
+            ],
+            "Canonical": [
+              "JCM_ShoulderDown_R",
+              "Fix_ArmpitFold_R"
+            ]
+          },
+          "includeClothingMeshes": true,
+          "clothMorphPatterns": [
+            "*ShldrDown*R*",
+            "*Armpit*R*",
+            "Fix_*Sleeve*R*"
+          ]
+        },
+        {
+          "ruleId": "elbow_bend_l",
+          "boneCanonical": "lowerarm_l",
+          "boneLocal": "lForearmBend",
+          "axis": "Y",
+          "minAngleDeg": 20.0,
+          "maxAngleDeg": 135.0,
+          "morphNamesByTarget": {
+            "Genesis8": [
+              "pJCMForeArmFwd_135_L",
+              "pJCMForeArmFwd_75_L"
+            ],
+            "Genesis9": [
+              "body_bs_ForearmBend_135_L",
+              "pJCMForeArmFwd_135_L"
+            ],
+            "Genesis3": [
+              "pJCMForeArmFwd_135_L"
+            ],
+            "Canonical": [
+              "JCM_ElbowBend_L",
+              "Fix_ElbowFold_L"
+            ]
+          },
+          "includeClothingMeshes": true,
+          "clothMorphPatterns": [
+            "*ForeArmFwd*L*",
+            "*ElbowFold*L*",
+            "Fix_*Elbow*L*"
+          ]
+        },
+        {
+          "ruleId": "elbow_bend_r",
+          "boneCanonical": "lowerarm_r",
+          "boneLocal": "rForearmBend",
+          "axis": "Y",
+          "minAngleDeg": 20.0,
+          "maxAngleDeg": 135.0,
+          "morphNamesByTarget": {
+            "Genesis8": [
+              "pJCMForeArmFwd_135_R",
+              "pJCMForeArmFwd_75_R"
+            ],
+            "Genesis9": [
+              "body_bs_ForearmBend_135_R",
+              "pJCMForeArmFwd_135_R"
+            ],
+            "Genesis3": [
+              "pJCMForeArmFwd_135_R"
+            ],
+            "Canonical": [
+              "JCM_ElbowBend_R",
+              "Fix_ElbowFold_R"
+            ]
+          },
+          "includeClothingMeshes": true,
+          "clothMorphPatterns": [
+            "*ForeArmFwd*R*",
+            "*ElbowFold*R*",
+            "Fix_*Elbow*R*"
+          ]
+        },
+        {
+          "ruleId": "abdomen_fwd",
+          "boneCanonical": "spine_01",
+          "boneLocal": "abdomenLower",
+          "axis": "X",
+          "minAngleDeg": 10.0,
+          "maxAngleDeg": 45.0,
+          "morphNamesByTarget": {
+            "Genesis8": [
+              "pJCMAbdomenFwd_35",
+              "pJCMAbdomenLowerFwd_Navel"
+            ],
+            "Genesis9": [
+              "body_bs_Spine1Fwd_35",
+              "pJCMAbdomenFwd_35"
+            ],
+            "Genesis3": [
+              "pJCMAbdomenFwd_35"
+            ],
+            "Canonical": [
+              "JCM_AbdomenFwd",
+              "Fix_WaistCrease"
+            ]
+          },
+          "includeClothingMeshes": true,
+          "clothMorphPatterns": [
+            "*AbdomenFwd*",
+            "*WaistFold*",
+            "*WaistCrease*",
+            "Fix_*Torso*"
+          ]
+        }
+      ]
     },
     "Genesis9": {
       "skeletonKey": "Genesis9",
@@ -27274,7 +30242,379 @@
           "interaction_foot_r_source": "rFoot"
         },
         "unmappedPolicy": "merge_to_nearest_mapped_parent"
-      }
+      },
+      "kinematicChains": {
+        "spineChain": [
+          "hip",
+          "spine1",
+          "spine2",
+          "spine3",
+          "spine4",
+          "neck1",
+          "neck2",
+          "head"
+        ],
+        "ikLimbs": {
+          "left_leg": {
+            "root": "l_thigh",
+            "mid": "l_shin",
+            "effector": "l_foot",
+            "poleAxisHint": "+Z"
+          },
+          "right_leg": {
+            "root": "r_thigh",
+            "mid": "r_shin",
+            "effector": "r_foot",
+            "poleAxisHint": "+Z"
+          }
+        },
+        "wingChains": [
+          "l_wing*",
+          "r_wing*",
+          "wing_*",
+          "Wing_*"
+        ],
+        "tailChains": [
+          "tail_*",
+          "Tail_*",
+          "tailSeg*",
+          "tentacle_*",
+          "Tentacle_*",
+          "naga_*",
+          "Naga_*"
+        ],
+        "archetypeLimbPresets": {}
+      },
+      "secondaryPhysicsNodes": {
+        "pectorals": [
+          "l_pectoral",
+          "r_pectoral"
+        ],
+        "breathingBones": [
+          "spine3",
+          "spine4"
+        ],
+        "breathingMorphs": [
+          "CTRLBreathing",
+          "PBMChestExpand",
+          "Breathing_Chest",
+          "Breast_Volume"
+        ],
+        "hairBones": [
+          "hair_*",
+          "Hair_*",
+          "ponytail_*",
+          "bangs_*",
+          "strand_*",
+          "lHair*",
+          "rHair*"
+        ],
+        "clothBones": [
+          "skirt_*",
+          "Skirt_*",
+          "cape_*",
+          "Cape_*",
+          "coat_*",
+          "sleeve_*",
+          "ribbon_*",
+          "cloth_*"
+        ],
+        "jewelryPendulums": [
+          "earring_*",
+          "Earring_*",
+          "pendant_*",
+          "necklace_*",
+          "chain_*",
+          "charm_*",
+          "tassel_*"
+        ]
+      },
+      "poseDrivenJcmRules": [
+        {
+          "ruleId": "thigh_fwd_l",
+          "boneCanonical": "thigh_l",
+          "boneLocal": "l_thigh",
+          "axis": "X",
+          "minAngleDeg": 15.0,
+          "maxAngleDeg": 115.0,
+          "morphNamesByTarget": {
+            "Genesis8": [
+              "pJCMThighFwd_115_L",
+              "pJCMThighFwd_57_L"
+            ],
+            "Genesis9": [
+              "body_bs_ThighFwd_115_L",
+              "pJCMThighFwd_115_L"
+            ],
+            "Genesis3": [
+              "pJCMThighFwd_115_L",
+              "pJCMThighFwd_57_L"
+            ],
+            "Canonical": [
+              "JCM_ThighFwd_L",
+              "Fix_HipBend_L"
+            ]
+          },
+          "includeClothingMeshes": true,
+          "clothMorphPatterns": [
+            "*ThighFwd*L*",
+            "*HipFold*L*",
+            "Fix_*Thigh*L*"
+          ]
+        },
+        {
+          "ruleId": "thigh_fwd_r",
+          "boneCanonical": "thigh_r",
+          "boneLocal": "r_thigh",
+          "axis": "X",
+          "minAngleDeg": 15.0,
+          "maxAngleDeg": 115.0,
+          "morphNamesByTarget": {
+            "Genesis8": [
+              "pJCMThighFwd_115_R",
+              "pJCMThighFwd_57_R"
+            ],
+            "Genesis9": [
+              "body_bs_ThighFwd_115_R",
+              "pJCMThighFwd_115_R"
+            ],
+            "Genesis3": [
+              "pJCMThighFwd_115_R",
+              "pJCMThighFwd_57_R"
+            ],
+            "Canonical": [
+              "JCM_ThighFwd_R",
+              "Fix_HipBend_R"
+            ]
+          },
+          "includeClothingMeshes": true,
+          "clothMorphPatterns": [
+            "*ThighFwd*R*",
+            "*HipFold*R*",
+            "Fix_*Thigh*R*"
+          ]
+        },
+        {
+          "ruleId": "knee_bend_l",
+          "boneCanonical": "calf_l",
+          "boneLocal": "l_shin",
+          "axis": "X",
+          "minAngleDeg": 20.0,
+          "maxAngleDeg": 155.0,
+          "morphNamesByTarget": {
+            "Genesis8": [
+              "pJCMShinBend_155_L",
+              "pJCMShinBend_90_L"
+            ],
+            "Genesis9": [
+              "body_bs_ShinBend_155_L",
+              "pJCMShinBend_155_L"
+            ],
+            "Genesis3": [
+              "pJCMShinBend_155_L",
+              "pJCMShinBend_90_L"
+            ],
+            "Canonical": [
+              "JCM_KneeBend_L",
+              "Fix_KneeBend_L"
+            ]
+          },
+          "includeClothingMeshes": true,
+          "clothMorphPatterns": [
+            "*ShinBend*L*",
+            "*KneeFold*L*",
+            "Fix_*Knee*L*"
+          ]
+        },
+        {
+          "ruleId": "knee_bend_r",
+          "boneCanonical": "calf_r",
+          "boneLocal": "r_shin",
+          "axis": "X",
+          "minAngleDeg": 20.0,
+          "maxAngleDeg": 155.0,
+          "morphNamesByTarget": {
+            "Genesis8": [
+              "pJCMShinBend_155_R",
+              "pJCMShinBend_90_R"
+            ],
+            "Genesis9": [
+              "body_bs_ShinBend_155_R",
+              "pJCMShinBend_155_R"
+            ],
+            "Genesis3": [
+              "pJCMShinBend_155_R",
+              "pJCMShinBend_90_R"
+            ],
+            "Canonical": [
+              "JCM_KneeBend_R",
+              "Fix_KneeBend_R"
+            ]
+          },
+          "includeClothingMeshes": true,
+          "clothMorphPatterns": [
+            "*ShinBend*R*",
+            "*KneeFold*R*",
+            "Fix_*Knee*R*"
+          ]
+        },
+        {
+          "ruleId": "shoulder_down_l",
+          "boneCanonical": "upperarm_l",
+          "boneLocal": "l_upperarm",
+          "axis": "Z",
+          "minAngleDeg": 10.0,
+          "maxAngleDeg": 55.0,
+          "morphNamesByTarget": {
+            "Genesis8": [
+              "pJCMShldrDown_40_L",
+              "pJCMShldrFront_L"
+            ],
+            "Genesis9": [
+              "body_bs_UpperArmDown_L",
+              "pJCMShldrDown_40_L"
+            ],
+            "Genesis3": [
+              "pJCMShldrDown_40_L"
+            ],
+            "Canonical": [
+              "JCM_ShoulderDown_L",
+              "Fix_ArmpitFold_L"
+            ]
+          },
+          "includeClothingMeshes": true,
+          "clothMorphPatterns": [
+            "*ShldrDown*L*",
+            "*Armpit*L*",
+            "Fix_*Sleeve*L*"
+          ]
+        },
+        {
+          "ruleId": "shoulder_down_r",
+          "boneCanonical": "upperarm_r",
+          "boneLocal": "r_upperarm",
+          "axis": "Z",
+          "minAngleDeg": 10.0,
+          "maxAngleDeg": 55.0,
+          "morphNamesByTarget": {
+            "Genesis8": [
+              "pJCMShldrDown_40_R",
+              "pJCMShldrFront_R"
+            ],
+            "Genesis9": [
+              "body_bs_UpperArmDown_R",
+              "pJCMShldrDown_40_R"
+            ],
+            "Genesis3": [
+              "pJCMShldrDown_40_R"
+            ],
+            "Canonical": [
+              "JCM_ShoulderDown_R",
+              "Fix_ArmpitFold_R"
+            ]
+          },
+          "includeClothingMeshes": true,
+          "clothMorphPatterns": [
+            "*ShldrDown*R*",
+            "*Armpit*R*",
+            "Fix_*Sleeve*R*"
+          ]
+        },
+        {
+          "ruleId": "elbow_bend_l",
+          "boneCanonical": "lowerarm_l",
+          "boneLocal": "l_forearm",
+          "axis": "Y",
+          "minAngleDeg": 20.0,
+          "maxAngleDeg": 135.0,
+          "morphNamesByTarget": {
+            "Genesis8": [
+              "pJCMForeArmFwd_135_L",
+              "pJCMForeArmFwd_75_L"
+            ],
+            "Genesis9": [
+              "body_bs_ForearmBend_135_L",
+              "pJCMForeArmFwd_135_L"
+            ],
+            "Genesis3": [
+              "pJCMForeArmFwd_135_L"
+            ],
+            "Canonical": [
+              "JCM_ElbowBend_L",
+              "Fix_ElbowFold_L"
+            ]
+          },
+          "includeClothingMeshes": true,
+          "clothMorphPatterns": [
+            "*ForeArmFwd*L*",
+            "*ElbowFold*L*",
+            "Fix_*Elbow*L*"
+          ]
+        },
+        {
+          "ruleId": "elbow_bend_r",
+          "boneCanonical": "lowerarm_r",
+          "boneLocal": "r_forearm",
+          "axis": "Y",
+          "minAngleDeg": 20.0,
+          "maxAngleDeg": 135.0,
+          "morphNamesByTarget": {
+            "Genesis8": [
+              "pJCMForeArmFwd_135_R",
+              "pJCMForeArmFwd_75_R"
+            ],
+            "Genesis9": [
+              "body_bs_ForearmBend_135_R",
+              "pJCMForeArmFwd_135_R"
+            ],
+            "Genesis3": [
+              "pJCMForeArmFwd_135_R"
+            ],
+            "Canonical": [
+              "JCM_ElbowBend_R",
+              "Fix_ElbowFold_R"
+            ]
+          },
+          "includeClothingMeshes": true,
+          "clothMorphPatterns": [
+            "*ForeArmFwd*R*",
+            "*ElbowFold*R*",
+            "Fix_*Elbow*R*"
+          ]
+        },
+        {
+          "ruleId": "abdomen_fwd",
+          "boneCanonical": "spine_01",
+          "boneLocal": "spine1",
+          "axis": "X",
+          "minAngleDeg": 10.0,
+          "maxAngleDeg": 45.0,
+          "morphNamesByTarget": {
+            "Genesis8": [
+              "pJCMAbdomenFwd_35",
+              "pJCMAbdomenLowerFwd_Navel"
+            ],
+            "Genesis9": [
+              "body_bs_Spine1Fwd_35",
+              "pJCMAbdomenFwd_35"
+            ],
+            "Genesis3": [
+              "pJCMAbdomenFwd_35"
+            ],
+            "Canonical": [
+              "JCM_AbdomenFwd",
+              "Fix_WaistCrease"
+            ]
+          },
+          "includeClothingMeshes": true,
+          "clothMorphPatterns": [
+            "*AbdomenFwd*",
+            "*WaistFold*",
+            "*WaistCrease*",
+            "Fix_*Torso*"
+          ]
+        }
+      ]
     }
   },
   "targetProfiles": {
@@ -27381,7 +30721,498 @@
         "ringtoe_02_r": "ringtoe_02_r",
         "littletoe_01_r": "littletoe_01_r",
         "littletoe_02_r": "littletoe_02_r"
-      }
+      },
+      "kinematicChains": {
+        "spineChain": [
+          "pelvis",
+          "spine_01",
+          "spine_03",
+          "spine_04",
+          "spine_05",
+          "neck_01",
+          "neck_02",
+          "head"
+        ],
+        "ikLimbs": {
+          "left_leg": {
+            "root": "thigh_l",
+            "mid": "calf_l",
+            "effector": "foot_l",
+            "poleAxisHint": "-Y"
+          },
+          "right_leg": {
+            "root": "thigh_r",
+            "mid": "calf_r",
+            "effector": "foot_r",
+            "poleAxisHint": "-Y"
+          }
+        },
+        "wingChains": [
+          "wing_l_*",
+          "wing_r_*",
+          "wing_*",
+          "Wing_L_*",
+          "Wing_R_*"
+        ],
+        "tailChains": [
+          "tail_*",
+          "Tail_*",
+          "tailSeg*",
+          "tentacle_*",
+          "Tentacle_*",
+          "naga_*",
+          "Naga_*"
+        ],
+        "archetypeLimbPresets": {
+          "humanoid": {
+            "left_leg": {
+              "root": "thigh_l",
+              "mid": "calf_l",
+              "effector": "foot_l",
+              "poleAxisHint": "-Y"
+            },
+            "right_leg": {
+              "root": "thigh_r",
+              "mid": "calf_r",
+              "effector": "foot_r",
+              "poleAxisHint": "-Y"
+            }
+          },
+          "quadruped": {
+            "front_left": {
+              "root": "upperarm_l",
+              "mid": "lowerarm_l",
+              "effector": "hand_l",
+              "poleAxisHint": "+Y"
+            },
+            "front_right": {
+              "root": "upperarm_r",
+              "mid": "lowerarm_r",
+              "effector": "hand_r",
+              "poleAxisHint": "+Y"
+            },
+            "back_left": {
+              "root": "thigh_l",
+              "mid": "calf_l",
+              "effector": "foot_l",
+              "poleAxisHint": "-Y"
+            },
+            "back_right": {
+              "root": "thigh_r",
+              "mid": "calf_r",
+              "effector": "foot_r",
+              "poleAxisHint": "-Y"
+            }
+          },
+          "centaur": {
+            "front_left": {
+              "root": "front_thigh_l",
+              "mid": "front_calf_l",
+              "effector": "front_foot_l",
+              "poleAxisHint": "-Y"
+            },
+            "front_right": {
+              "root": "front_thigh_r",
+              "mid": "front_calf_r",
+              "effector": "front_foot_r",
+              "poleAxisHint": "-Y"
+            },
+            "back_left": {
+              "root": "thigh_l",
+              "mid": "calf_l",
+              "effector": "foot_l",
+              "poleAxisHint": "-Y"
+            },
+            "back_right": {
+              "root": "thigh_r",
+              "mid": "calf_r",
+              "effector": "foot_r",
+              "poleAxisHint": "-Y"
+            }
+          },
+          "arachnid": {
+            "leg_1": {
+              "root": "leg1_coxa_l",
+              "mid": "leg1_femur_l",
+              "effector": "leg1_tarsus_l",
+              "poleAxisHint": "+Z"
+            },
+            "leg_2": {
+              "root": "leg2_coxa_l",
+              "mid": "leg2_femur_l",
+              "effector": "leg2_tarsus_l",
+              "poleAxisHint": "+Z"
+            },
+            "leg_3": {
+              "root": "leg3_coxa_l",
+              "mid": "leg3_femur_l",
+              "effector": "leg3_tarsus_l",
+              "poleAxisHint": "+Z"
+            },
+            "leg_4": {
+              "root": "leg4_coxa_l",
+              "mid": "leg4_femur_l",
+              "effector": "leg4_tarsus_l",
+              "poleAxisHint": "+Z"
+            },
+            "leg_5": {
+              "root": "leg1_coxa_r",
+              "mid": "leg1_femur_r",
+              "effector": "leg1_tarsus_r",
+              "poleAxisHint": "+Z"
+            },
+            "leg_6": {
+              "root": "leg2_coxa_r",
+              "mid": "leg2_femur_r",
+              "effector": "leg2_tarsus_r",
+              "poleAxisHint": "+Z"
+            },
+            "leg_7": {
+              "root": "leg3_coxa_r",
+              "mid": "leg3_femur_r",
+              "effector": "leg3_tarsus_r",
+              "poleAxisHint": "+Z"
+            },
+            "leg_8": {
+              "root": "leg4_coxa_r",
+              "mid": "leg4_femur_r",
+              "effector": "leg4_tarsus_r",
+              "poleAxisHint": "+Z"
+            }
+          },
+          "naga": {}
+        }
+      },
+      "secondaryPhysicsNodes": {
+        "pectorals": [
+          "clavicle_pec_l",
+          "clavicle_pec_r"
+        ],
+        "breathingBones": [
+          "spine_04",
+          "spine_05"
+        ],
+        "breathingMorphs": [
+          "CTRLBreathing",
+          "PBMChestExpand",
+          "Breathing_Chest",
+          "Breast_Volume"
+        ],
+        "hairBones": [
+          "hair_*",
+          "Hair_*",
+          "ponytail_*",
+          "bangs_*",
+          "strand_*",
+          "lHair*",
+          "rHair*"
+        ],
+        "clothBones": [
+          "skirt_*",
+          "Skirt_*",
+          "cape_*",
+          "Cape_*",
+          "coat_*",
+          "sleeve_*",
+          "ribbon_*",
+          "cloth_*"
+        ],
+        "jewelryPendulums": [
+          "earring_*",
+          "Earring_*",
+          "pendant_*",
+          "necklace_*",
+          "chain_*",
+          "charm_*",
+          "tassel_*"
+        ]
+      },
+      "poseDrivenJcmRules": [
+        {
+          "ruleId": "thigh_fwd_l",
+          "boneCanonical": "thigh_l",
+          "boneLocal": "thigh_l",
+          "axis": "X",
+          "minAngleDeg": 15.0,
+          "maxAngleDeg": 115.0,
+          "morphNamesByTarget": {
+            "Genesis8": [
+              "pJCMThighFwd_115_L",
+              "pJCMThighFwd_57_L"
+            ],
+            "Genesis9": [
+              "body_bs_ThighFwd_115_L",
+              "pJCMThighFwd_115_L"
+            ],
+            "Genesis3": [
+              "pJCMThighFwd_115_L",
+              "pJCMThighFwd_57_L"
+            ],
+            "Canonical": [
+              "JCM_ThighFwd_L",
+              "Fix_HipBend_L"
+            ]
+          },
+          "includeClothingMeshes": true,
+          "clothMorphPatterns": [
+            "*ThighFwd*L*",
+            "*HipFold*L*",
+            "Fix_*Thigh*L*"
+          ]
+        },
+        {
+          "ruleId": "thigh_fwd_r",
+          "boneCanonical": "thigh_r",
+          "boneLocal": "thigh_r",
+          "axis": "X",
+          "minAngleDeg": 15.0,
+          "maxAngleDeg": 115.0,
+          "morphNamesByTarget": {
+            "Genesis8": [
+              "pJCMThighFwd_115_R",
+              "pJCMThighFwd_57_R"
+            ],
+            "Genesis9": [
+              "body_bs_ThighFwd_115_R",
+              "pJCMThighFwd_115_R"
+            ],
+            "Genesis3": [
+              "pJCMThighFwd_115_R",
+              "pJCMThighFwd_57_R"
+            ],
+            "Canonical": [
+              "JCM_ThighFwd_R",
+              "Fix_HipBend_R"
+            ]
+          },
+          "includeClothingMeshes": true,
+          "clothMorphPatterns": [
+            "*ThighFwd*R*",
+            "*HipFold*R*",
+            "Fix_*Thigh*R*"
+          ]
+        },
+        {
+          "ruleId": "knee_bend_l",
+          "boneCanonical": "calf_l",
+          "boneLocal": "calf_l",
+          "axis": "X",
+          "minAngleDeg": 20.0,
+          "maxAngleDeg": 155.0,
+          "morphNamesByTarget": {
+            "Genesis8": [
+              "pJCMShinBend_155_L",
+              "pJCMShinBend_90_L"
+            ],
+            "Genesis9": [
+              "body_bs_ShinBend_155_L",
+              "pJCMShinBend_155_L"
+            ],
+            "Genesis3": [
+              "pJCMShinBend_155_L",
+              "pJCMShinBend_90_L"
+            ],
+            "Canonical": [
+              "JCM_KneeBend_L",
+              "Fix_KneeBend_L"
+            ]
+          },
+          "includeClothingMeshes": true,
+          "clothMorphPatterns": [
+            "*ShinBend*L*",
+            "*KneeFold*L*",
+            "Fix_*Knee*L*"
+          ]
+        },
+        {
+          "ruleId": "knee_bend_r",
+          "boneCanonical": "calf_r",
+          "boneLocal": "calf_r",
+          "axis": "X",
+          "minAngleDeg": 20.0,
+          "maxAngleDeg": 155.0,
+          "morphNamesByTarget": {
+            "Genesis8": [
+              "pJCMShinBend_155_R",
+              "pJCMShinBend_90_R"
+            ],
+            "Genesis9": [
+              "body_bs_ShinBend_155_R",
+              "pJCMShinBend_155_R"
+            ],
+            "Genesis3": [
+              "pJCMShinBend_155_R",
+              "pJCMShinBend_90_R"
+            ],
+            "Canonical": [
+              "JCM_KneeBend_R",
+              "Fix_KneeBend_R"
+            ]
+          },
+          "includeClothingMeshes": true,
+          "clothMorphPatterns": [
+            "*ShinBend*R*",
+            "*KneeFold*R*",
+            "Fix_*Knee*R*"
+          ]
+        },
+        {
+          "ruleId": "shoulder_down_l",
+          "boneCanonical": "upperarm_l",
+          "boneLocal": "upperarm_l",
+          "axis": "Z",
+          "minAngleDeg": 10.0,
+          "maxAngleDeg": 55.0,
+          "morphNamesByTarget": {
+            "Genesis8": [
+              "pJCMShldrDown_40_L",
+              "pJCMShldrFront_L"
+            ],
+            "Genesis9": [
+              "body_bs_UpperArmDown_L",
+              "pJCMShldrDown_40_L"
+            ],
+            "Genesis3": [
+              "pJCMShldrDown_40_L"
+            ],
+            "Canonical": [
+              "JCM_ShoulderDown_L",
+              "Fix_ArmpitFold_L"
+            ]
+          },
+          "includeClothingMeshes": true,
+          "clothMorphPatterns": [
+            "*ShldrDown*L*",
+            "*Armpit*L*",
+            "Fix_*Sleeve*L*"
+          ]
+        },
+        {
+          "ruleId": "shoulder_down_r",
+          "boneCanonical": "upperarm_r",
+          "boneLocal": "upperarm_r",
+          "axis": "Z",
+          "minAngleDeg": 10.0,
+          "maxAngleDeg": 55.0,
+          "morphNamesByTarget": {
+            "Genesis8": [
+              "pJCMShldrDown_40_R",
+              "pJCMShldrFront_R"
+            ],
+            "Genesis9": [
+              "body_bs_UpperArmDown_R",
+              "pJCMShldrDown_40_R"
+            ],
+            "Genesis3": [
+              "pJCMShldrDown_40_R"
+            ],
+            "Canonical": [
+              "JCM_ShoulderDown_R",
+              "Fix_ArmpitFold_R"
+            ]
+          },
+          "includeClothingMeshes": true,
+          "clothMorphPatterns": [
+            "*ShldrDown*R*",
+            "*Armpit*R*",
+            "Fix_*Sleeve*R*"
+          ]
+        },
+        {
+          "ruleId": "elbow_bend_l",
+          "boneCanonical": "lowerarm_l",
+          "boneLocal": "lowerarm_l",
+          "axis": "Y",
+          "minAngleDeg": 20.0,
+          "maxAngleDeg": 135.0,
+          "morphNamesByTarget": {
+            "Genesis8": [
+              "pJCMForeArmFwd_135_L",
+              "pJCMForeArmFwd_75_L"
+            ],
+            "Genesis9": [
+              "body_bs_ForearmBend_135_L",
+              "pJCMForeArmFwd_135_L"
+            ],
+            "Genesis3": [
+              "pJCMForeArmFwd_135_L"
+            ],
+            "Canonical": [
+              "JCM_ElbowBend_L",
+              "Fix_ElbowFold_L"
+            ]
+          },
+          "includeClothingMeshes": true,
+          "clothMorphPatterns": [
+            "*ForeArmFwd*L*",
+            "*ElbowFold*L*",
+            "Fix_*Elbow*L*"
+          ]
+        },
+        {
+          "ruleId": "elbow_bend_r",
+          "boneCanonical": "lowerarm_r",
+          "boneLocal": "lowerarm_r",
+          "axis": "Y",
+          "minAngleDeg": 20.0,
+          "maxAngleDeg": 135.0,
+          "morphNamesByTarget": {
+            "Genesis8": [
+              "pJCMForeArmFwd_135_R",
+              "pJCMForeArmFwd_75_R"
+            ],
+            "Genesis9": [
+              "body_bs_ForearmBend_135_R",
+              "pJCMForeArmFwd_135_R"
+            ],
+            "Genesis3": [
+              "pJCMForeArmFwd_135_R"
+            ],
+            "Canonical": [
+              "JCM_ElbowBend_R",
+              "Fix_ElbowFold_R"
+            ]
+          },
+          "includeClothingMeshes": true,
+          "clothMorphPatterns": [
+            "*ForeArmFwd*R*",
+            "*ElbowFold*R*",
+            "Fix_*Elbow*R*"
+          ]
+        },
+        {
+          "ruleId": "abdomen_fwd",
+          "boneCanonical": "spine_01",
+          "boneLocal": "spine_01",
+          "axis": "X",
+          "minAngleDeg": 10.0,
+          "maxAngleDeg": 45.0,
+          "morphNamesByTarget": {
+            "Genesis8": [
+              "pJCMAbdomenFwd_35",
+              "pJCMAbdomenLowerFwd_Navel"
+            ],
+            "Genesis9": [
+              "body_bs_Spine1Fwd_35",
+              "pJCMAbdomenFwd_35"
+            ],
+            "Genesis3": [
+              "pJCMAbdomenFwd_35"
+            ],
+            "Canonical": [
+              "JCM_AbdomenFwd",
+              "Fix_WaistCrease"
+            ]
+          },
+          "includeClothingMeshes": true,
+          "clothMorphPatterns": [
+            "*AbdomenFwd*",
+            "*WaistFold*",
+            "*WaistCrease*",
+            "Fix_*Torso*"
+          ]
+        }
+      ]
     },
     "Ue5Mannequin": {
       "targetKey": "Ue5Mannequin",
@@ -27494,7 +31325,379 @@
         "ringtoe_02_r": "ringtoe_02_r",
         "littletoe_01_r": "littletoe_01_r",
         "littletoe_02_r": "littletoe_02_r"
-      }
+      },
+      "kinematicChains": {
+        "spineChain": [
+          "pelvis",
+          "spine_01",
+          "spine_03",
+          "spine_04",
+          "spine_05",
+          "neck_01",
+          "neck_02",
+          "head"
+        ],
+        "ikLimbs": {
+          "left_leg": {
+            "root": "thigh_l",
+            "mid": "calf_l",
+            "effector": "foot_l",
+            "poleAxisHint": "-Y"
+          },
+          "right_leg": {
+            "root": "thigh_r",
+            "mid": "calf_r",
+            "effector": "foot_r",
+            "poleAxisHint": "-Y"
+          }
+        },
+        "wingChains": [
+          "wing_l_*",
+          "wing_r_*",
+          "wing_*",
+          "Wing_L_*",
+          "Wing_R_*"
+        ],
+        "tailChains": [
+          "tail_*",
+          "Tail_*",
+          "tailSeg*",
+          "tentacle_*",
+          "Tentacle_*",
+          "naga_*",
+          "Naga_*"
+        ],
+        "archetypeLimbPresets": {}
+      },
+      "secondaryPhysicsNodes": {
+        "pectorals": [
+          "spine_05"
+        ],
+        "breathingBones": [
+          "spine_04",
+          "spine_05"
+        ],
+        "breathingMorphs": [
+          "CTRLBreathing",
+          "PBMChestExpand",
+          "Breathing_Chest",
+          "Breast_Volume"
+        ],
+        "hairBones": [
+          "hair_*",
+          "Hair_*",
+          "ponytail_*",
+          "bangs_*",
+          "strand_*",
+          "lHair*",
+          "rHair*"
+        ],
+        "clothBones": [
+          "skirt_*",
+          "Skirt_*",
+          "cape_*",
+          "Cape_*",
+          "coat_*",
+          "sleeve_*",
+          "ribbon_*",
+          "cloth_*"
+        ],
+        "jewelryPendulums": [
+          "earring_*",
+          "Earring_*",
+          "pendant_*",
+          "necklace_*",
+          "chain_*",
+          "charm_*",
+          "tassel_*"
+        ]
+      },
+      "poseDrivenJcmRules": [
+        {
+          "ruleId": "thigh_fwd_l",
+          "boneCanonical": "thigh_l",
+          "boneLocal": "thigh_l",
+          "axis": "X",
+          "minAngleDeg": 15.0,
+          "maxAngleDeg": 115.0,
+          "morphNamesByTarget": {
+            "Genesis8": [
+              "pJCMThighFwd_115_L",
+              "pJCMThighFwd_57_L"
+            ],
+            "Genesis9": [
+              "body_bs_ThighFwd_115_L",
+              "pJCMThighFwd_115_L"
+            ],
+            "Genesis3": [
+              "pJCMThighFwd_115_L",
+              "pJCMThighFwd_57_L"
+            ],
+            "Canonical": [
+              "JCM_ThighFwd_L",
+              "Fix_HipBend_L"
+            ]
+          },
+          "includeClothingMeshes": true,
+          "clothMorphPatterns": [
+            "*ThighFwd*L*",
+            "*HipFold*L*",
+            "Fix_*Thigh*L*"
+          ]
+        },
+        {
+          "ruleId": "thigh_fwd_r",
+          "boneCanonical": "thigh_r",
+          "boneLocal": "thigh_r",
+          "axis": "X",
+          "minAngleDeg": 15.0,
+          "maxAngleDeg": 115.0,
+          "morphNamesByTarget": {
+            "Genesis8": [
+              "pJCMThighFwd_115_R",
+              "pJCMThighFwd_57_R"
+            ],
+            "Genesis9": [
+              "body_bs_ThighFwd_115_R",
+              "pJCMThighFwd_115_R"
+            ],
+            "Genesis3": [
+              "pJCMThighFwd_115_R",
+              "pJCMThighFwd_57_R"
+            ],
+            "Canonical": [
+              "JCM_ThighFwd_R",
+              "Fix_HipBend_R"
+            ]
+          },
+          "includeClothingMeshes": true,
+          "clothMorphPatterns": [
+            "*ThighFwd*R*",
+            "*HipFold*R*",
+            "Fix_*Thigh*R*"
+          ]
+        },
+        {
+          "ruleId": "knee_bend_l",
+          "boneCanonical": "calf_l",
+          "boneLocal": "calf_l",
+          "axis": "X",
+          "minAngleDeg": 20.0,
+          "maxAngleDeg": 155.0,
+          "morphNamesByTarget": {
+            "Genesis8": [
+              "pJCMShinBend_155_L",
+              "pJCMShinBend_90_L"
+            ],
+            "Genesis9": [
+              "body_bs_ShinBend_155_L",
+              "pJCMShinBend_155_L"
+            ],
+            "Genesis3": [
+              "pJCMShinBend_155_L",
+              "pJCMShinBend_90_L"
+            ],
+            "Canonical": [
+              "JCM_KneeBend_L",
+              "Fix_KneeBend_L"
+            ]
+          },
+          "includeClothingMeshes": true,
+          "clothMorphPatterns": [
+            "*ShinBend*L*",
+            "*KneeFold*L*",
+            "Fix_*Knee*L*"
+          ]
+        },
+        {
+          "ruleId": "knee_bend_r",
+          "boneCanonical": "calf_r",
+          "boneLocal": "calf_r",
+          "axis": "X",
+          "minAngleDeg": 20.0,
+          "maxAngleDeg": 155.0,
+          "morphNamesByTarget": {
+            "Genesis8": [
+              "pJCMShinBend_155_R",
+              "pJCMShinBend_90_R"
+            ],
+            "Genesis9": [
+              "body_bs_ShinBend_155_R",
+              "pJCMShinBend_155_R"
+            ],
+            "Genesis3": [
+              "pJCMShinBend_155_R",
+              "pJCMShinBend_90_R"
+            ],
+            "Canonical": [
+              "JCM_KneeBend_R",
+              "Fix_KneeBend_R"
+            ]
+          },
+          "includeClothingMeshes": true,
+          "clothMorphPatterns": [
+            "*ShinBend*R*",
+            "*KneeFold*R*",
+            "Fix_*Knee*R*"
+          ]
+        },
+        {
+          "ruleId": "shoulder_down_l",
+          "boneCanonical": "upperarm_l",
+          "boneLocal": "upperarm_l",
+          "axis": "Z",
+          "minAngleDeg": 10.0,
+          "maxAngleDeg": 55.0,
+          "morphNamesByTarget": {
+            "Genesis8": [
+              "pJCMShldrDown_40_L",
+              "pJCMShldrFront_L"
+            ],
+            "Genesis9": [
+              "body_bs_UpperArmDown_L",
+              "pJCMShldrDown_40_L"
+            ],
+            "Genesis3": [
+              "pJCMShldrDown_40_L"
+            ],
+            "Canonical": [
+              "JCM_ShoulderDown_L",
+              "Fix_ArmpitFold_L"
+            ]
+          },
+          "includeClothingMeshes": true,
+          "clothMorphPatterns": [
+            "*ShldrDown*L*",
+            "*Armpit*L*",
+            "Fix_*Sleeve*L*"
+          ]
+        },
+        {
+          "ruleId": "shoulder_down_r",
+          "boneCanonical": "upperarm_r",
+          "boneLocal": "upperarm_r",
+          "axis": "Z",
+          "minAngleDeg": 10.0,
+          "maxAngleDeg": 55.0,
+          "morphNamesByTarget": {
+            "Genesis8": [
+              "pJCMShldrDown_40_R",
+              "pJCMShldrFront_R"
+            ],
+            "Genesis9": [
+              "body_bs_UpperArmDown_R",
+              "pJCMShldrDown_40_R"
+            ],
+            "Genesis3": [
+              "pJCMShldrDown_40_R"
+            ],
+            "Canonical": [
+              "JCM_ShoulderDown_R",
+              "Fix_ArmpitFold_R"
+            ]
+          },
+          "includeClothingMeshes": true,
+          "clothMorphPatterns": [
+            "*ShldrDown*R*",
+            "*Armpit*R*",
+            "Fix_*Sleeve*R*"
+          ]
+        },
+        {
+          "ruleId": "elbow_bend_l",
+          "boneCanonical": "lowerarm_l",
+          "boneLocal": "lowerarm_l",
+          "axis": "Y",
+          "minAngleDeg": 20.0,
+          "maxAngleDeg": 135.0,
+          "morphNamesByTarget": {
+            "Genesis8": [
+              "pJCMForeArmFwd_135_L",
+              "pJCMForeArmFwd_75_L"
+            ],
+            "Genesis9": [
+              "body_bs_ForearmBend_135_L",
+              "pJCMForeArmFwd_135_L"
+            ],
+            "Genesis3": [
+              "pJCMForeArmFwd_135_L"
+            ],
+            "Canonical": [
+              "JCM_ElbowBend_L",
+              "Fix_ElbowFold_L"
+            ]
+          },
+          "includeClothingMeshes": true,
+          "clothMorphPatterns": [
+            "*ForeArmFwd*L*",
+            "*ElbowFold*L*",
+            "Fix_*Elbow*L*"
+          ]
+        },
+        {
+          "ruleId": "elbow_bend_r",
+          "boneCanonical": "lowerarm_r",
+          "boneLocal": "lowerarm_r",
+          "axis": "Y",
+          "minAngleDeg": 20.0,
+          "maxAngleDeg": 135.0,
+          "morphNamesByTarget": {
+            "Genesis8": [
+              "pJCMForeArmFwd_135_R",
+              "pJCMForeArmFwd_75_R"
+            ],
+            "Genesis9": [
+              "body_bs_ForearmBend_135_R",
+              "pJCMForeArmFwd_135_R"
+            ],
+            "Genesis3": [
+              "pJCMForeArmFwd_135_R"
+            ],
+            "Canonical": [
+              "JCM_ElbowBend_R",
+              "Fix_ElbowFold_R"
+            ]
+          },
+          "includeClothingMeshes": true,
+          "clothMorphPatterns": [
+            "*ForeArmFwd*R*",
+            "*ElbowFold*R*",
+            "Fix_*Elbow*R*"
+          ]
+        },
+        {
+          "ruleId": "abdomen_fwd",
+          "boneCanonical": "spine_01",
+          "boneLocal": "spine_01",
+          "axis": "X",
+          "minAngleDeg": 10.0,
+          "maxAngleDeg": 45.0,
+          "morphNamesByTarget": {
+            "Genesis8": [
+              "pJCMAbdomenFwd_35",
+              "pJCMAbdomenLowerFwd_Navel"
+            ],
+            "Genesis9": [
+              "body_bs_Spine1Fwd_35",
+              "pJCMAbdomenFwd_35"
+            ],
+            "Genesis3": [
+              "pJCMAbdomenFwd_35"
+            ],
+            "Canonical": [
+              "JCM_AbdomenFwd",
+              "Fix_WaistCrease"
+            ]
+          },
+          "includeClothingMeshes": true,
+          "clothMorphPatterns": [
+            "*AbdomenFwd*",
+            "*WaistFold*",
+            "*WaistCrease*",
+            "Fix_*Torso*"
+          ]
+        }
+      ]
     },
     "UnityHumanoid": {
       "targetKey": "UnityHumanoid",
@@ -27600,7 +31803,871 @@
         "ringtoe_02_r": "RightToes",
         "littletoe_01_r": "RightToes",
         "littletoe_02_r": "RightToes"
-      }
+      },
+      "kinematicChains": {
+        "spineChain": [
+          "Hips",
+          "Spine",
+          "Chest",
+          "UpperChest",
+          "Neck",
+          "Head"
+        ],
+        "ikLimbs": {
+          "left_leg": {
+            "root": "LeftUpperLeg",
+            "mid": "LeftLowerLeg",
+            "effector": "LeftFoot",
+            "poleAxisHint": "+Z"
+          },
+          "right_leg": {
+            "root": "RightUpperLeg",
+            "mid": "RightLowerLeg",
+            "effector": "RightFoot",
+            "poleAxisHint": "+Z"
+          }
+        },
+        "wingChains": [
+          "wing_l_*",
+          "wing_r_*",
+          "wing_*",
+          "Wing_L_*",
+          "Wing_R_*"
+        ],
+        "tailChains": [
+          "tail_*",
+          "Tail_*",
+          "tailSeg*",
+          "tentacle_*",
+          "Tentacle_*",
+          "naga_*",
+          "Naga_*"
+        ],
+        "archetypeLimbPresets": {}
+      },
+      "secondaryPhysicsNodes": {
+        "pectorals": [
+          "UpperChest"
+        ],
+        "breathingBones": [
+          "UpperChest"
+        ],
+        "breathingMorphs": [
+          "CTRLBreathing",
+          "PBMChestExpand",
+          "Breathing_Chest",
+          "Breast_Volume"
+        ],
+        "hairBones": [
+          "hair_*",
+          "Hair_*",
+          "ponytail_*",
+          "bangs_*",
+          "strand_*",
+          "lHair*",
+          "rHair*"
+        ],
+        "clothBones": [
+          "skirt_*",
+          "Skirt_*",
+          "cape_*",
+          "Cape_*",
+          "coat_*",
+          "sleeve_*",
+          "ribbon_*",
+          "cloth_*"
+        ],
+        "jewelryPendulums": [
+          "earring_*",
+          "Earring_*",
+          "pendant_*",
+          "necklace_*",
+          "chain_*",
+          "charm_*",
+          "tassel_*"
+        ]
+      },
+      "poseDrivenJcmRules": [
+        {
+          "ruleId": "thigh_fwd_l",
+          "boneCanonical": "thigh_l",
+          "boneLocal": "LeftUpperLeg",
+          "axis": "X",
+          "minAngleDeg": 15.0,
+          "maxAngleDeg": 115.0,
+          "morphNamesByTarget": {
+            "Genesis8": [
+              "pJCMThighFwd_115_L",
+              "pJCMThighFwd_57_L"
+            ],
+            "Genesis9": [
+              "body_bs_ThighFwd_115_L",
+              "pJCMThighFwd_115_L"
+            ],
+            "Genesis3": [
+              "pJCMThighFwd_115_L",
+              "pJCMThighFwd_57_L"
+            ],
+            "Canonical": [
+              "JCM_ThighFwd_L",
+              "Fix_HipBend_L"
+            ]
+          },
+          "includeClothingMeshes": true,
+          "clothMorphPatterns": [
+            "*ThighFwd*L*",
+            "*HipFold*L*",
+            "Fix_*Thigh*L*"
+          ]
+        },
+        {
+          "ruleId": "thigh_fwd_r",
+          "boneCanonical": "thigh_r",
+          "boneLocal": "RightUpperLeg",
+          "axis": "X",
+          "minAngleDeg": 15.0,
+          "maxAngleDeg": 115.0,
+          "morphNamesByTarget": {
+            "Genesis8": [
+              "pJCMThighFwd_115_R",
+              "pJCMThighFwd_57_R"
+            ],
+            "Genesis9": [
+              "body_bs_ThighFwd_115_R",
+              "pJCMThighFwd_115_R"
+            ],
+            "Genesis3": [
+              "pJCMThighFwd_115_R",
+              "pJCMThighFwd_57_R"
+            ],
+            "Canonical": [
+              "JCM_ThighFwd_R",
+              "Fix_HipBend_R"
+            ]
+          },
+          "includeClothingMeshes": true,
+          "clothMorphPatterns": [
+            "*ThighFwd*R*",
+            "*HipFold*R*",
+            "Fix_*Thigh*R*"
+          ]
+        },
+        {
+          "ruleId": "knee_bend_l",
+          "boneCanonical": "calf_l",
+          "boneLocal": "LeftLowerLeg",
+          "axis": "X",
+          "minAngleDeg": 20.0,
+          "maxAngleDeg": 155.0,
+          "morphNamesByTarget": {
+            "Genesis8": [
+              "pJCMShinBend_155_L",
+              "pJCMShinBend_90_L"
+            ],
+            "Genesis9": [
+              "body_bs_ShinBend_155_L",
+              "pJCMShinBend_155_L"
+            ],
+            "Genesis3": [
+              "pJCMShinBend_155_L",
+              "pJCMShinBend_90_L"
+            ],
+            "Canonical": [
+              "JCM_KneeBend_L",
+              "Fix_KneeBend_L"
+            ]
+          },
+          "includeClothingMeshes": true,
+          "clothMorphPatterns": [
+            "*ShinBend*L*",
+            "*KneeFold*L*",
+            "Fix_*Knee*L*"
+          ]
+        },
+        {
+          "ruleId": "knee_bend_r",
+          "boneCanonical": "calf_r",
+          "boneLocal": "RightLowerLeg",
+          "axis": "X",
+          "minAngleDeg": 20.0,
+          "maxAngleDeg": 155.0,
+          "morphNamesByTarget": {
+            "Genesis8": [
+              "pJCMShinBend_155_R",
+              "pJCMShinBend_90_R"
+            ],
+            "Genesis9": [
+              "body_bs_ShinBend_155_R",
+              "pJCMShinBend_155_R"
+            ],
+            "Genesis3": [
+              "pJCMShinBend_155_R",
+              "pJCMShinBend_90_R"
+            ],
+            "Canonical": [
+              "JCM_KneeBend_R",
+              "Fix_KneeBend_R"
+            ]
+          },
+          "includeClothingMeshes": true,
+          "clothMorphPatterns": [
+            "*ShinBend*R*",
+            "*KneeFold*R*",
+            "Fix_*Knee*R*"
+          ]
+        },
+        {
+          "ruleId": "shoulder_down_l",
+          "boneCanonical": "upperarm_l",
+          "boneLocal": "LeftUpperArm",
+          "axis": "Z",
+          "minAngleDeg": 10.0,
+          "maxAngleDeg": 55.0,
+          "morphNamesByTarget": {
+            "Genesis8": [
+              "pJCMShldrDown_40_L",
+              "pJCMShldrFront_L"
+            ],
+            "Genesis9": [
+              "body_bs_UpperArmDown_L",
+              "pJCMShldrDown_40_L"
+            ],
+            "Genesis3": [
+              "pJCMShldrDown_40_L"
+            ],
+            "Canonical": [
+              "JCM_ShoulderDown_L",
+              "Fix_ArmpitFold_L"
+            ]
+          },
+          "includeClothingMeshes": true,
+          "clothMorphPatterns": [
+            "*ShldrDown*L*",
+            "*Armpit*L*",
+            "Fix_*Sleeve*L*"
+          ]
+        },
+        {
+          "ruleId": "shoulder_down_r",
+          "boneCanonical": "upperarm_r",
+          "boneLocal": "RightUpperArm",
+          "axis": "Z",
+          "minAngleDeg": 10.0,
+          "maxAngleDeg": 55.0,
+          "morphNamesByTarget": {
+            "Genesis8": [
+              "pJCMShldrDown_40_R",
+              "pJCMShldrFront_R"
+            ],
+            "Genesis9": [
+              "body_bs_UpperArmDown_R",
+              "pJCMShldrDown_40_R"
+            ],
+            "Genesis3": [
+              "pJCMShldrDown_40_R"
+            ],
+            "Canonical": [
+              "JCM_ShoulderDown_R",
+              "Fix_ArmpitFold_R"
+            ]
+          },
+          "includeClothingMeshes": true,
+          "clothMorphPatterns": [
+            "*ShldrDown*R*",
+            "*Armpit*R*",
+            "Fix_*Sleeve*R*"
+          ]
+        },
+        {
+          "ruleId": "elbow_bend_l",
+          "boneCanonical": "lowerarm_l",
+          "boneLocal": "LeftLowerArm",
+          "axis": "Y",
+          "minAngleDeg": 20.0,
+          "maxAngleDeg": 135.0,
+          "morphNamesByTarget": {
+            "Genesis8": [
+              "pJCMForeArmFwd_135_L",
+              "pJCMForeArmFwd_75_L"
+            ],
+            "Genesis9": [
+              "body_bs_ForearmBend_135_L",
+              "pJCMForeArmFwd_135_L"
+            ],
+            "Genesis3": [
+              "pJCMForeArmFwd_135_L"
+            ],
+            "Canonical": [
+              "JCM_ElbowBend_L",
+              "Fix_ElbowFold_L"
+            ]
+          },
+          "includeClothingMeshes": true,
+          "clothMorphPatterns": [
+            "*ForeArmFwd*L*",
+            "*ElbowFold*L*",
+            "Fix_*Elbow*L*"
+          ]
+        },
+        {
+          "ruleId": "elbow_bend_r",
+          "boneCanonical": "lowerarm_r",
+          "boneLocal": "RightLowerArm",
+          "axis": "Y",
+          "minAngleDeg": 20.0,
+          "maxAngleDeg": 135.0,
+          "morphNamesByTarget": {
+            "Genesis8": [
+              "pJCMForeArmFwd_135_R",
+              "pJCMForeArmFwd_75_R"
+            ],
+            "Genesis9": [
+              "body_bs_ForearmBend_135_R",
+              "pJCMForeArmFwd_135_R"
+            ],
+            "Genesis3": [
+              "pJCMForeArmFwd_135_R"
+            ],
+            "Canonical": [
+              "JCM_ElbowBend_R",
+              "Fix_ElbowFold_R"
+            ]
+          },
+          "includeClothingMeshes": true,
+          "clothMorphPatterns": [
+            "*ForeArmFwd*R*",
+            "*ElbowFold*R*",
+            "Fix_*Elbow*R*"
+          ]
+        },
+        {
+          "ruleId": "abdomen_fwd",
+          "boneCanonical": "spine_01",
+          "boneLocal": "Spine",
+          "axis": "X",
+          "minAngleDeg": 10.0,
+          "maxAngleDeg": 45.0,
+          "morphNamesByTarget": {
+            "Genesis8": [
+              "pJCMAbdomenFwd_35",
+              "pJCMAbdomenLowerFwd_Navel"
+            ],
+            "Genesis9": [
+              "body_bs_Spine1Fwd_35",
+              "pJCMAbdomenFwd_35"
+            ],
+            "Genesis3": [
+              "pJCMAbdomenFwd_35"
+            ],
+            "Canonical": [
+              "JCM_AbdomenFwd",
+              "Fix_WaistCrease"
+            ]
+          },
+          "includeClothingMeshes": true,
+          "clothMorphPatterns": [
+            "*AbdomenFwd*",
+            "*WaistFold*",
+            "*WaistCrease*",
+            "Fix_*Torso*"
+          ]
+        }
+      ]
     }
-  }
+  },
+  "kinematicChains": {
+    "spineChain": [
+      "pelvis",
+      "spine_01",
+      "spine_03",
+      "spine_04",
+      "spine_05",
+      "neck_01",
+      "neck_02",
+      "head"
+    ],
+    "ikLimbs": {
+      "left_leg": {
+        "root": "thigh_l",
+        "mid": "calf_l",
+        "effector": "foot_l",
+        "poleAxisHint": "-Y"
+      },
+      "right_leg": {
+        "root": "thigh_r",
+        "mid": "calf_r",
+        "effector": "foot_r",
+        "poleAxisHint": "-Y"
+      }
+    },
+    "wingChains": [
+      "wing_*",
+      "wing_l_*",
+      "wing_r_*",
+      "lWing*",
+      "rWing*",
+      "l_wing*",
+      "r_wing*",
+      "Wing_L_*",
+      "Wing_R_*"
+    ],
+    "tailChains": [
+      "tail_*",
+      "Tail_*",
+      "tailSeg*",
+      "tentacle_*",
+      "Tentacle_*",
+      "naga_*",
+      "Naga_*"
+    ],
+    "archetypeLimbPresets": {
+      "humanoid": {
+        "left_leg": {
+          "root": "thigh_l",
+          "mid": "calf_l",
+          "effector": "foot_l",
+          "poleAxisHint": "-Y"
+        },
+        "right_leg": {
+          "root": "thigh_r",
+          "mid": "calf_r",
+          "effector": "foot_r",
+          "poleAxisHint": "-Y"
+        }
+      },
+      "quadruped": {
+        "front_left": {
+          "root": "upperarm_l",
+          "mid": "lowerarm_l",
+          "effector": "hand_l",
+          "poleAxisHint": "+Y"
+        },
+        "front_right": {
+          "root": "upperarm_r",
+          "mid": "lowerarm_r",
+          "effector": "hand_r",
+          "poleAxisHint": "+Y"
+        },
+        "back_left": {
+          "root": "thigh_l",
+          "mid": "calf_l",
+          "effector": "foot_l",
+          "poleAxisHint": "-Y"
+        },
+        "back_right": {
+          "root": "thigh_r",
+          "mid": "calf_r",
+          "effector": "foot_r",
+          "poleAxisHint": "-Y"
+        }
+      },
+      "centaur": {
+        "front_left": {
+          "root": "front_thigh_l",
+          "mid": "front_calf_l",
+          "effector": "front_foot_l",
+          "poleAxisHint": "-Y"
+        },
+        "front_right": {
+          "root": "front_thigh_r",
+          "mid": "front_calf_r",
+          "effector": "front_foot_r",
+          "poleAxisHint": "-Y"
+        },
+        "back_left": {
+          "root": "thigh_l",
+          "mid": "calf_l",
+          "effector": "foot_l",
+          "poleAxisHint": "-Y"
+        },
+        "back_right": {
+          "root": "thigh_r",
+          "mid": "calf_r",
+          "effector": "foot_r",
+          "poleAxisHint": "-Y"
+        }
+      },
+      "arachnid": {
+        "leg_1": {
+          "root": "leg1_coxa_l",
+          "mid": "leg1_femur_l",
+          "effector": "leg1_tarsus_l",
+          "poleAxisHint": "+Z"
+        },
+        "leg_2": {
+          "root": "leg2_coxa_l",
+          "mid": "leg2_femur_l",
+          "effector": "leg2_tarsus_l",
+          "poleAxisHint": "+Z"
+        },
+        "leg_3": {
+          "root": "leg3_coxa_l",
+          "mid": "leg3_femur_l",
+          "effector": "leg3_tarsus_l",
+          "poleAxisHint": "+Z"
+        },
+        "leg_4": {
+          "root": "leg4_coxa_l",
+          "mid": "leg4_femur_l",
+          "effector": "leg4_tarsus_l",
+          "poleAxisHint": "+Z"
+        },
+        "leg_5": {
+          "root": "leg1_coxa_r",
+          "mid": "leg1_femur_r",
+          "effector": "leg1_tarsus_r",
+          "poleAxisHint": "+Z"
+        },
+        "leg_6": {
+          "root": "leg2_coxa_r",
+          "mid": "leg2_femur_r",
+          "effector": "leg2_tarsus_r",
+          "poleAxisHint": "+Z"
+        },
+        "leg_7": {
+          "root": "leg3_coxa_r",
+          "mid": "leg3_femur_r",
+          "effector": "leg3_tarsus_r",
+          "poleAxisHint": "+Z"
+        },
+        "leg_8": {
+          "root": "leg4_coxa_r",
+          "mid": "leg4_femur_r",
+          "effector": "leg4_tarsus_r",
+          "poleAxisHint": "+Z"
+        }
+      },
+      "naga": {}
+    }
+  },
+  "secondaryPhysicsNodes": {
+    "pectorals": [
+      "clavicle_pec_l",
+      "clavicle_pec_r"
+    ],
+    "breathingBones": [
+      "spine_04",
+      "spine_05"
+    ],
+    "breathingMorphs": [
+      "CTRLBreathing",
+      "PBMChestExpand",
+      "Breathing_Chest",
+      "Breast_Volume"
+    ],
+    "hairBones": [
+      "hair_*",
+      "Hair_*",
+      "ponytail_*",
+      "bangs_*",
+      "strand_*",
+      "lHair*",
+      "rHair*"
+    ],
+    "clothBones": [
+      "skirt_*",
+      "Skirt_*",
+      "cape_*",
+      "Cape_*",
+      "coat_*",
+      "sleeve_*",
+      "ribbon_*",
+      "cloth_*"
+    ],
+    "jewelryPendulums": [
+      "earring_*",
+      "Earring_*",
+      "pendant_*",
+      "necklace_*",
+      "chain_*",
+      "charm_*",
+      "tassel_*"
+    ]
+  },
+  "poseDrivenJcmRules": [
+    {
+      "ruleId": "thigh_fwd_l",
+      "boneCanonical": "thigh_l",
+      "boneLocal": "thigh_l",
+      "axis": "X",
+      "minAngleDeg": 15.0,
+      "maxAngleDeg": 115.0,
+      "morphNamesByTarget": {
+        "Genesis8": [
+          "pJCMThighFwd_115_L",
+          "pJCMThighFwd_57_L"
+        ],
+        "Genesis9": [
+          "body_bs_ThighFwd_115_L",
+          "pJCMThighFwd_115_L"
+        ],
+        "Genesis3": [
+          "pJCMThighFwd_115_L",
+          "pJCMThighFwd_57_L"
+        ],
+        "Canonical": [
+          "JCM_ThighFwd_L",
+          "Fix_HipBend_L"
+        ]
+      },
+      "includeClothingMeshes": true,
+      "clothMorphPatterns": [
+        "*ThighFwd*L*",
+        "*HipFold*L*",
+        "Fix_*Thigh*L*"
+      ]
+    },
+    {
+      "ruleId": "thigh_fwd_r",
+      "boneCanonical": "thigh_r",
+      "boneLocal": "thigh_r",
+      "axis": "X",
+      "minAngleDeg": 15.0,
+      "maxAngleDeg": 115.0,
+      "morphNamesByTarget": {
+        "Genesis8": [
+          "pJCMThighFwd_115_R",
+          "pJCMThighFwd_57_R"
+        ],
+        "Genesis9": [
+          "body_bs_ThighFwd_115_R",
+          "pJCMThighFwd_115_R"
+        ],
+        "Genesis3": [
+          "pJCMThighFwd_115_R",
+          "pJCMThighFwd_57_R"
+        ],
+        "Canonical": [
+          "JCM_ThighFwd_R",
+          "Fix_HipBend_R"
+        ]
+      },
+      "includeClothingMeshes": true,
+      "clothMorphPatterns": [
+        "*ThighFwd*R*",
+        "*HipFold*R*",
+        "Fix_*Thigh*R*"
+      ]
+    },
+    {
+      "ruleId": "knee_bend_l",
+      "boneCanonical": "calf_l",
+      "boneLocal": "calf_l",
+      "axis": "X",
+      "minAngleDeg": 20.0,
+      "maxAngleDeg": 155.0,
+      "morphNamesByTarget": {
+        "Genesis8": [
+          "pJCMShinBend_155_L",
+          "pJCMShinBend_90_L"
+        ],
+        "Genesis9": [
+          "body_bs_ShinBend_155_L",
+          "pJCMShinBend_155_L"
+        ],
+        "Genesis3": [
+          "pJCMShinBend_155_L",
+          "pJCMShinBend_90_L"
+        ],
+        "Canonical": [
+          "JCM_KneeBend_L",
+          "Fix_KneeBend_L"
+        ]
+      },
+      "includeClothingMeshes": true,
+      "clothMorphPatterns": [
+        "*ShinBend*L*",
+        "*KneeFold*L*",
+        "Fix_*Knee*L*"
+      ]
+    },
+    {
+      "ruleId": "knee_bend_r",
+      "boneCanonical": "calf_r",
+      "boneLocal": "calf_r",
+      "axis": "X",
+      "minAngleDeg": 20.0,
+      "maxAngleDeg": 155.0,
+      "morphNamesByTarget": {
+        "Genesis8": [
+          "pJCMShinBend_155_R",
+          "pJCMShinBend_90_R"
+        ],
+        "Genesis9": [
+          "body_bs_ShinBend_155_R",
+          "pJCMShinBend_155_R"
+        ],
+        "Genesis3": [
+          "pJCMShinBend_155_R",
+          "pJCMShinBend_90_R"
+        ],
+        "Canonical": [
+          "JCM_KneeBend_R",
+          "Fix_KneeBend_R"
+        ]
+      },
+      "includeClothingMeshes": true,
+      "clothMorphPatterns": [
+        "*ShinBend*R*",
+        "*KneeFold*R*",
+        "Fix_*Knee*R*"
+      ]
+    },
+    {
+      "ruleId": "shoulder_down_l",
+      "boneCanonical": "upperarm_l",
+      "boneLocal": "upperarm_l",
+      "axis": "Z",
+      "minAngleDeg": 10.0,
+      "maxAngleDeg": 55.0,
+      "morphNamesByTarget": {
+        "Genesis8": [
+          "pJCMShldrDown_40_L",
+          "pJCMShldrFront_L"
+        ],
+        "Genesis9": [
+          "body_bs_UpperArmDown_L",
+          "pJCMShldrDown_40_L"
+        ],
+        "Genesis3": [
+          "pJCMShldrDown_40_L"
+        ],
+        "Canonical": [
+          "JCM_ShoulderDown_L",
+          "Fix_ArmpitFold_L"
+        ]
+      },
+      "includeClothingMeshes": true,
+      "clothMorphPatterns": [
+        "*ShldrDown*L*",
+        "*Armpit*L*",
+        "Fix_*Sleeve*L*"
+      ]
+    },
+    {
+      "ruleId": "shoulder_down_r",
+      "boneCanonical": "upperarm_r",
+      "boneLocal": "upperarm_r",
+      "axis": "Z",
+      "minAngleDeg": 10.0,
+      "maxAngleDeg": 55.0,
+      "morphNamesByTarget": {
+        "Genesis8": [
+          "pJCMShldrDown_40_R",
+          "pJCMShldrFront_R"
+        ],
+        "Genesis9": [
+          "body_bs_UpperArmDown_R",
+          "pJCMShldrDown_40_R"
+        ],
+        "Genesis3": [
+          "pJCMShldrDown_40_R"
+        ],
+        "Canonical": [
+          "JCM_ShoulderDown_R",
+          "Fix_ArmpitFold_R"
+        ]
+      },
+      "includeClothingMeshes": true,
+      "clothMorphPatterns": [
+        "*ShldrDown*R*",
+        "*Armpit*R*",
+        "Fix_*Sleeve*R*"
+      ]
+    },
+    {
+      "ruleId": "elbow_bend_l",
+      "boneCanonical": "lowerarm_l",
+      "boneLocal": "lowerarm_l",
+      "axis": "Y",
+      "minAngleDeg": 20.0,
+      "maxAngleDeg": 135.0,
+      "morphNamesByTarget": {
+        "Genesis8": [
+          "pJCMForeArmFwd_135_L",
+          "pJCMForeArmFwd_75_L"
+        ],
+        "Genesis9": [
+          "body_bs_ForearmBend_135_L",
+          "pJCMForeArmFwd_135_L"
+        ],
+        "Genesis3": [
+          "pJCMForeArmFwd_135_L"
+        ],
+        "Canonical": [
+          "JCM_ElbowBend_L",
+          "Fix_ElbowFold_L"
+        ]
+      },
+      "includeClothingMeshes": true,
+      "clothMorphPatterns": [
+        "*ForeArmFwd*L*",
+        "*ElbowFold*L*",
+        "Fix_*Elbow*L*"
+      ]
+    },
+    {
+      "ruleId": "elbow_bend_r",
+      "boneCanonical": "lowerarm_r",
+      "boneLocal": "lowerarm_r",
+      "axis": "Y",
+      "minAngleDeg": 20.0,
+      "maxAngleDeg": 135.0,
+      "morphNamesByTarget": {
+        "Genesis8": [
+          "pJCMForeArmFwd_135_R",
+          "pJCMForeArmFwd_75_R"
+        ],
+        "Genesis9": [
+          "body_bs_ForearmBend_135_R",
+          "pJCMForeArmFwd_135_R"
+        ],
+        "Genesis3": [
+          "pJCMForeArmFwd_135_R"
+        ],
+        "Canonical": [
+          "JCM_ElbowBend_R",
+          "Fix_ElbowFold_R"
+        ]
+      },
+      "includeClothingMeshes": true,
+      "clothMorphPatterns": [
+        "*ForeArmFwd*R*",
+        "*ElbowFold*R*",
+        "Fix_*Elbow*R*"
+      ]
+    },
+    {
+      "ruleId": "abdomen_fwd",
+      "boneCanonical": "spine_01",
+      "boneLocal": "spine_01",
+      "axis": "X",
+      "minAngleDeg": 10.0,
+      "maxAngleDeg": 45.0,
+      "morphNamesByTarget": {
+        "Genesis8": [
+          "pJCMAbdomenFwd_35",
+          "pJCMAbdomenLowerFwd_Navel"
+        ],
+        "Genesis9": [
+          "body_bs_Spine1Fwd_35",
+          "pJCMAbdomenFwd_35"
+        ],
+        "Genesis3": [
+          "pJCMAbdomenFwd_35"
+        ],
+        "Canonical": [
+          "JCM_AbdomenFwd",
+          "Fix_WaistCrease"
+        ]
+      },
+      "includeClothingMeshes": true,
+      "clothMorphPatterns": [
+        "*AbdomenFwd*",
+        "*WaistFold*",
+        "*WaistCrease*",
+        "Fix_*Torso*"
+      ]
+    }
+  ]
 }

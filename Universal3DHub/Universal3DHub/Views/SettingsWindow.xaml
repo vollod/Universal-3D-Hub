@@ -258,6 +258,9 @@
                                 <RowDefinition Height="Auto" />
                                 <RowDefinition Height="Auto" />
                                 <RowDefinition Height="Auto" />
+                                <RowDefinition Height="Auto" />
+                                <RowDefinition Height="Auto" />
+                                <RowDefinition Height="Auto" />
                             </Grid.RowDefinitions>
 
                             <TextBlock Grid.Row="0" Grid.Column="0" Text="Base URL (OpenAI-compatible)" VerticalAlignment="Center" Margin="0,0,8,8" />
@@ -313,6 +316,24 @@
                                      Text="{Binding EditableSettings.MaxCopilotAgentSteps}"
                                      Margin="0,0,0,8"
                                      ToolTip="Количество автономных шагов agent_tool за один запрос в Копилоте (по умолчанию 14, диапазон 5–30)." />
+
+                            <TextBlock Grid.Row="12" Grid.Column="0" Text="SD / Flux URL (A1111/ComfyUI)" VerticalAlignment="Center" Margin="0,0,8,8" />
+                            <TextBox Grid.Row="12" Grid.Column="1"
+                                     Text="{Binding EditableSettings.LocalSdBaseUrl}"
+                                     Margin="0,0,0,8"
+                                     ToolTip="A1111/Forge: http://127.0.0.1:7860 | ComfyUI (SDXL/Flux): http://127.0.0.1:8188" />
+
+                            <TextBlock Grid.Row="13" Grid.Column="0" Text="SD бэкенд (auto/a1111/comfyui)" VerticalAlignment="Center" Margin="0,0,8,8" />
+                            <TextBox Grid.Row="13" Grid.Column="1"
+                                     Text="{Binding EditableSettings.LocalSdBackend}"
+                                     Margin="0,0,0,8"
+                                     ToolTip="auto (по порту :8188 -> ComfyUI, иначе A1111) | a1111 | comfyui" />
+
+                            <TextBlock Grid.Row="14" Grid.Column="0" Text="Размер текстур SD (512–2048)" VerticalAlignment="Center" Margin="0,0,8,8" />
+                            <TextBox Grid.Row="14" Grid.Column="1"
+                                     Text="{Binding EditableSettings.LocalSdDefaultSize}"
+                                     Margin="0,0,0,8"
+                                     ToolTip="Размер стороны генерации в пикселях (512, 1024 или 2048 — степень двойки)." />
                         </Grid>
 
                         <CheckBox Content="Использовать agent-orchestrator-fast в интерактивном чате 3D-Копилота (быстрые шаги без 3-ролевого ожидания)"
@@ -323,6 +344,9 @@
                                   Margin="0,0,0,8" />
                         <CheckBox Content="Выгружать ИИ-модель из VRAM перед запуском тяжелых 3D-шагов (Blender / Max / ModKit / UE5 / Unity)"
                                   IsChecked="{Binding EditableSettings.UnloadModelBeforeHeavy3DStep}"
+                                  Margin="0,0,0,8" />
+                        <CheckBox Content="Выгружать ИИ-модель из VRAM перед генерацией текстур SD / Flux (защита 8 ГБ VRAM)"
+                                  IsChecked="{Binding EditableSettings.UnloadAiBeforeSdGeneration}"
                                   Margin="0,0,0,14" />
 
                         <StackPanel Orientation="Horizontal">

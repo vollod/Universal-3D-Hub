@@ -372,9 +372,9 @@ public sealed partial class LocalAiService : IDisposable
         return CodeFenceRegex().Replace(text, $"[скрипт для {fromContext} выполнен и скрыт при переходе на другую станцию]");
     }
 
-    public async Task UnloadVramModelAsync(AppSettings settings, Action<string> log, CancellationToken ct)
+    public async Task UnloadVramModelAsync(AppSettings settings, Action<string> log, CancellationToken ct, bool force = false)
     {
-        if (!settings.UnloadModelBeforeHeavy3DStep)
+        if (!force && !settings.UnloadModelBeforeHeavy3DStep)
         {
             return;
         }
