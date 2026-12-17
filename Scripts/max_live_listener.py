@@ -7,11 +7,12 @@ Universal 3D Hub — Live Command Listener for Autodesk 3ds Max 2024+ (Этап 
 
 Возможности:
   - Слушает TCP JSON-команды на 127.0.0.1:17347.
-  - Поддерживает ping, inspect_scene, атомарные action (включая capture_scene_pose_hierarchy и apply_baked_animation) и произвольный exec в главном Qt-потоке.
-  - Автоматически оборачивает выполнение в pymxs.undo(True, "AI Bio Animation").
+  - Поддерживает ping, inspect_scene, атомарные action (включая capture_scene_pose_hierarchy, apply_baked_animation, apply_materials_spec, extract_materials_spec, validate_scene_qa, optimize_mesh_prooptimizer, align_pivot_origin, add_edit_poly и capture_qa_views) и произвольный exec в главном Qt-потоке.
+  - Автоматически оборачивает мутирующие операции в pymxs.undo(True, "AI Bio Animation" / "Universal3DHub: ...").
 """
 
 import contextlib
+import fnmatch
 import io
 import json
 import math
@@ -649,7 +650,25 @@ def _run_structured_action(payload: dict) -> dict:
     if action == "apply_baked_animation":
         return _apply_baked_animation(payload)
 
+    if action in ("extract_materials_spec", "extract_materials"):
+        return _extract_materials_spec(payload)
+
+    if action == "validate_scene_qa":
+        return _validate_max_scene_qa(payload)
+
     with pymxs.undo(True, f"Universal3DHub: {action}"):
+        if action in ("apply_materials_spec", "apply_materials"):
+            return _apply_materials_spec(payload)
+
+        if action in ("optimize_mesh_prooptimizer", "prooptimizer", "optimize_mesh"):
+            return _optimize_mesh_prooptimizer(payload)
+
+        if action in ("align_pivot_origin", "align_pivot", "center_pivot_origin"):
+            return _align_pivot_origin(payload)
+
+        if action in ("add_edit_poly", "edit_poly"):
+            return _add_edit_poly_modifier(payload)
+
         if action == "set_skin_bone_limit":
             limit = int(payload.get("limit", 4))
             nodes = _resolve_target_nodes(payload.get("target"))
@@ -971,6 +990,1337 @@ def _capture_qa_views(payload: dict) -> dict:
                 "unitScaleCm": unit_cm,
             },
         },
+    }
+
+
+_MAX_IMAGE_EXTS = (".png", ".tga", ".jpg", ".jpeg", ".tif", ".tiff", ".exr", ".bmp", ".dds")
+
+
+def _set_mxs_attr(obj, attr_name: str, value) -> bool:
+    try:
+        setattr(obj, attr_name, value)
+        return True
+    except Exception:
+        return False
+
+
+def _get_mxs_attr(obj, attr_name: str, default=None):
+    try:
+        return getattr(obj, attr_name)
+    except Exception:
+        return default
+
+
+def _norm_token(text: str) -> str:
+    return re.sub(r"[^a-z0-9]+", "", str(text or "").lower())
+
+
+def _find_max_texture_files(textures_dir: str | None) -> list[str]:
+    if not textures_dir:
+        return []
+    root = str(textures_dir).strip()
+    if not root or not os.path.isdir(root):
+        return []
+    found: list[str] = []
+    for dirpath, _, filenames in os.walk(root):
+        for fname in sorted(filenames):
+            if os.path.splitext(fname)[1].lower() in _MAX_IMAGE_EXTS:
+                found.append(os.path.join(dirpath, fname).replace("\\", "/"))
+    return found
+
+
+def _resolve_tex_candidate_path(raw_path: str | None, base_dirs: list[str]) -> str:
+    candidate = str(raw_path or "").strip()
+    if not candidate:
+        return ""
+    if os.path.exists(candidate):
+        return os.path.abspath(candidate).replace("\\", "/")
+    norm_rel = candidate.replace("\\", "/").lstrip("/")
+    fname = os.path.basename(norm_rel)
+    for bdir in base_dirs:
+        if not bdir:
+            continue
+        p1 = os.path.join(bdir, norm_rel)
+        if os.path.exists(p1):
+            return os.path.abspath(p1).replace("\\", "/")
+        p2 = os.path.join(bdir, fname)
+        if fname and os.path.exists(p2):
+            return os.path.abspath(p2).replace("\\", "/")
+    return ""
+
+
+def _match_max_texture_for_material(tex_files: list[str], mat_name: str, suffixes: tuple[str, ...]) -> str:
+    if not tex_files:
+        return ""
+    mat_tok = _norm_token(mat_name)
+    scored: list[tuple[int, str]] = []
+    for path in tex_files:
+        stem = os.path.splitext(os.path.basename(path))[0]
+        stem_lower = stem.lower()
+        stem_tok = _norm_token(stem)
+        matched_suffix = False
+        for sfx in suffixes:
+            sfx_low = sfx.lower()
+            if stem_lower.endswith(sfx_low):
+                matched_suffix = True
+                break
+        if not matched_suffix:
+            continue
+        score = 2 if (mat_tok and mat_tok in stem_tok) else 1
+        scored.append((score, path))
+    if not scored:
+        return ""
+    scored.sort(key=lambda item: (-item[0], len(os.path.basename(item[1]))))
+    best_score, best_path = scored[0]
+    if best_score >= 2:
+        return best_path
+    # При наличии нескольких разных текстур одного типа в папке не подставляем чужую карту без совпадения имени
+    if len(scored) == 1:
+        return best_path
+    return ""
+
+
+def _create_max_bitmap_tex(file_path: str, is_data: bool = False):
+    if not file_path or not os.path.exists(file_path):
+        return None
+    norm_path = os.path.abspath(file_path).replace("\\", "/")
+    bmp = rt.Bitmaptexture()
+    if is_data:
+        loaded = None
+        with contextlib.suppress(Exception):
+            loaded = rt.openBitMap(norm_path, gamma=1.0)
+        if loaded is not None:
+            _set_mxs_attr(bmp, "bitmap", loaded)
+    _set_mxs_attr(bmp, "filename", norm_path)
+    _set_mxs_attr(bmp, "name", os.path.splitext(os.path.basename(norm_path))[0])
+    return bmp
+
+
+def _wrap_normal_bump(bitmap_tex, mult: float = 1.0, flip_green: bool = False):
+    if bitmap_tex is None:
+        return None
+    try:
+        nb = rt.Normal_Bump()
+        nb.normal_map = bitmap_tex
+        _set_mxs_attr(nb, "mult_spin", float(mult))
+        _set_mxs_attr(nb, "flipgreen", bool(flip_green))
+        return nb
+    except Exception:
+        return bitmap_tex
+
+
+def _wrap_orm_channel(orm_tex, channel_index: int, suffix_label: str):
+    if orm_tex is None:
+        return None
+    try:
+        cc = rt.Color_Correction()
+        cc.map = orm_tex
+        _set_mxs_attr(cc, "name", f"{getattr(orm_tex, 'name', 'ORM')}_{suffix_label}")
+        # rewireMode = 1 (Custom): 0=Red (AO), 1=Green (Roughness), 2=Blue (Metallic)
+        _set_mxs_attr(cc, "rewireMode", 1)
+        _set_mxs_attr(cc, "rewireR", int(channel_index))
+        _set_mxs_attr(cc, "rewireG", int(channel_index))
+        _set_mxs_attr(cc, "rewireB", int(channel_index))
+        _set_mxs_attr(cc, "rewireA", 3)
+        return cc
+    except Exception:
+        return orm_tex
+
+
+def _unwrap_max_tex_path(tex_obj, depth: int = 0) -> tuple[str, bool]:
+    if tex_obj is None or depth > 6:
+        return "", False
+    cls_name = ""
+    with contextlib.suppress(Exception):
+        cls_name = str(rt.classOf(tex_obj))
+    is_normal_node = "normal" in cls_name.lower()
+
+    fname = _get_mxs_attr(tex_obj, "filename", None)
+    if fname:
+        p = str(fname).strip().replace("\\", "/")
+        if p:
+            return p, is_normal_node
+
+    bmp = _get_mxs_attr(tex_obj, "bitmap", None)
+    if bmp is not None:
+        bf = _get_mxs_attr(bmp, "filename", None)
+        if bf:
+            p = str(bf).strip().replace("\\", "/")
+            if p:
+                return p, is_normal_node
+
+    for sub_attr in ("normal_map", "bump_map", "map", "map1", "color_map"):
+        sub = _get_mxs_attr(tex_obj, sub_attr, None)
+        if sub is not None:
+            p, sub_is_norm = _unwrap_max_tex_path(sub, depth + 1)
+            if p:
+                return p, (is_normal_node or sub_is_norm)
+
+    return "", is_normal_node
+
+
+def _parse_rgba_to_floats(val, default: tuple[float, float, float, float] = (0.8, 0.8, 0.8, 1.0)) -> list[float]:
+    if isinstance(val, str):
+        hx = val.strip().lstrip("#")
+        if len(hx) in (6, 8) and re.fullmatch(r"[0-9a-fA-F]+", hx):
+            r = int(hx[0:2], 16) / 255.0
+            g = int(hx[2:4], 16) / 255.0
+            b = int(hx[4:6], 16) / 255.0
+            a = int(hx[6:8], 16) / 255.0 if len(hx) == 8 else 1.0
+            return [round(r, 4), round(g, 4), round(b, 4), round(a, 4)]
+    if isinstance(val, dict):
+        vals = [
+            _safe_float(val.get("r", default[0]), default[0]),
+            _safe_float(val.get("g", default[1]), default[1]),
+            _safe_float(val.get("b", default[2]), default[2]),
+            _safe_float(val.get("a", default[3]), default[3]),
+        ]
+    elif isinstance(val, (list, tuple)) and len(val) >= 3:
+        vals = [
+            _safe_float(val[0], default[0]),
+            _safe_float(val[1], default[1]),
+            _safe_float(val[2], default[2]),
+            _safe_float(val[3], default[3]) if len(val) > 3 else default[3],
+        ]
+    else:
+        return [default[0], default[1], default[2], default[3]]
+
+    if max(vals[:3]) > 1.001:
+        vals = [vals[0] / 255.0, vals[1] / 255.0, vals[2] / 255.0, (vals[3] / 255.0 if vals[3] > 1.001 else vals[3])]
+    return [round(max(0.0, min(1.0, c)), 4) for c in vals]
+
+
+def _floats_to_max_color(rgba: list[float]):
+    r = max(0.0, min(255.0, _safe_float(rgba[0], 0.8) * 255.0))
+    g = max(0.0, min(255.0, _safe_float(rgba[1], 0.8) * 255.0))
+    b = max(0.0, min(255.0, _safe_float(rgba[2], 0.8) * 255.0))
+    return rt.Color(r, g, b)
+
+
+def _max_color_to_rgba(col, alpha: float = 1.0) -> list[float]:
+    if col is None:
+        return [0.8, 0.8, 0.8, round(max(0.0, min(1.0, alpha)), 4)]
+    r = _safe_float(_get_mxs_attr(col, "r", 204.0), 204.0)
+    g = _safe_float(_get_mxs_attr(col, "g", 204.0), 204.0)
+    b = _safe_float(_get_mxs_attr(col, "b", 204.0), 204.0)
+    if max(r, g, b) > 1.001:
+        r /= 255.0
+        g /= 255.0
+        b /= 255.0
+    return [
+        round(max(0.0, min(1.0, r)), 4),
+        round(max(0.0, min(1.0, g)), 4),
+        round(max(0.0, min(1.0, b)), 4),
+        round(max(0.0, min(1.0, alpha)), 4),
+    ]
+
+
+def _classify_max_alpha_mode(mat_name: str, alpha_val: float, has_opacity_map: bool) -> str:
+    low = str(mat_name or "").lower()
+    if any(k in low for k in ("glass", "cornea", "water", "tear", "eye_moisture", "eyemoisture")):
+        return "BLEND"
+    if has_opacity_map or any(k in low for k in ("hair", "lash", "brow", "lace", "eyebrow", "eyelash")):
+        return "MASK"
+    if alpha_val < 0.99:
+        return "BLEND"
+    return "OPAQUE"
+
+
+def _collect_materials_from_nodes_and_scene(target_name: str | None, include_scene_fallback: bool = True) -> list[dict]:
+    """
+    Возвращает упорядоченный список записей:
+      {"material": mat, "name": str, "nodes": [node, ...], "multiSub": (multi_mat, slot_idx) | None}
+    """
+    nodes = _resolve_target_nodes(target_name) if target_name else list(rt.selection)
+    if not nodes and include_scene_fallback:
+        nodes = list(rt.objects)
+
+    records: list[dict] = []
+    seen_handles: set[str] = set()
+
+    def _mat_key(mat_obj, mat_name: str) -> str:
+        handle = _get_mxs_attr(mat_obj, "handle", None)
+        if handle is not None:
+            return f"h:{handle}"
+        return f"id:{id(mat_obj)}:{mat_name}"
+
+    def _register(mat_obj, node=None, multi_ref=None) -> None:
+        if mat_obj is None:
+            return
+        cls_str = ""
+        with contextlib.suppress(Exception):
+            cls_str = str(rt.classOf(mat_obj))
+        if cls_str == "Multimaterial":
+            sub_list = _get_mxs_attr(mat_obj, "materialList", None)
+            if sub_list is not None:
+                for idx, sub in enumerate(list(sub_list)):
+                    if sub is not None:
+                        _register(sub, node=node, multi_ref=(mat_obj, idx))
+            return
+        m_name = str(_get_mxs_attr(mat_obj, "name", "") or "Material")
+        key = _mat_key(mat_obj, m_name)
+        if key in seen_handles:
+            for rec in records:
+                if rec["key"] == key and node is not None and node not in rec["nodes"]:
+                    rec["nodes"].append(node)
+            return
+        seen_handles.add(key)
+        records.append({
+            "key": key,
+            "material": mat_obj,
+            "name": m_name,
+            "nodes": [node] if node is not None else [],
+            "multiRef": multi_ref,
+        })
+
+    for obj in nodes:
+        mat = _get_mxs_attr(obj, "material", None)
+        if mat is not None:
+            _register(mat, node=obj)
+
+    if include_scene_fallback and not target_name:
+        with contextlib.suppress(Exception):
+            for sm in list(rt.sceneMaterials):
+                _register(sm, node=None)
+
+    return records
+
+
+def _replace_or_assign_material(old_rec: dict | None, new_mat, target_nodes: list) -> None:
+    if new_mat is None:
+        return
+    if old_rec is not None:
+        multi_ref = old_rec.get("multiRef")
+        if multi_ref is not None:
+            multi_mat, slot_idx = multi_ref
+            with contextlib.suppress(Exception):
+                # MaxScript arrays are 1-based; Python wrapper on materialList supports index or 1-based Array
+                multi_mat.materialList[slot_idx] = new_mat
+        for node in old_rec.get("nodes", []):
+            with contextlib.suppress(Exception):
+                cur = _get_mxs_attr(node, "material", None)
+                if cur is None or str(rt.classOf(cur)) != "Multimaterial":
+                    node.material = new_mat
+    for node in target_nodes:
+        with contextlib.suppress(Exception):
+            if rt.superClassOf(node) == rt.GeometryClass and _get_mxs_attr(node, "material", None) is None:
+                node.material = new_mat
+
+
+def _apply_materials_spec(payload: dict) -> dict:
+    spec_path = str(payload.get("specPath") or payload.get("path") or payload.get("materialsSpecPath") or "").strip()
+    inline_materials = payload.get("materials")
+    spec_data: dict = {}
+
+    if spec_path:
+        if not os.path.exists(spec_path):
+            return {"ok": False, "output": "", "error": f"Файл materials_spec.json не найден: {spec_path}"}
+        with open(spec_path, "r", encoding="utf-8") as fh:
+            spec_data = json.load(fh)
+        if not isinstance(spec_data, dict):
+            return {"ok": False, "output": "", "error": f"Некорректная структура JSON в {spec_path}"}
+        mat_entries = spec_data.get("materials")
+    elif isinstance(inline_materials, list):
+        mat_entries = inline_materials
+    else:
+        return {"ok": False, "output": "", "error": "apply_materials_spec требует specPath к materials_spec.json или непустой массив materials."}
+
+    if not isinstance(mat_entries, list) or len(mat_entries) == 0:
+        return {"ok": True, "output": "Список материалов в materials_spec.json пуст.", "error": "", "data": {"materialsCount": 0, "materials": []}}
+
+    spec_dir = os.path.dirname(os.path.abspath(spec_path)) if spec_path else ""
+    textures_dir = str(payload.get("texturesDir") or "").strip()
+    if not textures_dir and spec_dir:
+        candidate_tex = os.path.join(spec_dir, "Textures")
+        textures_dir = candidate_tex if os.path.isdir(candidate_tex) else spec_dir
+
+    base_search_dirs = [d for d in (textures_dir, spec_dir) if d]
+    discovered_tex_files = _find_max_texture_files(textures_dir)
+    if not discovered_tex_files and spec_dir and spec_dir != textures_dir:
+        discovered_tex_files = _find_max_texture_files(spec_dir)
+
+    source_normal_fmt = str(payload.get("normalFormat") or spec_data.get("normalFormat") or "DirectX").strip()
+    if "invertNormalY" in payload:
+        flip_normal_green = bool(payload.get("invertNormalY"))
+    else:
+        flip_normal_green = source_normal_fmt.lower() == "opengl"
+
+    target_name = str(payload.get("target") or "").strip() or None
+    assign_to_target = bool(payload.get("assignToTarget", True))
+    convert_to_physical = bool(payload.get("convertToPhysical", True))
+    target_nodes = _resolve_target_nodes(target_name) if (target_name or assign_to_target) else []
+
+    existing_records = _collect_materials_from_nodes_and_scene(target_name, include_scene_fallback=True)
+    by_name: dict[str, dict] = {}
+    for rec in existing_records:
+        by_name.setdefault(rec["name"].lower(), rec)
+
+    created_count = 0
+    updated_count = 0
+    applied_list: list[dict] = []
+
+    for idx, entry in enumerate(mat_entries):
+        if not isinstance(entry, dict):
+            continue
+        mat_name = str(entry.get("name") or f"Hub_Mat_{idx + 1}").strip() or f"Hub_Mat_{idx + 1}"
+        existing_rec = by_name.get(mat_name.lower())
+
+        phys_mat = None
+        is_new = False
+        if existing_rec is not None:
+            cand_mat = existing_rec["material"]
+            if str(rt.classOf(cand_mat)) == "PhysicalMaterial":
+                phys_mat = cand_mat
+            elif convert_to_physical:
+                phys_mat = rt.PhysicalMaterial()
+                phys_mat.name = mat_name
+                _replace_or_assign_material(existing_rec, phys_mat, target_nodes if assign_to_target else [])
+                created_count += 1
+                is_new = True
+            else:
+                phys_mat = cand_mat
+        else:
+            phys_mat = rt.PhysicalMaterial()
+            phys_mat.name = mat_name
+            created_count += 1
+            is_new = True
+
+        if not is_new:
+            updated_count += 1
+
+        # Назначение на целевой узел при явном target или если материал ещё не привязан ни к чему
+        if assign_to_target:
+            node_override_name = str(entry.get("nodeName") or "").strip()
+            entry_nodes = _resolve_target_nodes(node_override_name) if node_override_name else target_nodes
+            if len(mat_entries) == 1:
+                for nd in entry_nodes:
+                    with contextlib.suppress(Exception):
+                        if rt.superClassOf(nd) == rt.GeometryClass and (existing_rec is None or _get_mxs_attr(nd, "material", None) is None):
+                            nd.material = phys_mat
+            elif existing_rec is None and entry_nodes:
+                for nd in entry_nodes:
+                    with contextlib.suppress(Exception):
+                        if rt.superClassOf(nd) == rt.GeometryClass and _get_mxs_attr(nd, "material", None) is None:
+                            nd.material = phys_mat
+
+        # PBR-параметры PhysicalMaterial
+        base_color = _parse_rgba_to_floats(entry.get("baseColor", entry.get("base_color")), (0.8, 0.8, 0.8, 1.0))
+        metallic = max(0.0, min(1.0, _safe_float(entry.get("metallic", entry.get("metalness", 0.0)), 0.0)))
+        roughness = max(0.0, min(1.0, _safe_float(entry.get("roughness", 0.5), 0.5)))
+        specular = max(0.0, min(1.0, _safe_float(entry.get("specular", 0.5), 0.5)))
+        ior_val = max(1.0, _safe_float(entry.get("ior", 1.52), 1.52))
+        em_strength = max(0.0, _safe_float(entry.get("emissionStrength", 0.0), 0.0))
+        em_color = _parse_rgba_to_floats(entry.get("emissionColor"), (0.0, 0.0, 0.0, 1.0))
+        alpha_val = max(0.0, min(1.0, _safe_float(entry.get("alpha", entry.get("cutoutOpacity", 1.0)), 1.0)))
+        alpha_mode = str(entry.get("alphaMode") or _classify_max_alpha_mode(mat_name, alpha_val, False)).strip().upper()
+        coat_val = max(0.0, min(1.0, _safe_float(entry.get("coatWeight", 0.0), 0.0)))
+        sss_val = max(0.0, min(1.0, _safe_float(entry.get("subsurfaceWeight", 0.0), 0.0)))
+
+        _set_mxs_attr(phys_mat, "Base_Color", _floats_to_max_color(base_color))
+        _set_mxs_attr(phys_mat, "Roughness", roughness)
+        _set_mxs_attr(phys_mat, "roughness_inv", False)
+        _set_mxs_attr(phys_mat, "metalness", metallic)
+        _set_mxs_attr(phys_mat, "reflectivity", specular)
+        _set_mxs_attr(phys_mat, "IOR", ior_val)
+        _set_mxs_attr(phys_mat, "emit_color", _floats_to_max_color(em_color))
+        _set_mxs_attr(phys_mat, "emission", em_strength)
+        if coat_val > 0.0:
+            _set_mxs_attr(phys_mat, "coat_weight", coat_val)
+        if sss_val > 0.0:
+            _set_mxs_attr(phys_mat, "subsurface_weight", sss_val)
+
+        if alpha_mode == "BLEND":
+            _set_mxs_attr(phys_mat, "transparency", max(0.0, min(1.0, 1.0 - alpha_val)))
+        else:
+            _set_mxs_attr(phys_mat, "transparency", 0.0)
+
+        # Разрешение текстур (явные из textures dict -> автопоиск _D / _N / _ORM / _R / _M / _Opacity в texturesDir)
+        tex_dict = entry.get("textures") if isinstance(entry.get("textures"), dict) else {}
+
+        diffuse_path = _resolve_tex_candidate_path(
+            tex_dict.get("diffuse") or tex_dict.get("albedo") or tex_dict.get("baseColor"),
+            base_search_dirs,
+        ) or _match_max_texture_for_material(discovered_tex_files, mat_name, ("_d", "_albedo", "_basecolor", "_diffuse", "_color"))
+
+        normal_path = _resolve_tex_candidate_path(
+            tex_dict.get("normal") or tex_dict.get("normalMap"),
+            base_search_dirs,
+        ) or _match_max_texture_for_material(discovered_tex_files, mat_name, ("_n", "_normal", "_nm", "_nrm"))
+
+        bump_path = "" if normal_path else (
+            _resolve_tex_candidate_path(tex_dict.get("bump"), base_search_dirs)
+            or _match_max_texture_for_material(discovered_tex_files, mat_name, ("_b", "_bump", "_height"))
+        )
+
+        orm_path = _resolve_tex_candidate_path(
+            tex_dict.get("orm") or tex_dict.get("maskMap") or tex_dict.get("packed"),
+            base_search_dirs,
+        ) or _match_max_texture_for_material(discovered_tex_files, mat_name, ("_orm", "_mra", "_maskmap"))
+
+        rough_path = _resolve_tex_candidate_path(
+            tex_dict.get("roughness"),
+            base_search_dirs,
+        ) or _match_max_texture_for_material(discovered_tex_files, mat_name, ("_r", "_roughness", "_rough"))
+
+        metal_path = _resolve_tex_candidate_path(
+            tex_dict.get("metallic") or tex_dict.get("metalness"),
+            base_search_dirs,
+        ) or _match_max_texture_for_material(discovered_tex_files, mat_name, ("_m", "_metallic", "_metalness", "_metal"))
+
+        opacity_path = _resolve_tex_candidate_path(
+            tex_dict.get("opacity") or tex_dict.get("cutout") or tex_dict.get("alpha"),
+            base_search_dirs,
+        ) or _match_max_texture_for_material(discovered_tex_files, mat_name, ("_opacity", "_alpha", "_cutout"))
+
+        emission_path = _resolve_tex_candidate_path(
+            tex_dict.get("emission") or tex_dict.get("emissive"),
+            base_search_dirs,
+        ) or _match_max_texture_for_material(discovered_tex_files, mat_name, ("_e", "_emissive", "_emission"))
+
+        applied_maps: dict[str, str] = {}
+
+        if diffuse_path:
+            bmp_d = _create_max_bitmap_tex(diffuse_path, is_data=False)
+            if bmp_d is not None and _set_mxs_attr(phys_mat, "base_color_map", bmp_d):
+                applied_maps["diffuse"] = diffuse_path
+
+        if normal_path:
+            bmp_n = _create_max_bitmap_tex(normal_path, is_data=True)
+            if bmp_n is not None:
+                nb = _wrap_normal_bump(bmp_n, mult=1.0, flip_green=flip_normal_green)
+                if _set_mxs_attr(phys_mat, "bump_map", nb):
+                    _set_mxs_attr(phys_mat, "bump_map_amt", 1.0)
+                    applied_maps["normal"] = normal_path
+        elif bump_path:
+            bmp_b = _create_max_bitmap_tex(bump_path, is_data=True)
+            if bmp_b is not None and _set_mxs_attr(phys_mat, "bump_map", bmp_b):
+                _set_mxs_attr(phys_mat, "bump_map_amt", 0.3)
+                applied_maps["bump"] = bump_path
+
+        if orm_path:
+            bmp_orm = _create_max_bitmap_tex(orm_path, is_data=True)
+            if bmp_orm is not None:
+                if not rough_path:
+                    r_node = _wrap_orm_channel(bmp_orm, 1, "Roughness_G")
+                    if _set_mxs_attr(phys_mat, "roughness_map", r_node):
+                        applied_maps["orm"] = orm_path
+                        applied_maps["roughness"] = orm_path
+                if not metal_path:
+                    m_node = _wrap_orm_channel(bmp_orm, 2, "Metallic_B")
+                    if _set_mxs_attr(phys_mat, "metalness_map", m_node):
+                        applied_maps["orm"] = orm_path
+                        applied_maps["metallic"] = orm_path
+
+        if rough_path:
+            bmp_r = _create_max_bitmap_tex(rough_path, is_data=True)
+            if bmp_r is not None and _set_mxs_attr(phys_mat, "roughness_map", bmp_r):
+                applied_maps["roughness"] = rough_path
+
+        if metal_path:
+            bmp_m = _create_max_bitmap_tex(metal_path, is_data=True)
+            if bmp_m is not None and _set_mxs_attr(phys_mat, "metalness_map", bmp_m):
+                applied_maps["metallic"] = metal_path
+
+        if opacity_path:
+            bmp_o = _create_max_bitmap_tex(opacity_path, is_data=True)
+            if bmp_o is not None and _set_mxs_attr(phys_mat, "cutout_map", bmp_o):
+                applied_maps["opacity"] = opacity_path
+
+        if emission_path:
+            bmp_e = _create_max_bitmap_tex(emission_path, is_data=False)
+            if bmp_e is not None and _set_mxs_attr(phys_mat, "emit_color_map", bmp_e):
+                if em_strength <= 0.0:
+                    _set_mxs_attr(phys_mat, "emission", 1.0)
+                applied_maps["emission"] = emission_path
+
+        with contextlib.suppress(Exception):
+            rt.showTextureMap(phys_mat, True)
+
+        applied_list.append({
+            "name": str(_get_mxs_attr(phys_mat, "name", mat_name)),
+            "className": str(rt.classOf(phys_mat)),
+            "created": is_new,
+            "roughness": roughness,
+            "metallic": metallic,
+            "alphaMode": alpha_mode,
+            "flipNormalGreen": flip_normal_green,
+            "appliedMaps": applied_maps,
+        })
+
+    rt.redrawViews()
+    return {
+        "ok": True,
+        "output": (
+            f"Применена PBR-спецификация PhysicalMaterial в 3ds Max: "
+            f"всего={len(applied_list)} (создано={created_count}, обновлено={updated_count})."
+        ),
+        "error": "",
+        "data": {
+            "specPath": spec_path.replace("\\", "/") if spec_path else "",
+            "texturesDir": textures_dir.replace("\\", "/") if textures_dir else "",
+            "normalFormatInput": source_normal_fmt,
+            "flipNormalGreen": flip_normal_green,
+            "materialsCount": len(applied_list),
+            "createdCount": created_count,
+            "updatedCount": updated_count,
+            "materials": applied_list,
+        },
+    }
+
+
+def _extract_materials_spec(payload: dict) -> dict:
+    target_name = str(payload.get("target") or "").strip() or None
+    slot_pattern = str(payload.get("slotPattern") or payload.get("filter") or "").strip()
+    include_all = bool(payload.get("includeAllSceneMaterials", True))
+
+    records = _collect_materials_from_nodes_and_scene(target_name, include_scene_fallback=include_all)
+    specs: list[dict] = []
+    unique_textures: list[str] = []
+
+    def _reg_tex(path: str) -> str:
+        clean = str(path or "").strip().replace("\\", "/")
+        if clean and clean not in unique_textures:
+            unique_textures.append(clean)
+        return clean
+
+    for slot_idx, rec in enumerate(records):
+        mat = rec["material"]
+        mat_name = rec["name"]
+        if slot_pattern and not fnmatch.fnmatch(mat_name.lower(), slot_pattern.lower()):
+            continue
+
+        cls_name = ""
+        with contextlib.suppress(Exception):
+            cls_name = str(rt.classOf(mat))
+        is_physical = "physical" in cls_name.lower()
+
+        if is_physical:
+            transparency = max(0.0, min(1.0, _safe_float(_get_mxs_attr(mat, "transparency", 0.0), 0.0)))
+            alpha_val = round(1.0 - transparency, 4)
+            base_color = _max_color_to_rgba(_get_mxs_attr(mat, "Base_Color", None), alpha=alpha_val)
+            roughness = round(max(0.0, min(1.0, _safe_float(_get_mxs_attr(mat, "Roughness", 0.5), 0.5))), 4)
+            if bool(_get_mxs_attr(mat, "roughness_inv", False)):
+                roughness = round(1.0 - roughness, 4)
+            metallic = round(max(0.0, min(1.0, _safe_float(_get_mxs_attr(mat, "metalness", 0.0), 0.0))), 4)
+            specular = round(max(0.0, min(1.0, _safe_float(_get_mxs_attr(mat, "reflectivity", 0.5), 0.5))), 4)
+            ior_val = round(max(1.0, _safe_float(_get_mxs_attr(mat, "IOR", 1.52), 1.52)), 4)
+            em_strength = round(max(0.0, _safe_float(_get_mxs_attr(mat, "emission", 0.0), 0.0)), 4)
+            em_color = _max_color_to_rgba(_get_mxs_attr(mat, "emit_color", None), alpha=1.0)
+            coat_val = round(max(0.0, min(1.0, _safe_float(_get_mxs_attr(mat, "coat_weight", 0.0), 0.0))), 4)
+            sss_val = round(max(0.0, min(1.0, _safe_float(_get_mxs_attr(mat, "subsurface_weight", 0.0), 0.0))), 4)
+
+            diff_tex, _ = _unwrap_max_tex_path(_get_mxs_attr(mat, "base_color_map", None))
+            rough_tex, _ = _unwrap_max_tex_path(_get_mxs_attr(mat, "roughness_map", None))
+            metal_tex, _ = _unwrap_max_tex_path(_get_mxs_attr(mat, "metalness_map", None))
+            bump_raw_tex, is_norm_bump = _unwrap_max_tex_path(_get_mxs_attr(mat, "bump_map", None))
+            opac_tex, _ = _unwrap_max_tex_path(_get_mxs_attr(mat, "cutout_map", None))
+            emit_tex, _ = _unwrap_max_tex_path(_get_mxs_attr(mat, "emit_color_map", None))
+        else:
+            # Graceful fallback для Standardmaterial / импортированных FBX-материалов
+            opac_pct = max(0.0, min(100.0, _safe_float(_get_mxs_attr(mat, "opacity", 100.0), 100.0)))
+            alpha_val = round(opac_pct / 100.0, 4)
+            base_color = _max_color_to_rgba(_get_mxs_attr(mat, "diffuse", None), alpha=alpha_val)
+            gloss = max(0.0, min(100.0, _safe_float(_get_mxs_attr(mat, "glossiness", 50.0), 50.0)))
+            roughness = round(max(0.0, min(1.0, 1.0 - (gloss / 100.0))), 4)
+            spec_lvl = max(0.0, _safe_float(_get_mxs_attr(mat, "specularLevel", 50.0), 50.0))
+            specular = round(max(0.0, min(1.0, spec_lvl / 100.0)), 4)
+            metallic = 0.0
+            ior_val = round(max(1.0, _safe_float(_get_mxs_attr(mat, "ior", 1.5), 1.5)), 4)
+            em_amt = max(0.0, _safe_float(_get_mxs_attr(mat, "selfIllumAmount", 0.0), 0.0)) / 100.0
+            em_strength = round(em_amt, 4)
+            em_color = _max_color_to_rgba(_get_mxs_attr(mat, "selfIllumColor", None), alpha=1.0)
+            coat_val = 0.0
+            sss_val = 0.0
+
+            diff_tex, _ = _unwrap_max_tex_path(_get_mxs_attr(mat, "diffuseMap", None))
+            rough_tex, _ = _unwrap_max_tex_path(_get_mxs_attr(mat, "glossinessMap", None))
+            metal_tex, _ = _unwrap_max_tex_path(_get_mxs_attr(mat, "reflectionMap", None))
+            bump_raw_tex, is_norm_bump = _unwrap_max_tex_path(_get_mxs_attr(mat, "bumpMap", None))
+            opac_tex, _ = _unwrap_max_tex_path(_get_mxs_attr(mat, "opacityMap", None))
+            emit_tex, _ = _unwrap_max_tex_path(_get_mxs_attr(mat, "selfIllumMap", None))
+
+        normal_tex = ""
+        bump_tex = ""
+        if bump_raw_tex:
+            bump_stem = os.path.splitext(os.path.basename(bump_raw_tex))[0].lower()
+            if is_norm_bump or bump_stem.endswith(("_n", "_normal", "_nm", "_nrm")):
+                normal_tex = bump_raw_tex
+            else:
+                bump_tex = bump_raw_tex
+
+        orm_tex = ""
+        for cand in (rough_tex, metal_tex):
+            if cand and any(tag in os.path.basename(cand).lower() for tag in ("_orm", "_mra", "_maskmap")):
+                orm_tex = cand
+                break
+
+        diff_tex = _reg_tex(diff_tex)
+        rough_tex = _reg_tex(rough_tex)
+        metal_tex = _reg_tex(metal_tex)
+        normal_tex = _reg_tex(normal_tex)
+        bump_tex = _reg_tex(bump_tex)
+        opac_tex = _reg_tex(opac_tex)
+        emit_tex = _reg_tex(emit_tex)
+        orm_tex = _reg_tex(orm_tex)
+
+        alpha_mode = _classify_max_alpha_mode(mat_name, alpha_val, bool(opac_tex))
+        node_names = [str(_get_mxs_attr(nd, "name", "")) for nd in rec.get("nodes", []) if _get_mxs_attr(nd, "name", None)]
+
+        textures_block = {
+            "diffuse": diff_tex,
+            "roughness": rough_tex,
+            "metallic": metal_tex,
+            "normal": normal_tex,
+            "bump": bump_tex,
+            "opacity": opac_tex,
+            "emission": emit_tex,
+        }
+        if orm_tex:
+            textures_block["orm"] = orm_tex
+
+        specs.append({
+            "name": mat_name,
+            "className": cls_name,
+            "nodeName": node_names[0] if node_names else "",
+            "nodes": node_names,
+            "slotIndex": rec["multiRef"][1] if rec.get("multiRef") is not None else slot_idx,
+            "baseColor": base_color,
+            "metallic": metallic,
+            "roughness": roughness,
+            "specular": specular,
+            "ior": ior_val,
+            "emissionColor": em_color,
+            "emissionStrength": em_strength,
+            "subsurfaceWeight": sss_val,
+            "coatWeight": coat_val,
+            "alpha": alpha_val,
+            "cutoutOpacity": alpha_val,
+            "alphaMode": alpha_mode,
+            "textures": textures_block,
+        })
+
+    result_data = {
+        "schema": 1,
+        "sourceStation": "3ds_max",
+        "normalFormat": "DirectX",
+        "coordinateSystem": {
+            "upAxis": "+Z",
+            "forwardAxis": "-Y",
+            "unitScaleCm": round(_max_to_cm_factor(), 4),
+        },
+        "materialsCount": len(specs),
+        "textureFilesCount": len(unique_textures),
+        "textureFiles": unique_textures,
+        "specPath": "",
+        "materials": specs,
+    }
+
+    raw_out = str(payload.get("path") or payload.get("outputPath") or payload.get("specPath") or "").strip()
+    if not raw_out and payload.get("outputDir"):
+        out_dir = str(payload.get("outputDir")).strip().rstrip("\\/")
+        if out_dir:
+            raw_out = os.path.join(out_dir, "materials_spec.json")
+
+    if raw_out:
+        norm_out = os.path.abspath(raw_out).replace("\\", "/")
+        os.makedirs(os.path.dirname(norm_out), exist_ok=True)
+        with open(norm_out, "w", encoding="utf-8") as fh:
+            json.dump(result_data, fh, ensure_ascii=False, indent=2)
+        result_data["specPath"] = norm_out
+
+    return {
+        "ok": True,
+        "output": (
+            f"Извлечена спецификация материалов 3ds Max: слотов={len(specs)}, "
+            f"текстур={len(unique_textures)}"
+            + (f" ({result_data['specPath']})" if result_data["specPath"] else "")
+            + "."
+        ),
+        "error": "",
+        "data": result_data,
+    }
+
+
+def _is_geometry_node(obj) -> bool:
+    with contextlib.suppress(Exception):
+        return rt.superClassOf(obj) == rt.GeometryClass
+    return False
+
+
+def _collect_qa_geometry_nodes(target_name: str | None) -> list:
+    if target_name:
+        return _collect_qa_target_meshes(target_name)
+    sel = [
+        o for o in list(rt.selection)
+        if _is_geometry_node(o) and not bool(_get_mxs_attr(o, "isHidden", False))
+    ]
+    if sel:
+        return sel
+    return _collect_qa_target_meshes(None)
+
+
+def _node_has_skin_modifier(obj) -> bool:
+    with contextlib.suppress(Exception):
+        for m in obj.modifiers:
+            if str(rt.classOf(m)) == "Skin":
+                return True
+    return False
+
+
+def _find_skin_modifier_index(obj) -> int | None:
+    with contextlib.suppress(Exception):
+        for idx, m in enumerate(list(obj.modifiers), start=1):
+            if str(rt.classOf(m)) == "Skin":
+                return idx
+    return None
+
+
+def _validate_max_scene_qa(payload: dict) -> dict:
+    target_name = str(payload.get("target") or "").strip() or None
+    max_bones = max(1, int(payload.get("maxBoneInfluences", payload.get("limit", 4))))
+    floor_z_cm = _safe_float(payload.get("floorZ", 0.0), 0.0)
+    require_uv1 = bool(payload.get("requireUv1", False))
+    require_identity_xform = bool(payload.get("requireIdentityXform", False))
+
+    check_bones = bool(payload.get("checkBones", True))
+    check_uv = bool(payload.get("checkUv", True))
+    check_xform = bool(payload.get("checkXform", True))
+    check_normals = bool(payload.get("checkNormals", True))
+    check_materials = bool(payload.get("checkMaterials", True))
+    check_floor = bool(payload.get("checkFloor", True))
+    sample_skin_weights = bool(payload.get("sampleSkinWeights", True))
+
+    meshes = _collect_qa_geometry_nodes(target_name)
+    factor_cm = _max_to_cm_factor()
+
+    issues: list[dict] = []
+    skin_issues: list[str] = []
+    uv_issues: list[str] = []
+    xform_issues: list[str] = []
+    normal_issues: list[str] = []
+    empty_mat_items: list[str] = []
+    nan_items: list[str] = []
+
+    def _add_issue(code: str, severity: str, obj_name: str, zone: str, detail: str) -> None:
+        issues.append({
+            "code": code,
+            "severity": severity,
+            "object": obj_name,
+            "zone": zone,
+            "detail": detail,
+        })
+
+    prev_sel = []
+    with contextlib.suppress(Exception):
+        prev_sel = list(rt.selection)
+    prev_panel = None
+    with contextlib.suppress(Exception):
+        prev_panel = rt.maxCommandPanelMode
+
+    min_z_cm: float | None = None
+
+    try:
+        for obj in meshes:
+            obj_name = str(_get_mxs_attr(obj, "name", "Object") or "Object")
+            has_skin = _node_has_skin_modifier(obj)
+
+            # 1. XForm / Scale / NaN Matrix / Отрицательный детерминант (инвертированные нормали)
+            if check_xform:
+                tm = _get_mxs_attr(obj, "transform", None)
+                mat_nan = False
+                det_val = 1.0
+                if tm is not None:
+                    with contextlib.suppress(Exception):
+                        rows = (tm.row1, tm.row2, tm.row3, tm.row4)
+                        for r in rows:
+                            if not all(math.isfinite(_safe_float(getattr(r, axis, 0.0), float("nan"))) for axis in ("x", "y", "z")):
+                                mat_nan = True
+                                break
+                        if not mat_nan:
+                            r1 = tm.row1
+                            r2 = tm.row2
+                            r3 = tm.row3
+                            cx = float(r1.y) * float(r2.z) - float(r1.z) * float(r2.y)
+                            cy = float(r1.z) * float(r2.x) - float(r1.x) * float(r2.z)
+                            cz = float(r1.x) * float(r2.y) - float(r1.y) * float(r2.x)
+                            det_val = cx * float(r3.x) + cy * float(r3.y) + cz * float(r3.z)
+
+                if mat_nan:
+                    nan_items.append(obj_name)
+                    xform_issues.append(f"{obj_name}:nan_matrix")
+                    _add_issue("nan_matrix", "error", obj_name, "transform", f"Объект '{obj_name}' содержит NaN/Inf в матрице transform.")
+
+                s_val = _get_mxs_attr(obj, "scale", None)
+                sx = _safe_float(_get_mxs_attr(s_val, "x", 1.0), 1.0)
+                sy = _safe_float(_get_mxs_attr(s_val, "y", 1.0), 1.0)
+                sz = _safe_float(_get_mxs_attr(s_val, "z", 1.0), 1.0)
+
+                if det_val < -1e-4 or sx < 0.0 or sy < 0.0 or sz < 0.0:
+                    xform_issues.append(f"{obj_name}:negative_scale")
+                    normal_issues.append(f"{obj_name}:mirrored_xform")
+                    _add_issue(
+                        "negative_scale_xform",
+                        "error",
+                        obj_name,
+                        "xform",
+                        f"У '{obj_name}' отрицательный масштаб/детерминант ({sx:.3f}, {sy:.3f}, {sz:.3f}) — требуется ResetXForm и Flip Normals.",
+                    )
+                elif max(abs(sx - 1.0), abs(sy - 1.0), abs(sz - 1.0)) > 1e-3:
+                    xform_issues.append(f"{obj_name}:non_unit_scale")
+                    sev = "error" if (has_skin or require_identity_xform) else "warning"
+                    _add_issue(
+                        "unreset_xform",
+                        sev,
+                        obj_name,
+                        "xform",
+                        f"У '{obj_name}' не сброшен XForm масштаб ({sx:.3f}, {sy:.3f}, {sz:.3f}) != (1,1,1).",
+                    )
+                elif (has_skin or require_identity_xform) and tm is not None:
+                    with contextlib.suppress(Exception):
+                        rot = tm.rotationPart
+                        if abs(_safe_float(rot.x, 0.0)) > 0.01 or abs(_safe_float(rot.y, 0.0)) > 0.01 or abs(_safe_float(rot.z, 0.0)) > 0.01:
+                            xform_issues.append(f"{obj_name}:unreset_rotation")
+                            _add_issue(
+                                "unreset_xform_rotation",
+                                "warning",
+                                obj_name,
+                                "xform",
+                                f"У '{obj_name}' присутствует несброшенный поворот узла при наличии Skin/требования ResetXForm.",
+                            )
+
+            # 2. Проверка Skin <= 4 костей на вершину и bone_Limit
+            if check_bones and has_skin:
+                with contextlib.suppress(Exception):
+                    for m in obj.modifiers:
+                        if str(rt.classOf(m)) != "Skin":
+                            continue
+                        b_limit = int(_safe_float(_get_mxs_attr(m, "bone_Limit", 0), 0))
+                        if b_limit == 0 or b_limit > max_bones:
+                            skin_issues.append(f"{obj_name}:bone_Limit={b_limit}")
+                            _add_issue(
+                                "skin_bone_limit_exceeded",
+                                "error",
+                                obj_name,
+                                "skin",
+                                f"Skin.bone_Limit={b_limit} у '{obj_name}' превышает лимит {max_bones} (0 = без ограничения).",
+                            )
+
+                        if sample_skin_weights:
+                            v_total = 0
+                            with contextlib.suppress(Exception):
+                                v_total = int(rt.skinOps.GetNumberVertices(m))
+                            if v_total <= 0:
+                                with contextlib.suppress(Exception):
+                                    rt.maxCommandPanelMode = rt.name("modify")
+                                    rt.select(obj)
+                                    rt.modPanel.setCurrentObject(m)
+                                    v_total = int(rt.skinOps.GetNumberVertices(m))
+                            if v_total > 0:
+                                step = max(1, v_total // 250)
+                                over_verts = 0
+                                unnorm_verts = 0
+                                max_seen = 0
+                                for v_idx in range(1, v_total + 1, step):
+                                    w_cnt = int(rt.skinOps.GetVertexWeightCount(m, v_idx))
+                                    if w_cnt > max_seen:
+                                        max_seen = w_cnt
+                                    if w_cnt > max_bones:
+                                        over_verts += 1
+                                    if w_cnt > 0:
+                                        w_sum = 0.0
+                                        for wi in range(1, w_cnt + 1):
+                                            w_sum += _safe_float(rt.skinOps.GetVertexWeight(m, v_idx, wi), 0.0)
+                                        if abs(w_sum - 1.0) > 0.05:
+                                            unnorm_verts += 1
+                                if over_verts > 0:
+                                    skin_issues.append(f"{obj_name}:verts_over_{max_bones}={over_verts}")
+                                    _add_issue(
+                                        "skin_vertex_influences_exceeded",
+                                        "error",
+                                        obj_name,
+                                        "skin",
+                                        f"У '{obj_name}' найдено {over_verts} вершин(ы) с > {max_bones} влияниями костей (макс. {max_seen}).",
+                                    )
+                                if unnorm_verts > 0:
+                                    skin_issues.append(f"{obj_name}:unnormalized={unnorm_verts}")
+                                    _add_issue(
+                                        "unnormalized_skin_weights",
+                                        "warning",
+                                        obj_name,
+                                        "skin",
+                                        f"У '{obj_name}' найдено {unnorm_verts} вершин(ы) с ненормализованной суммой весов Skin.",
+                                    )
+
+            # 3. UV0 (Channel 1) и Lightmap UV1 (Channel 2), вершины и нормали / группы сглаживания
+            mesh_snap = _get_mxs_attr(obj, "mesh", None)
+            if mesh_snap is not None:
+                is_ucx = obj_name.upper().startswith("UCX_")
+                if check_uv and not is_ucx:
+                    uv0_ok = True
+                    uv1_ok = True
+                    with contextlib.suppress(Exception):
+                        uv0_ok = bool(rt.meshop.getMapSupport(mesh_snap, 1))
+                    with contextlib.suppress(Exception):
+                        uv1_ok = bool(rt.meshop.getMapSupport(mesh_snap, 2))
+                    if not uv0_ok:
+                        uv_issues.append(f"{obj_name}:missing_uv0")
+                        _add_issue(
+                            "missing_uv_channel_1",
+                            "error",
+                            obj_name,
+                            "uv",
+                            f"У меша '{obj_name}' отсутствует базовый UV-канал (Map Channel 1).",
+                        )
+                    if not uv1_ok:
+                        uv_issues.append(f"{obj_name}:missing_uv1")
+                        _add_issue(
+                            "missing_uv1_lightmap",
+                            "error" if require_uv1 else "warning",
+                            obj_name,
+                            "uv1",
+                            f"У меша '{obj_name}' отсутствует второй UV-канал UV1/Lightmap (Map Channel 2).",
+                        )
+
+                if check_normals and not is_ucx:
+                    num_verts = 0
+                    num_faces = 0
+                    with contextlib.suppress(Exception):
+                        num_verts = int(rt.getNumVerts(mesh_snap))
+                        num_faces = int(rt.getNumFaces(mesh_snap))
+
+                    if num_verts > 0:
+                        v_step = max(1, num_verts // 200)
+                        nan_v = 0
+                        for vi in range(1, num_verts + 1, v_step):
+                            with contextlib.suppress(Exception):
+                                vp = rt.getVert(mesh_snap, vi)
+                                if not (math.isfinite(float(vp.x)) and math.isfinite(float(vp.y)) and math.isfinite(float(vp.z))):
+                                    nan_v += 1
+                        if nan_v > 0:
+                            nan_items.append(obj_name)
+                            normal_issues.append(f"{obj_name}:nan_verts={nan_v}")
+                            _add_issue("nan_vertex", "error", obj_name, "mesh", f"У '{obj_name}' обнаружено {nan_v} NaN/Inf вершин.")
+
+                    if num_faces > 0:
+                        f_step = max(1, num_faces // 200)
+                        sampled_faces = 0
+                        zero_sg = 0
+                        nan_norm = 0
+                        for fi in range(1, num_faces + 1, f_step):
+                            sampled_faces += 1
+                            with contextlib.suppress(Exception):
+                                fn = rt.getFaceNormal(mesh_snap, fi)
+                                if not (math.isfinite(float(fn.x)) and math.isfinite(float(fn.y)) and math.isfinite(float(fn.z))):
+                                    nan_norm += 1
+                            with contextlib.suppress(Exception):
+                                sg = int(rt.getFaceSmoothGroup(mesh_snap, fi))
+                                if sg == 0:
+                                    zero_sg += 1
+                        if nan_norm > 0:
+                            normal_issues.append(f"{obj_name}:nan_normals={nan_norm}")
+                            _add_issue("nan_normal", "error", obj_name, "normals", f"У '{obj_name}' обнаружены NaN-нормали граней ({nan_norm}).")
+                        if sampled_faces > 0 and (zero_sg / float(sampled_faces)) > 0.5:
+                            normal_issues.append(f"{obj_name}:no_smoothing_groups")
+                            _add_issue(
+                                "missing_smoothing_groups",
+                                "warning",
+                                obj_name,
+                                "normals",
+                                f"У '{obj_name}' большинство граней ({zero_sg}/{sampled_faces}) не имеют Smoothing Groups.",
+                            )
+
+            # 4. Материалы
+            if check_materials and not obj_name.upper().startswith("UCX_"):
+                mat = _get_mxs_attr(obj, "material", None)
+                if mat is None:
+                    empty_mat_items.append(obj_name)
+                    _add_issue("no_materials", "error", obj_name, "materials", f"У меша '{obj_name}' не назначен материал.")
+                elif str(rt.classOf(mat)) == "Multimaterial":
+                    sub_list = _get_mxs_attr(mat, "materialList", None)
+                    if sub_list is not None:
+                        for s_idx, sub_m in enumerate(list(sub_list)):
+                            if sub_m is None:
+                                empty_mat_items.append(f"{obj_name}[{s_idx}]")
+                                _add_issue("empty_material_slot", "error", obj_name, f"slot_{s_idx}", f"Пустой слот [{s_idx}] в Multimaterial объекта '{obj_name}'.")
+
+            # 5. Bounding Box Z для проверки пола
+            with contextlib.suppress(Exception):
+                bz = float(obj.min.z) * factor_cm
+                if math.isfinite(bz):
+                    min_z_cm = bz if min_z_cm is None else min(min_z_cm, bz)
+    finally:
+        with contextlib.suppress(Exception):
+            if prev_panel is not None:
+                rt.maxCommandPanelMode = prev_panel
+        with contextlib.suppress(Exception):
+            if prev_sel:
+                rt.select(prev_sel)
+            else:
+                rt.clearSelection()
+
+    floor_delta_cm = (min_z_cm - floor_z_cm) if min_z_cm is not None else None
+    if check_floor and floor_delta_cm is not None:
+        ref_name = str(_get_mxs_attr(meshes[0], "name", "scene")) if meshes else "scene"
+        if floor_delta_cm > 3.0:
+            _add_issue(
+                "floating_above_floor",
+                "warning",
+                ref_name,
+                "feet",
+                f"Модель парит над полом Z={floor_z_cm:.2f} см (зазор {floor_delta_cm:.2f} см).",
+            )
+        elif floor_delta_cm < -2.0:
+            _add_issue(
+                "sunk_below_floor",
+                "warning",
+                ref_name,
+                "feet",
+                f"Модель уходит ниже пола Z={floor_z_cm:.2f} см (глубина {abs(floor_delta_cm):.2f} см).",
+            )
+
+    error_count = sum(1 for it in issues if it.get("severity") == "error")
+    warning_count = sum(1 for it in issues if it.get("severity") == "warning")
+    passed = error_count == 0
+    summary = (
+        f"QA-проверка 3ds Max пройдена (мешей={len(meshes)}, ошибок=0, предупреждений={warning_count})."
+        if passed
+        else (
+            f"QA-проверка 3ds Max выявила {error_count} ошибок и {warning_count} предупреждений "
+            f"(Skin={len(skin_issues)}, UV={len(uv_issues)}, XForm={len(xform_issues)}, Normals={len(normal_issues)})."
+        )
+    )
+    return {
+        "ok": True,
+        "output": summary,
+        "error": "",
+        "data": {
+            "passed": passed,
+            "strictPassed": len(issues) == 0,
+            "issueCount": len(issues),
+            "errorCount": error_count,
+            "warningCount": warning_count,
+            "checkedMeshes": len(meshes),
+            "maxBoneInfluences": max_bones,
+            "skinLimitIssues": skin_issues,
+            "uvIssues": uv_issues,
+            "xformIssues": xform_issues,
+            "normalIssues": normal_issues,
+            "emptyMaterialSlotsCount": len(empty_mat_items),
+            "nanMatricesCount": len(nan_items),
+            "minZCm": round(min_z_cm, 3) if min_z_cm is not None else None,
+            "floorDeltaCm": round(floor_delta_cm, 3) if floor_delta_cm is not None else None,
+            "issues": issues[:80],
+        },
+    }
+
+
+def _optimize_mesh_prooptimizer(payload: dict) -> dict:
+    raw_nodes = _resolve_target_nodes(payload.get("target"))
+    geom_nodes = [o for o in raw_nodes if _is_geometry_node(o)]
+    if not geom_nodes:
+        return {"ok": False, "output": "", "error": "optimize_mesh_prooptimizer: целевые Geometry-объекты не найдены."}
+
+    if "ratio" in payload and "vertexPercent" not in payload and "percent" not in payload:
+        r_val = _safe_float(payload.get("ratio"), 0.5)
+        pct = r_val * 100.0 if 0.0 < r_val <= 1.0 else r_val
+    else:
+        pct = _safe_float(payload.get("vertexPercent", payload.get("percent", 50.0)), 50.0)
+    pct = max(1.0, min(100.0, pct))
+
+    target_v_count = payload.get("vertexCount")
+    keep_uv = bool(payload.get("keepUV", payload.get("keepTexture", True)))
+    keep_normals = bool(payload.get("keepNormals", True))
+    keep_vc = bool(payload.get("keepVertexColors", False))
+    keep_borders = bool(payload.get("protectBorders", payload.get("keepBorders", True)))
+    symmetry = bool(payload.get("symmetry", False))
+    preserve_skin = bool(payload.get("preserveSkin", True))
+    collapse_stack = bool(payload.get("collapseStack", payload.get("collapse", False)))
+    add_edit_poly = bool(payload.get("addEditPoly", False))
+
+    prev_sel = []
+    with contextlib.suppress(Exception):
+        prev_sel = list(rt.selection)
+    prev_panel = None
+    with contextlib.suppress(Exception):
+        prev_panel = rt.maxCommandPanelMode
+
+    results: list[dict] = []
+    try:
+        for obj in geom_nodes:
+            obj_name = str(_get_mxs_attr(obj, "name", "Object"))
+            before_verts = 0
+            before_faces = 0
+            with contextlib.suppress(Exception):
+                before_verts = int(rt.getNumVerts(obj.mesh))
+                before_faces = int(rt.getNumFaces(obj.mesh))
+
+            opt_mod = rt.ProOptimizer()
+            _set_mxs_attr(opt_mod, "name", "Hub_ProOptimizer")
+            _set_mxs_attr(opt_mod, "VertexPercent", pct)
+            if target_v_count is not None:
+                _set_mxs_attr(opt_mod, "VertexCount", max(4, int(target_v_count)))
+            _set_mxs_attr(opt_mod, "KeepUV", keep_uv)
+            _set_mxs_attr(opt_mod, "KeepNormals", keep_normals)
+            _set_mxs_attr(opt_mod, "KeepVC", keep_vc)
+            _set_mxs_attr(opt_mod, "KeepMaterialBoundaries", True)
+            _set_mxs_attr(opt_mod, "MergePoints", keep_borders)
+            _set_mxs_attr(opt_mod, "Symmetry", symmetry)
+
+            skin_idx = _find_skin_modifier_index(obj) if preserve_skin else None
+            if skin_idx is not None:
+                with contextlib.suppress(Exception):
+                    rt.addModifier(obj, opt_mod, before=skin_idx)
+            else:
+                rt.addModifier(obj, opt_mod)
+
+            with contextlib.suppress(Exception):
+                rt.maxCommandPanelMode = rt.name("modify")
+                rt.select(obj)
+                rt.modPanel.setCurrentObject(opt_mod)
+            _set_mxs_attr(opt_mod, "Calculate", True)
+
+            if add_edit_poly and skin_idx is None:
+                rt.addModifier(obj, rt.Edit_Poly())
+
+            if collapse_stack and skin_idx is None:
+                with contextlib.suppress(Exception):
+                    rt.collapseStack(obj)
+
+            after_verts = before_verts
+            after_faces = before_faces
+            with contextlib.suppress(Exception):
+                after_verts = int(rt.getNumVerts(obj.mesh))
+                after_faces = int(rt.getNumFaces(obj.mesh))
+
+            results.append({
+                "name": obj_name,
+                "beforeVerts": before_verts,
+                "afterVerts": after_verts,
+                "beforeFaces": before_faces,
+                "afterFaces": after_faces,
+                "vertexPercent": round(pct, 2),
+                "preservedSkin": skin_idx is not None,
+            })
+    finally:
+        with contextlib.suppress(Exception):
+            if prev_panel is not None:
+                rt.maxCommandPanelMode = prev_panel
+        with contextlib.suppress(Exception):
+            if prev_sel:
+                rt.select(prev_sel)
+            else:
+                rt.clearSelection()
+
+    rt.redrawViews()
+    return {
+        "ok": True,
+        "output": f"ProOptimizer выполнен для {len(results)} объект(ов) ({pct:.1f}% вершин).",
+        "error": "",
+        "data": {"vertexPercent": round(pct, 2), "keepUV": keep_uv, "keepNormals": keep_normals, "optimized": results},
+    }
+
+
+def _align_pivot_origin(payload: dict) -> dict:
+    nodes = _resolve_target_nodes(payload.get("target"))
+    if not nodes:
+        return {"ok": False, "output": "", "error": "align_pivot_origin: целевые объекты не найдены."}
+
+    mode = str(payload.get("mode") or "origin").strip().lower()
+    reset_xform = bool(payload.get("resetXForm", False))
+    move_to_origin = bool(payload.get("moveToOrigin", False))
+    floor_z = _safe_float(payload.get("floorZ", 0.0), 0.0)
+    add_edit_poly = bool(payload.get("addEditPoly", False))
+    custom_off = payload.get("offset")
+
+    updated: list[dict] = []
+    skipped_xform: list[str] = []
+
+    for obj in nodes:
+        obj_name = str(_get_mxs_attr(obj, "name", "Object"))
+        has_skin = _node_has_skin_modifier(obj)
+
+        if reset_xform and _is_geometry_node(obj):
+            if has_skin and not bool(payload.get("forceResetXForm", False)):
+                skipped_xform.append(obj_name)
+            else:
+                with contextlib.suppress(Exception):
+                    rt.ResetXForm(obj)
+                    rt.collapseStack(obj)
+
+        anchor = rt.Point3(0.0, 0.0, 0.0)
+        with contextlib.suppress(Exception):
+            bmin = obj.min
+            bmax = obj.max
+            cx = (float(bmin.x) + float(bmax.x)) * 0.5
+            cy = (float(bmin.y) + float(bmax.y)) * 0.5
+            cz = (float(bmin.z) + float(bmax.z)) * 0.5
+            min_z = float(bmin.z)
+            if mode == "bottom_center":
+                anchor = rt.Point3(cx, cy, min_z)
+            elif mode == "center":
+                anchor = rt.Point3(cx, cy, cz)
+            elif mode == "custom" and isinstance(custom_off, (list, tuple)) and len(custom_off) >= 3:
+                anchor = rt.Point3(
+                    _safe_float(custom_off[0], 0.0),
+                    _safe_float(custom_off[1], 0.0),
+                    _safe_float(custom_off[2], 0.0),
+                )
+
+        if move_to_origin:
+            with contextlib.suppress(Exception):
+                delta = rt.Point3(-float(anchor.x), -float(anchor.y), floor_z - float(anchor.z))
+                cur_pos = obj.pos
+                obj.pos = rt.Point3(float(cur_pos.x) + float(delta.x), float(cur_pos.y) + float(delta.y), float(cur_pos.z) + float(delta.z))
+                anchor = rt.Point3(0.0, 0.0, floor_z)
+
+        obj.pivot = anchor
+
+        if add_edit_poly and _is_geometry_node(obj) and not has_skin:
+            with contextlib.suppress(Exception):
+                rt.addModifier(obj, rt.Edit_Poly())
+
+        updated.append({
+            "name": obj_name,
+            "mode": mode,
+            "pivot": [round(_safe_float(anchor.x), 4), round(_safe_float(anchor.y), 4), round(_safe_float(anchor.z), 4)],
+            "movedToOrigin": move_to_origin,
+        })
+
+    rt.redrawViews()
+    warn_txt = f" (ResetXForm пропущен из-за Skin: {', '.join(skipped_xform)})" if skipped_xform else ""
+    return {
+        "ok": True,
+        "output": f"Выровнен Pivot ({mode}) для {len(updated)} объект(ов){warn_txt}.",
+        "error": "",
+        "data": {"mode": mode, "updated": updated, "skippedResetXForm": skipped_xform},
+    }
+
+
+def _add_edit_poly_modifier(payload: dict) -> dict:
+    raw_nodes = _resolve_target_nodes(payload.get("target"))
+    geom_nodes = [o for o in raw_nodes if _is_geometry_node(o)]
+    if not geom_nodes:
+        return {"ok": False, "output": "", "error": "add_edit_poly: целевые Geometry-объекты не найдены."}
+
+    mod_name = str(payload.get("name") or "Hub_Edit_Poly").strip() or "Hub_Edit_Poly"
+    collapse = bool(payload.get("collapse", False))
+    added: list[str] = []
+
+    for obj in geom_nodes:
+        ep = rt.Edit_Poly()
+        _set_mxs_attr(ep, "name", mod_name)
+        rt.addModifier(obj, ep)
+        if collapse and not _node_has_skin_modifier(obj):
+            with contextlib.suppress(Exception):
+                rt.collapseStack(obj)
+        added.append(str(_get_mxs_attr(obj, "name", "Object")))
+
+    rt.redrawViews()
+    return {
+        "ok": True,
+        "output": f"Модификатор Edit_Poly добавлен к: {', '.join(added)}.",
+        "error": "",
+        "data": {"modifierName": mod_name, "collapsed": collapse, "objects": added},
     }
 
 

@@ -1,0 +1,2 @@
+Scripts/blender_ops_modeling.py
+Scripts/blender_live_addon.py

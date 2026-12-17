@@ -1,0 +1,331 @@
+diff --git a/Scripts/daz_live_exec.dsa b/Scripts/daz_live_exec.dsa
+index f4a8264..977bfb3 100644
+--- a/Scripts/daz_live_exec.dsa
++++ b/Scripts/daz_live_exec.dsa
+@@ -17,6 +17,7 @@
+ //     * "validate_scene_qa" — быстрая проверка сцены DAZ (границы пола, материалы, NaN, кости)
+ //     * "detect_generation" — определение поколения фигуры (Genesis 1–9) и коллизий имён/меток узлов в сцене
+ //     * "preflight_export" — предэкспортная подготовка (скрытие ресниц/бровей/геошеллов, SubD=0, заморозка dForce в beginUndo/acceptUndo)
++//     * "extract_materials_spec" — экспорт поверхностей Iray (Base Color, Roughness, Metallic, Normal, Cutout Opacity и пути карт) в формат materials_spec.json
+ //     * "export_fbx" — экспорт сцены/фигуры в FBX Binary через DzFbxExporter (без камер/света, с морфами, в beginUndo/acceptUndo)
+ // - Записывает результат (id, ok, output, error, data) в daz_result.json
+ // - В интерактивном режиме открывает окно "Live Watch" с DzTimer (пульс daz_heartbeat.txt).
+@@ -4067,6 +4068,298 @@
+         };
+     }
+ 
++    function roundSpecFloatEs5(nVal) {
++        if (!isFinite(Number(nVal))) return 0;
++        return Math.round(Number(nVal) * 10000) / 10000;
++    }
++
++    function clampSpec01Es5(nVal) {
++        var n = Number(nVal);
++        if (!isFinite(n)) return 0;
++        if (n < 0) return 0;
++        if (n > 1) return 1;
++        return roundSpecFloatEs5(n);
++    }
++
++    function readMaterialColor01Es5(oMat, aCandidateNames, aDefaultRgba, bFallbackDiffuse) {
++        var oProp = findMaterialProperty(oMat, aCandidateNames);
++        var oCol = null;
++        if (oProp) {
++            if (typeof oProp.getColorValue === "function") {
++                oCol = oProp.getColorValue();
++            } else if (typeof oProp.getValue === "function") {
++                oCol = oProp.getValue();
++            }
++        }
++        if (!oCol && bFallbackDiffuse && oMat && typeof oMat.getDiffuseColor === "function") {
++            oCol = oMat.getDiffuseColor();
++        }
++        if (oCol && typeof oCol === "object") {
++            var nR = null;
++            var nG = null;
++            var nB = null;
++            if (typeof oCol.red === "number") {
++                nR = oCol.red / 255.0;
++                nG = oCol.green / 255.0;
++                nB = oCol.blue / 255.0;
++            } else if (typeof oCol.r === "number") {
++                nR = (oCol.r > 1.0) ? (oCol.r / 255.0) : oCol.r;
++                nG = (oCol.g > 1.0) ? (oCol.g / 255.0) : oCol.g;
++                nB = (oCol.b > 1.0) ? (oCol.b / 255.0) : oCol.b;
++            }
++            if (nR !== null && nG !== null && nB !== null) {
++                return [clampSpec01Es5(nR), clampSpec01Es5(nG), clampSpec01Es5(nB), 1.0];
++            }
++        }
++        return [
++            roundSpecFloatEs5(aDefaultRgba[0]),
++            roundSpecFloatEs5(aDefaultRgba[1]),
++            roundSpecFloatEs5(aDefaultRgba[2]),
++            roundSpecFloatEs5(aDefaultRgba.length > 3 ? aDefaultRgba[3] : 1.0)
++        ];
++    }
++
++    function readMaterialScalarInfoEs5(oMat, aCandidateNames, nDefault) {
++        var oProp = findMaterialProperty(oMat, aCandidateNames);
++        if (oProp) {
++            var vRaw = null;
++            if (typeof oProp.getDoubleValue === "function") {
++                vRaw = oProp.getDoubleValue();
++            } else if (typeof oProp.getValue === "function") {
++                vRaw = oProp.getValue();
++            }
++            if (typeof vRaw === "number" && isFinite(vRaw)) {
++                return { found: true, value: roundSpecFloatEs5(vRaw) };
++            }
++        }
++        return { found: false, value: roundSpecFloatEs5(nDefault) };
++    }
++
++    function readMaterialTexturePathEs5(oMat, aCandidateNames, bFallbackColorMap) {
++        var oProp = findMaterialProperty(oMat, aCandidateNames);
++        var oMap = null;
++        if (oProp) {
++            if (typeof oProp.getMapValue === "function") {
++                oMap = oProp.getMapValue();
++            } else if (typeof oProp.getValue === "function" && oProp.inherits && oProp.inherits("DzImageProperty")) {
++                oMap = oProp.getValue();
++            }
++        }
++        if (!oMap && bFallbackColorMap && oMat && typeof oMat.getColorMap === "function") {
++            oMap = oMat.getColorMap();
++        }
++        if (oMap && typeof oMap.getFilename === "function") {
++            return String(oMap.getFilename() || "").trim().replace(/\\/g, "/");
++        }
++        return "";
++    }
++
++    function sanitizeSpecNameEs5(sRaw) {
++        var sClean = String(sRaw || "").replace(/[^A-Za-z0-9_\-\.]+/g, "_");
++        return sClean || "Material";
++    }
++
++    function classifyMaterialAlphaModeEs5(sMatName, nCutoutOpacity, sOpacityMapPath) {
++        var sLow = String(sMatName || "").toLowerCase();
++        if (hasAnyWordToken(sLow, ["glass", "cornea", "tear", "tears", "moisture", "eyemoisture", "eyewet", "water"])) {
++            return "BLEND";
++        }
++        if (sOpacityMapPath || nCutoutOpacity < 0.99 || hasAnyWordToken(sLow, ["hair", "lash", "eyelash", "eyelashes", "brow", "eyebrow", "eyebrows", "lace", "transparent"])) {
++            return "MASK";
++        }
++        return "OPAQUE";
++    }
++
++    function runExtractMaterialsSpecAction(oPayload, hubPrint) {
++        var oQueryPayload = {};
++        if (oPayload && typeof oPayload === "object") {
++            for (var sKey in oPayload) {
++                if (oPayload.hasOwnProperty(sKey)) {
++                    oQueryPayload[sKey] = oPayload[sKey];
++                }
++            }
++        }
++        if (oQueryPayload.scope === "scene" || oQueryPayload.allNodes === true) {
++            if (!oQueryPayload.targetCategory && !oQueryPayload.category) {
++                oQueryPayload.targetCategory = "all";
++            }
++        }
++
++        var aMatches = collectSurfaceTargets(oQueryPayload);
++        if (aMatches.length === 0 && !oQueryPayload.target && !oQueryPayload.targetCategory && !oQueryPayload.category) {
++            oQueryPayload.targetCategory = "all";
++            aMatches = collectSurfaceTargets(oQueryPayload);
++        }
++
++        var bIncludeDuplicates = (oQueryPayload.includeDuplicates === true);
++        var bStrictDeduplicate = (oQueryPayload.strictDeduplicate === true);
++        var aSpecs = [];
++        var oSeenByName = {};
++        var oSeenTextures = {};
++        var aUniqueTextures = [];
++
++        function registerTexPath(sPath) {
++            if (sPath && !oSeenTextures[sPath]) {
++                oSeenTextures[sPath] = true;
++                aUniqueTextures.push(sPath);
++            }
++        }
++
++        for (var i = 0; i < aMatches.length; i++) {
++            var oEntry = aMatches[i];
++            var oMat = oEntry.material;
++            var sNodeName = String(oEntry.node.getName() || "");
++            var sNodeLabel = String(oEntry.node.getLabel() || sNodeName);
++            var sMatName = oEntry.name || oEntry.label || ("Slot_" + oEntry.slotIndex);
++            var sMatClass = String(oMat.className ? oMat.className() : "");
++
++            var aBaseColor = readMaterialColor01Es5(oMat, ["Base Color", "Diffuse Color", "Diffuse"], [0.8, 0.8, 0.8, 1.0], true);
++            var oRoughInfo = readMaterialScalarInfoEs5(oMat, ["Glossy Roughness", "Roughness", "Specular Roughness"], 0.5);
++            var nRoughness = oRoughInfo.value;
++            if (!oRoughInfo.found) {
++                var oGlossInfo = readMaterialScalarInfoEs5(oMat, ["Glossiness"], -1);
++                if (oGlossInfo.found && oGlossInfo.value >= 0) {
++                    nRoughness = clampSpec01Es5(1.0 - oGlossInfo.value);
++                }
++            } else {
++                nRoughness = clampSpec01Es5(nRoughness);
++            }
++
++            var oMetalInfo = readMaterialScalarInfoEs5(oMat, ["Metallic Weight", "Metallicity", "Metallic Flakes Weight"], 0.0);
++            var nMetallic = clampSpec01Es5(oMetalInfo.value);
++
++            var oSpecInfo = readMaterialScalarInfoEs5(oMat, ["Glossy Layered Weight", "Specular Strength", "Reflectivity"], 0.5);
++            var nSpecular = clampSpec01Es5(oSpecInfo.value);
++
++            var oIorInfo = readMaterialScalarInfoEs5(oMat, ["Refraction Index", "IOR", "Index of Refraction"], 1.45);
++            var nIor = roundSpecFloatEs5(oIorInfo.value);
++
++            var oOpacityInfo = readMaterialScalarInfoEs5(oMat, ["Cutout Opacity", "Opacity Strength", "Opacity"], 1.0);
++            var nCutoutOpacity = clampSpec01Es5(oOpacityInfo.value);
++            aBaseColor[3] = nCutoutOpacity;
++
++            var oSssInfo = readMaterialScalarInfoEs5(oMat, ["Translucency Weight", "Subsurface Weight", "SSS Amount"], 0.0);
++            var nSubsurface = clampSpec01Es5(oSssInfo.value);
++
++            var oCoatInfo = readMaterialScalarInfoEs5(oMat, ["Top Coat Weight", "Coat Weight"], 0.0);
++            var nCoat = clampSpec01Es5(oCoatInfo.value);
++
++            var aEmColor = readMaterialColor01Es5(oMat, ["Emission Color"], [0.0, 0.0, 0.0, 1.0], false);
++            var oEmLumInfo = readMaterialScalarInfoEs5(oMat, ["Emission Strength", "Luminance"], 0.0);
++            var nEmStrength = roundSpecFloatEs5(oEmLumInfo.value);
++            if (aEmColor[0] <= 0.001 && aEmColor[1] <= 0.001 && aEmColor[2] <= 0.001) {
++                nEmStrength = 0.0;
++            } else if (nEmStrength < 0) {
++                nEmStrength = 0.0;
++            }
++
++            var sDiffuseMap = readMaterialTexturePathEs5(oMat, ["Base Color", "Diffuse Color", "Diffuse"], true);
++            var sRoughMap = readMaterialTexturePathEs5(oMat, ["Glossy Roughness", "Roughness", "Specular Roughness"], false);
++            var sMetalMap = readMaterialTexturePathEs5(oMat, ["Metallic Weight", "Metallicity"], false);
++            var sNormalMap = readMaterialTexturePathEs5(oMat, ["Normal Map", "Normal"], false);
++            var sBumpMap = readMaterialTexturePathEs5(oMat, ["Bump Strength", "Bump"], false);
++            var sOpacityMap = readMaterialTexturePathEs5(oMat, ["Cutout Opacity", "Opacity Strength", "Opacity"], false);
++            var sEmissionMap = readMaterialTexturePathEs5(oMat, ["Emission Color"], false);
++
++            registerTexPath(sDiffuseMap);
++            registerTexPath(sRoughMap);
++            registerTexPath(sMetalMap);
++            registerTexPath(sNormalMap);
++            registerTexPath(sBumpMap);
++            registerTexPath(sOpacityMap);
++            registerTexPath(sEmissionMap);
++
++            var sAlphaMode = classifyMaterialAlphaModeEs5(sMatName + " " + oEntry.label, nCutoutOpacity, sOpacityMap);
++            var sSig = sDiffuseMap + "|" + sNormalMap + "|" + sRoughMap + "|" + sOpacityMap + "|" + aBaseColor.join(",") + "|" + nRoughness + "|" + nMetallic;
++            var sOutName = sMatName;
++
++            if (!bIncludeDuplicates) {
++                var oPrev = oSeenByName[sMatName];
++                if (oPrev) {
++                    if (oPrev.sig === sSig || bStrictDeduplicate) {
++                        continue;
++                    }
++                    sOutName = sanitizeSpecNameEs5(sNodeName) + "_" + sMatName;
++                    if (oSeenByName[sOutName]) {
++                        continue;
++                    }
++                }
++                oSeenByName[sOutName] = { sig: sSig };
++            }
++
++            aSpecs.push({
++                name: sOutName,
++                label: oEntry.label,
++                node: sNodeLabel,
++                nodeName: sNodeName,
++                nodeCategory: oEntry.nodeCategory,
++                slotIndex: oEntry.slotIndex,
++                className: sMatClass,
++                baseColor: aBaseColor,
++                metallic: nMetallic,
++                roughness: nRoughness,
++                specular: nSpecular,
++                ior: nIor,
++                emissionColor: aEmColor,
++                emissionStrength: nEmStrength,
++                subsurfaceWeight: nSubsurface,
++                coatWeight: nCoat,
++                alpha: nCutoutOpacity,
++                cutoutOpacity: nCutoutOpacity,
++                alphaMode: sAlphaMode,
++                textures: {
++                    diffuse: sDiffuseMap,
++                    roughness: sRoughMap,
++                    metallic: sMetalMap,
++                    normal: sNormalMap,
++                    bump: sBumpMap,
++                    opacity: sOpacityMap,
++                    emission: sEmissionMap
++                }
++            });
++        }
++
++        var oResult = {
++            schema: 1,
++            sourceStation: "daz_studio",
++            normalFormat: "OpenGL",
++            coordinateSystem: { upAxis: "+Y", forwardAxis: "+Z", unitScaleCm: 1.0 },
++            matchedSurfacesCount: aMatches.length,
++            materialsCount: aSpecs.length,
++            textureFilesCount: aUniqueTextures.length,
++            textureFiles: aUniqueTextures,
++            specPath: "",
++            materials: aSpecs
++        };
++
++        var sRawOutPath = String((oPayload && (oPayload.path || oPayload.outputPath || oPayload.specPath)) || "").trim().replace(/\\/g, "/");
++        if (!sRawOutPath && oPayload && oPayload.outputDir) {
++            var sOutDir = String(oPayload.outputDir).trim().replace(/\\/g, "/").replace(/\/+$/, "");
++            if (sOutDir) {
++                sRawOutPath = sOutDir + "/materials_spec.json";
++            }
++        }
++        if (sRawOutPath) {
++            var oOutInfo = new DzFileInfo(sRawOutPath);
++            var sParentDir = String(oOutInfo.path() || "").replace(/\\/g, "/");
++            if (sParentDir) {
++                var oParentDir = new DzDir(sParentDir);
++                if (!oParentDir.exists()) {
++                    oParentDir.mkpath(sParentDir);
++                }
++            }
++            if (!writeJsonFile(sRawOutPath, oResult)) {
++                throw new Error("Не удалось записать materials_spec.json в " + sRawOutPath);
++            }
++            oResult.specPath = sRawOutPath;
++        }
++
++        if (hubPrint) {
++            hubPrint("Извлечена Iray-спецификация материалов DAZ: " + aSpecs.length + " слотов, текстур=" + aUniqueTextures.length + (oResult.specPath ? (" (" + oResult.specPath + ")") : "") + ".");
++        }
++        return oResult;
++    }
++
+     function executePendingCommand(sBridgeDir) {
+         var sCmdPath = sBridgeDir + "/daz_command.json";
+         var oInfo = new DzFileInfo(sCmdPath);
+@@ -4220,6 +4513,19 @@
+             return true;
+         }
+ 
++        if (sAction === "extract_materials_spec" || sAction === "extract_materials") {
++            try {
++                oCapturedData = runExtractMaterialsSpecAction(oPayload, hubPrint);
++                oRes.data = oCapturedData;
++                oRes.output = aLogs.join("\n") || ("Извлечено материалов DAZ (Iray): " + oCapturedData.materialsCount + ".");
++            } catch (errExtractMats) {
++                oRes.ok = false;
++                oRes.error = String(errExtractMats);
++            }
++            writeJsonFile(sBridgeDir + "/daz_result.json", oRes);
++            return true;
++        }
++
+         if (sAction === "wardrobe_action" || sAction === "daz_wardrobe") {
+             var sWardrobeSub = String(oPayload.subAction || oPayload.operation || oPayload.mode || "list_attached_items").toLowerCase();
+             if (sWardrobeSub === "list_attached_items" || sWardrobeSub === "list" || sWardrobeSub === "inventory") {

@@ -5,4 +5,4 @@ CI (`verify.ps1`) гоняет полный набор тестов; на ста
 
 | ID | Что | Статус | Задача |
 |---|---|---|---|
-| — | Открытых сбоев нет. `T-101`–`T-105` закрыты (`250/250 PASS`). Код шага `T-106` (`Services/Nodes/ModKitAdapter.cs`, патч `handoff/tasks/T-106/diff.patch`) ожидает `verify.ps1` на Windows. | Ожидает `verify.ps1` (`T-106`) | T-106 |
+| — | Открытых сбоев нет. `T-101`–`T-114` закрыты (`264/264 PASS`). Код шага `T-115` (`Scripts/max_live_listener.py`, патч `handoff/tasks/T-115/diff.patch` поверх `T-114`) ожидает `verify.ps1` на Windows. | Ожидает `verify.ps1` (`T-115`) | T-115 |

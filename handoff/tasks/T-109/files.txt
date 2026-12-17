@@ -1,0 +1,3 @@
+# Контекст для шага T-109 (удерживаем 15–30k токенов)
+Universal3DHub/Universal3DHub.Tests/StationCapabilitiesAndModKitTests.cs:1-350
+Universal3DHub/Universal3DHub.Tests/DazScriptEs5LinterTests.cs:1-160

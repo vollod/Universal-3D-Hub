@@ -1,0 +1,5 @@
+# Контекст для шага T-108 (удерживаем 15–30k токенов)
+AGENTS.md:1-80
+Docs/skills/ue5_rigging_and_materials.md:1-120
+Docs/skills/unity_humanoid_and_urp.md:1-120
+Docs/skills/modkit_qa_and_textures.md:1-60

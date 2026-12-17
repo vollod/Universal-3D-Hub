@@ -1299,22 +1299,38 @@ public sealed partial class AiCopilotViewModel : ObservableObject
             return (report, true);
         }
 
-        if (toolLower == "render_qa_check")
+        if (toolLower is "capture_qa_views" or "render_qa_check")
         {
-            if (station is not CopilotContext.Blender and not CopilotContext.DAZ)
-            {
-                return ($"[ОШИБКА render_qa_check]: Инструмент 4-ракурсного авто-рендера поддерживается для Blender и DAZ Studio (текущая станция: {station}).", false);
-            }
-
+            var effectiveStation = station;
             string? target = null;
             string? focus = null;
+            string? outputDirOverride = null;
+            var prefix = "qa";
+            var fallbackToBlender = true;
             IReadOnlyList<string>? views = null;
             try
             {
                 using var doc = JsonDocument.Parse(req.RawJson);
                 var root = doc.RootElement;
-                if (root.TryGetProperty("target", out var tProp)) target = tProp.GetString();
-                if (root.TryGetProperty("focus", out var fProp)) focus = fProp.GetString();
+                if (root.TryGetProperty("station", out var sProp) && sProp.ValueKind == JsonValueKind.String)
+                {
+                    var sRaw = sProp.GetString();
+                    if (!string.IsNullOrWhiteSpace(sRaw) && TryParseTargetContext(sRaw, out var parsedStation))
+                    {
+                        effectiveStation = parsedStation;
+                    }
+                }
+                if (root.TryGetProperty("target", out var tProp) && tProp.ValueKind == JsonValueKind.String) target = tProp.GetString();
+                if (root.TryGetProperty("focus", out var fProp) && fProp.ValueKind == JsonValueKind.String) focus = fProp.GetString();
+                if (root.TryGetProperty("outputDir", out var oProp) && oProp.ValueKind == JsonValueKind.String) outputDirOverride = oProp.GetString();
+                if (root.TryGetProperty("prefix", out var pProp) && pProp.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(pProp.GetString()))
+                {
+                    prefix = pProp.GetString()!.Trim();
+                }
+                if (root.TryGetProperty("fallbackToBlender", out var fbProp) && fbProp.ValueKind is JsonValueKind.True or JsonValueKind.False)
+                {
+                    fallbackToBlender = fbProp.GetBoolean();
+                }
                 if (root.TryGetProperty("views", out var vProp) && vProp.ValueKind == JsonValueKind.Array)
                 {
                     views = vProp.EnumerateArray()
@@ -1329,32 +1345,42 @@ public sealed partial class AiCopilotViewModel : ObservableObject
                 // Необязательные параметры QA-проверки
             }
 
-            var qaDir = ResolveQaViewsOutputDir(settings, _getActiveManifest());
-            Directory.CreateDirectory(qaDir);
-            _appendMainLog($"[{stationLabel} Agent {step}/{maxSteps}] Авто-рендер QA ракурсов в {qaDir}...");
+            var targetNode = MapContextToNodeType(effectiveStation);
+            if (targetNode is null)
+            {
+                return ($"[ОШИБКА {toolLower}]: Укажите конкретную станцию (DAZ, Blender, Max3ds, ModKit, Unreal, Unity).", false);
+            }
 
-            var res = station == CopilotContext.Blender
-                ? await _liveBridge.CaptureBlenderQaViewsAsync(
-                    settings,
-                    qaDir,
-                    target,
-                    views,
-                    ct: CancellationToken.None,
-                    headlessContext: BuildBlenderHeadlessContext(settings))
-                : await _liveBridge.CaptureDazQaViewsAsync(settings, qaDir, target, views, ct: CancellationToken.None);
+            var effectiveLabel = GetShortStationName(effectiveStation);
+            var qaDir = string.IsNullOrWhiteSpace(outputDirOverride)
+                ? ResolveQaViewsOutputDir(settings, _getActiveManifest())
+                : outputDirOverride.Trim();
+            Directory.CreateDirectory(qaDir);
+            _appendMainLog($"[{effectiveLabel} Agent {step}/{maxSteps}] Авто-рендер QA ракурсов ({toolLower}) в {qaDir}...");
+
+            var res = await _liveBridge.CaptureStationQaViewsAsync(
+                targetNode.Value,
+                settings,
+                qaDir,
+                target,
+                views,
+                prefix,
+                CancellationToken.None,
+                headlessContext: BuildBlenderHeadlessContext(settings),
+                fallbackToBlenderIfUnavailable: fallbackToBlender);
 
             if (!res.Ok)
             {
-                LastCopilotError = $"[{stationLabel} Agent/render_qa_check] {res.Error}";
+                LastCopilotError = $"[{effectiveLabel} Agent/{toolLower}] {res.Error}";
                 _reportCliError(LastCopilotError);
-                AddSystemNote($"[{stationLabel} Agent {step}/{maxSteps}] Ошибка QA-рендера: {res.Error}", station);
-                return ($"[ОШИБКА render_qa_check]: {res.Error}", false);
+                AddSystemNote($"[{effectiveLabel} Agent {step}/{maxSteps}] Ошибка QA-рендера: {res.Error}", effectiveStation);
+                return ($"[ОШИБКА {toolLower}]: {res.Error}", false);
             }
 
             var capturedViews = LiveBridgeService.ParseQaCaptureViews(res.DataJson);
             if (capturedViews.Count == 0)
             {
-                capturedViews = LiveBridgeService.BuildExpectedQaViewPaths(qaDir, views: views)
+                capturedViews = LiveBridgeService.BuildExpectedQaViewPaths(qaDir, prefix: prefix, views: views)
                     .Where(v => File.Exists(v.Path))
                     .ToArray();
             }
@@ -1370,63 +1396,202 @@ public sealed partial class AiCopilotViewModel : ObservableObject
                 }
                 catch (Exception ex)
                 {
-                    _appendMainLog($"[{stationLabel} QA WARN] Не удалось склеить коллаж: {ex.Message}");
+                    _appendMainLog($"[{effectiveLabel} QA WARN] Не удалось склеить коллаж: {ex.Message}");
                 }
             }
 
             _pendingAgentQaCapture = collage;
             var attachedText = collage is not null ? " + коллаж прикреплён для VLM" : string.Empty;
-            AddSystemNote($"[{stationLabel} Agent {step}/{maxSteps}] {res.Output}{attachedText}", station);
-            var prompt = BuildQaVlmObservationPrompt(station, target, focus, capturedViews, collage is not null);
+            AddSystemNote($"[{effectiveLabel} Agent {step}/{maxSteps}] {res.Output}{attachedText}", effectiveStation);
+            var prompt = BuildQaVlmObservationPrompt(effectiveStation, target, focus, capturedViews, collage is not null);
             return (prompt, false);
         }
 
         if (toolLower == "validate_scene_qa")
         {
-            if (station is not CopilotContext.Blender and not CopilotContext.DAZ)
-            {
-                return ($"[ОШИБКА validate_scene_qa]: Геометрическая QA-валидация поддерживается для Blender и DAZ Studio (текущая станция: {station}).", false);
-            }
-
+            var effectiveStation = station;
             string? target = null;
+            string? assetPath = null;
             var floorZ = 0.0;
+            var fallbackToBlender = true;
             try
             {
                 using var doc = JsonDocument.Parse(req.RawJson);
                 var root = doc.RootElement;
-                if (root.TryGetProperty("target", out var tProp)) target = tProp.GetString();
+                if (root.TryGetProperty("station", out var sProp) && sProp.ValueKind == JsonValueKind.String)
+                {
+                    var sRaw = sProp.GetString();
+                    if (!string.IsNullOrWhiteSpace(sRaw) && TryParseTargetContext(sRaw, out var parsedStation))
+                    {
+                        effectiveStation = parsedStation;
+                    }
+                }
+                if (root.TryGetProperty("target", out var tProp) && tProp.ValueKind == JsonValueKind.String) target = tProp.GetString();
+                if (root.TryGetProperty("assetPath", out var aProp) && aProp.ValueKind == JsonValueKind.String) assetPath = aProp.GetString();
                 if (root.TryGetProperty("floorZ", out var fProp) && fProp.TryGetDouble(out var parsedFloor)) floorZ = parsedFloor;
+                if (root.TryGetProperty("fallbackToBlender", out var fbProp) && fbProp.ValueKind is JsonValueKind.True or JsonValueKind.False)
+                {
+                    fallbackToBlender = fbProp.GetBoolean();
+                }
             }
             catch
             {
                 // Необязательные параметры validate_scene_qa
             }
 
-            _appendMainLog($"[{stationLabel} Agent {step}/{maxSteps}] Запуск геометрических QA-валидаторов...");
-            var res = station == CopilotContext.Blender
-                ? await _liveBridge.ValidateBlenderSceneQaAsync(
-                    settings,
-                    target,
-                    floorZ,
-                    CancellationToken.None,
-                    headlessContext: BuildBlenderHeadlessContext(settings))
-                : await _liveBridge.ValidateDazSceneQaAsync(settings, target, floorZ, CancellationToken.None);
+            var targetNode = MapContextToNodeType(effectiveStation);
+            if (targetNode is null)
+            {
+                return ($"[ОШИБКА validate_scene_qa]: Укажите конкретную станцию (DAZ, Blender, Max3ds, ModKit, Unreal, Unity).", false);
+            }
+
+            var effectiveLabel = GetShortStationName(effectiveStation);
+            _appendMainLog($"[{effectiveLabel} Agent {step}/{maxSteps}] Запуск геометрических QA-валидаторов...");
+            var res = await _liveBridge.ValidateStationSceneQaAsync(
+                targetNode.Value,
+                settings,
+                target,
+                assetPath,
+                floorZ,
+                CancellationToken.None,
+                headlessContext: BuildBlenderHeadlessContext(settings),
+                fallbackToBlenderIfUnavailable: fallbackToBlender);
 
             if (!res.Ok)
             {
-                LastCopilotError = $"[{stationLabel} Agent/validate_scene_qa] {res.Error}";
+                LastCopilotError = $"[{effectiveLabel} Agent/validate_scene_qa] {res.Error}";
                 _reportCliError(LastCopilotError);
-                AddSystemNote($"[{stationLabel} Agent {step}/{maxSteps}] Ошибка QA-валидации: {res.Error}", station);
+                AddSystemNote($"[{effectiveLabel} Agent {step}/{maxSteps}] Ошибка QA-валидации: {res.Error}", effectiveStation);
                 return ($"[ОШИБКА validate_scene_qa]: {res.Error}", false);
             }
 
             var report = LiveBridgeService.ParseSceneQaReport(res.DataJson);
             var formatted = report is not null
                 ? LiveBridgeService.FormatSceneQaSummary(report)
-                : res.Output;
+                : (string.IsNullOrWhiteSpace(res.DataJson) ? res.Output : $"{res.Output}\nData:\n{TruncateForContext(res.DataJson, 3500)}");
 
-            AddSystemNote($"[{stationLabel} Agent {step}/{maxSteps}] {res.Output}", station);
-            return ($"[РЕЗУЛЬТАТ validate_scene_qa ({stationLabel})]:\n{TruncateForContext(formatted, 5500)}", false);
+            AddSystemNote($"[{effectiveLabel} Agent {step}/{maxSteps}] {res.Output}", effectiveStation);
+            return ($"[РЕЗУЛЬТАТ validate_scene_qa ({effectiveLabel})]:\n{TruncateForContext(formatted, 5500)}", false);
+        }
+
+        if (toolLower == "validate_unity_asset")
+        {
+            Dictionary<string, object?> rawDict;
+            try
+            {
+                rawDict = JsonSerializer.Deserialize<Dictionary<string, object?>>(req.RawJson) ?? [];
+            }
+            catch
+            {
+                rawDict = [];
+            }
+
+            var target = TryReadJsonString(rawDict, "target");
+            var assetPath = TryReadJsonString(rawDict, "assetPath") ?? TryReadJsonString(rawDict, "path");
+            var stationOverride = TryReadJsonString(rawDict, "station");
+            var fallbackToBlender = TryReadJsonBool(rawDict, "fallbackToBlender") ?? true;
+
+            if (station != CopilotContext.Unity
+                && station != CopilotContext.General
+                && string.IsNullOrWhiteSpace(stationOverride)
+                && string.IsNullOrWhiteSpace(assetPath))
+            {
+                return ($"[ОШИБКА validate_unity_asset]: Инструмент предназначен для станции Unity (текущая станция: {station}; переключитесь на Unity или передайте assetPath / station=\"Unity\").", false);
+            }
+
+            _appendMainLog($"[Unity Agent {step}/{maxSteps}] Валидация Unity ассета ({assetPath ?? target ?? "выделение/сцена"})...");
+            var res = await _liveBridge.ValidateStationSceneQaAsync(
+                NodeType.Unity,
+                settings,
+                target,
+                assetPath,
+                floorZ: 0.0,
+                CancellationToken.None,
+                headlessContext: BuildBlenderHeadlessContext(settings),
+                fallbackToBlenderIfUnavailable: fallbackToBlender);
+
+            if (res.Ok)
+            {
+                RecordCreativeToolSuccess(CopilotContext.Unity, "validate_unity_asset", res.Output);
+                AddSystemNote($"[Unity Agent {step}/{maxSteps}] {res.Output}", CopilotContext.Unity);
+                YieldFocusIfEnabled();
+                var dataNote = string.IsNullOrWhiteSpace(res.DataJson) ? string.Empty : $"\nData:\n{TruncateForContext(res.DataJson, 3500)}";
+                return ($"[РЕЗУЛЬТАТ validate_unity_asset OK]: {res.Output}{dataNote}", false);
+            }
+
+            LastCopilotError = $"[Unity Agent/validate_unity_asset] {res.Error}";
+            _reportCliError(LastCopilotError);
+            AddSystemNote($"[Unity Agent {step}/{maxSteps}] Ошибка валидации Unity: {res.Error}", CopilotContext.Unity);
+            return ($"[ОШИБКА validate_unity_asset]: {res.Error}", false);
+        }
+
+        if (toolLower is "export_station_fbx" or "export_fbx")
+        {
+            Dictionary<string, object?> rawDict;
+            try
+            {
+                rawDict = JsonSerializer.Deserialize<Dictionary<string, object?>>(req.RawJson) ?? [];
+            }
+            catch
+            {
+                rawDict = [];
+            }
+
+            var effectiveStation = station;
+            var stationOverride = TryReadJsonString(rawDict, "station");
+            if (!string.IsNullOrWhiteSpace(stationOverride) && TryParseTargetContext(stationOverride, out var parsedStation))
+            {
+                effectiveStation = parsedStation;
+            }
+
+            var targetNode = MapContextToNodeType(effectiveStation);
+            if (targetNode is null)
+            {
+                return ($"[ОШИБКА {toolLower}]: Выберите конкретную станцию (DAZ, Blender, Max3ds, ModKit, Unreal, Unity) или передайте параметр station.", false);
+            }
+
+            var exportPath = TryReadJsonString(rawDict, "path")
+                ?? TryReadJsonString(rawDict, "exportPath")
+                ?? TryReadJsonString(rawDict, "outputPath")
+                ?? _getActiveManifest()?.FbxFilePath;
+
+            if (string.IsNullOrWhiteSpace(exportPath))
+            {
+                return ($"[ОШИБКА {toolLower}]: Для экспорта FBX требуется непустой параметр path (или активный Manifest с FbxFilePath).", false);
+            }
+
+            var target = TryReadJsonString(rawDict, "target") ?? TryReadJsonString(rawDict, "assetPath");
+            var selectedOnly = TryReadJsonBool(rawDict, "selectedOnly") ?? false;
+            var bakeAnim = TryReadJsonBool(rawDict, "bakeAnim") ?? true;
+            var fallbackToBlender = TryReadJsonBool(rawDict, "fallbackToBlender") ?? true;
+
+            var effectiveLabel = GetShortStationName(effectiveStation);
+            _appendMainLog($"[{effectiveLabel} Agent {step}/{maxSteps}] Сквозной экспорт FBX в {exportPath}...");
+
+            var res = await _liveBridge.ExportStationFbxAsync(
+                targetNode.Value,
+                settings,
+                exportPath,
+                target,
+                selectedOnly,
+                bakeAnim,
+                CancellationToken.None,
+                headlessContext: BuildBlenderHeadlessContext(settings),
+                fallbackToBlenderIfUnavailable: fallbackToBlender);
+
+            if (res.Ok)
+            {
+                RecordCreativeToolSuccess(effectiveStation, "export_station_fbx", res.Output);
+                AddSystemNote($"[{effectiveLabel} Agent {step}/{maxSteps}] {res.Output}", effectiveStation);
+                YieldFocusIfEnabled();
+                var dataNote = string.IsNullOrWhiteSpace(res.DataJson) ? string.Empty : $"\nData:\n{TruncateForContext(res.DataJson, 3000)}";
+                return ($"[РЕЗУЛЬТАТ export_station_fbx ({effectiveLabel}) OK]: {res.Output}{dataNote}", false);
+            }
+
+            LastCopilotError = $"[{effectiveLabel} Agent/export_station_fbx] {res.Error}";
+            _reportCliError(LastCopilotError);
+            AddSystemNote($"[{effectiveLabel} Agent {step}/{maxSteps}] Ошибка экспорта FBX: {res.Error}", effectiveStation);
+            return ($"[ОШИБКА export_station_fbx]: {res.Error}", false);
         }
 
         if (PipelineRecipeService.IsRecipeToolName(toolLower))
@@ -2322,13 +2487,52 @@ public sealed partial class AiCopilotViewModel : ObservableObject
 
         if (toolLower == "prepare_modkit_package")
         {
-            _appendMainLog($"[ModKit Agent {step}/{maxSteps}] Сборка и валидация пакета ModKit...");
+            Dictionary<string, object?> rawDict;
+            try
+            {
+                rawDict = JsonSerializer.Deserialize<Dictionary<string, object?>>(req.RawJson) ?? [];
+            }
+            catch
+            {
+                rawDict = [];
+            }
+
+            _appendMainLog($"[ModKit Agent {step}/{maxSteps}] Сборка и QA-валидация пакета inZOI ModKit (prepare_modkit_package)...");
             var ctx = BuildEffectiveJobContext(settings);
-            var mkRes = await _modKitAdapter.ImportFromWorkspaceAsync(ctx, StepExecutionMode.Auto, CancellationToken.None);
-            AddSystemNote($"[ModKit Agent {step}/{maxSteps}] {mkRes.Message}", CopilotContext.ModKit);
-            return (mkRes.Success
-                ? $"[РЕЗУЛЬТАТ prepare_modkit_package OK]: {mkRes.Message}"
-                : $"[ОШИБКА prepare_modkit_package]: {mkRes.Message}", false);
+            var options = new ModKitPrepareOptions(
+                ConvertTextures: TryReadJsonBool(rawDict, "convertTextures")
+                    ?? (settings.AutoConvertTexturesToUe5Pbr && ctx.Manifest.Direction != TransferDirection.ToDaz),
+                RunBlenderHeadlessPass: TryReadJsonBool(rawDict, "runBlenderHeadlessPass") ?? true,
+                RequireUcxCollisionForStaticProp: TryReadJsonBool(rawDict, "requireUcxCollisionForStaticProp")
+                    ?? TryReadJsonBool(rawDict, "requireUcx")
+                    ?? true,
+                RequireUv1: TryReadJsonBool(rawDict, "requireUv1") ?? true,
+                FailOnErrors: TryReadJsonBool(rawDict, "failOnErrors") ?? false,
+                KnownHasUv1: TryReadJsonBool(rawDict, "knownHasUv1"),
+                KnownWeightsNormalized: TryReadJsonBool(rawDict, "knownWeightsNormalized"),
+                KnownMaxBoneInfluences: TryReadJsonInt(rawDict, "knownMaxBoneInfluences"));
+
+            var mkRes = await _modKitAdapter.PrepareModKitPackageAsync(
+                ctx,
+                options,
+                liveBridgeService: _liveBridge,
+                ct: CancellationToken.None);
+
+            var reportNote = string.IsNullOrWhiteSpace(mkRes.ReportJson)
+                ? string.Empty
+                : $"\nQA-отчёт ({mkRes.ReportPath}):\n{TruncateForContext(mkRes.ReportJson, 3500)}";
+
+            if (mkRes.Ok)
+            {
+                RecordCreativeToolSuccess(CopilotContext.ModKit, "prepare_modkit_package", mkRes.Summary);
+                AddSystemNote($"[ModKit Agent {step}/{maxSteps}] {mkRes.Summary} (QA: {mkRes.ReportPath})", CopilotContext.ModKit);
+                return ($"[РЕЗУЛЬТАТ prepare_modkit_package OK]: {mkRes.Summary}\nПакет: {mkRes.PackageDir}\nFBX: {mkRes.StagedFbxPath}{reportNote}", false);
+            }
+
+            LastCopilotError = $"[ModKit Agent/prepare_modkit_package] {mkRes.Error}";
+            _reportCliError(LastCopilotError);
+            AddSystemNote($"[ModKit Agent {step}/{maxSteps}] Ошибка подготовки ModKit: {mkRes.Error}", CopilotContext.ModKit);
+            return ($"[ОШИБКА prepare_modkit_package]: {mkRes.Error}{reportNote}", false);
         }
 
         if (toolLower == "prepare_ue5_package")
@@ -2512,6 +2716,17 @@ public sealed partial class AiCopilotViewModel : ObservableObject
                 return false;
         }
     }
+
+    private static NodeType? MapContextToNodeType(CopilotContext station) => station switch
+    {
+        CopilotContext.DAZ => NodeType.DAZ,
+        CopilotContext.Blender => NodeType.Blender,
+        CopilotContext.Max3ds => NodeType.Max3ds,
+        CopilotContext.ModKit => NodeType.ModKit,
+        CopilotContext.Unreal => NodeType.Unreal,
+        CopilotContext.Unity => NodeType.Unity,
+        _ => null
+    };
 
     private static void RunOnUiThread(Action action)
     {

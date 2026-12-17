@@ -110,6 +110,13 @@ public sealed class ContextLoaderService
         sb.AppendLine($"Режим Blender: {(settings.PreferBlenderHeadless ? "Headless (--background) основной исполнитель с авто-сохранением сцены; DAZ — поиск ассетов, морфы и экспорт FBX" : "Live TCP (:17346) с headless fallback")}.");
         sb.AppendLine($"Риггинг и текстуры: TargetProfile={settings.TextureProfile}, TwistMerge={settings.ForceMergeTwistToParent}, Pec1to1={settings.PreservePectoralBones}, KeepAnatomical={settings.ExportAnatomicalMeshes}, ExportMorphs={settings.ExportMorphs}, MaxInf={settings.MaxBoneInfluencesPerVertex}.");
 
+        var activeStationCapabilities = StationCapabilities.ForContext(context);
+        if (activeStationCapabilities is not null)
+        {
+            sb.AppendLine();
+            sb.AppendLine(activeStationCapabilities.FormatPromptSummary());
+        }
+
         if (isAgentLoopEnabled)
         {
             AppendAgentToolsPrompt(sb, context, settings.PreferBlenderHeadless);
@@ -196,7 +203,8 @@ public sealed class ContextLoaderService
                 sb.AppendLine("7) Смена материалов Iray/PBR, цвета, прозрачности, карт текстур и пресетов `.duf` (`set_surface_material`, с Undo): фильтр `target`/`targetCategory`/`slotPattern`, параметры `preset`/`baseColor`/`roughness`/`metallic`/`cutoutOpacity`, карты `diffusePath`/`roughnessPath`/`normalPath`/`opacityPath`, `.duf` `presetPath` или `subAction:\"list_surfaces\"`: ```agent_tool\n{\"tool\":\"set_surface_material\",\"targetCategory\":\"clothing\",\"slotPattern\":\"*dress*\",\"preset\":\"silk\",\"baseColor\":\"#8B1E3F\",\"cutoutOpacity\":0.95}\n```");
                 sb.AppendLine("   - Локальная генерация бесшовных PBR-текстур через SD / Flux + валидация + опциональное применение на поверхности (`generate_pbr_texture`): ```agent_tool\n{\"tool\":\"generate_pbr_texture\",\"prompt\":\"seamless dark velvet gold embroidery fabric\",\"assetName\":\"Velvet_Dress\",\"materialHint\":\"silk\",\"width\":1024,\"height\":1024,\"seamless\":true,\"applyToTarget\":true,\"targetCategory\":\"clothing\"}\n```");
                 sb.AppendLine("8) Импорт .fbx / .bvh (Mixamo) / .obj: ```agent_tool\n{\"tool\":\"import_3d_file\",\"path\":\"D:/anim.bvh\"}\n```");
-                sb.AppendLine("9) Визуальная QA-проверка 4 ракурсов (OpenGL Viewport + VLM): ```agent_tool\n{\"tool\":\"render_qa_check\",\"focus\":\"проверь посадку и позу\"}\n```");
+                sb.AppendLine("   - Сквозной экспорт FBX (`export_station_fbx`, напрямую или через Blender headless fallback): ```agent_tool\n{\"tool\":\"export_station_fbx\",\"path\":\"D:/Out/DAZ_Export.fbx\",\"selectedOnly\":false,\"bakeAnim\":true}\n```");
+                sb.AppendLine("9) Визуальная QA-проверка 4 ракурсов + VLM (`capture_qa_views` / `render_qa_check`): ```agent_tool\n{\"tool\":\"capture_qa_views\",\"focus\":\"проверь посадку и позу\"}\n``` (или `render_qa_check`)");
                 sb.AppendLine("10) Геометрическая QA-валидация (полы, NaN, материалы, кости): ```agent_tool\n{\"tool\":\"validate_scene_qa\"}\n```");
                 sb.AppendLine("11) Детерминированный JSON-рецепт (`pose_to_pose`, `fit_clothing`, `morph_by_condition`, `material_swap`, `convert_model` с авто-QA — предпочитай его произвольному коду!): ```agent_tool\n{\"tool\":\"run_recipe\",\"recipe\":\"pose_to_pose\",\"target\":\"Genesis8Female\",\"fps\":30,\"interpolation\":\"TCB\",\"clearRange\":true,\"keepFeetOnFloor\":true,\"poses\":[{\"frame\":0,\"bones\":{\"lForearmBend\":[0,-25,0]}},{\"frame\":30,\"bones\":{\"lForearmBend\":[0,-55,0]}}]}\n```");
                 sb.AppendLine("12) Произвольный ES5-код (только короткие бездиалоговые операции сцены/света/плагинов — БЕЗ dForce UI-диалогов!): ```agent_tool\n{\"tool\":\"exec_daz\",\"code\":\"...\"}\n```");
@@ -229,8 +237,8 @@ public sealed class ContextLoaderService
                 sb.AppendLine("   - Локальная генерация PBR-текстур (A1111/ComfyUI Flux) + синтез Normal/Roughness/Metallic/AO + проверка качества + применение в Blender (`generate_pbr_texture`): ```agent_tool\n{\"tool\":\"generate_pbr_texture\",\"prompt\":\"seamless worn brown leather texture\",\"assetName\":\"Jacket_Leather\",\"materialHint\":\"leather\",\"width\":1024,\"height\":1024,\"seamless\":true,\"applyToTarget\":true,\"targetCategory\":\"clothing\",\"slotPattern\":\"*leather*\"}\n```");
                 sb.AppendLine("   - Лимит весов + нормализация: ```agent_tool\n{\"tool\":\"blender_action\",\"action\":\"limit_weights_and_normalize\",\"limit\":4}\n```");
                 sb.AppendLine("   - Очистка суффиксов .001+ / UV1: action=`cleanup_bone_suffixes` или `ensure_uv1_lightmap`");
-                sb.AppendLine("   - Экспорт FBX: action=`export_modkit_fbx`, `export_ue5_fbx`, `export_unity_fbx` или `export_daz_fbx` с `path`");
-                sb.AppendLine("4) Быстрый авто-рендер 4 ракурсов + VLM-проверка (Workbench): ```agent_tool\n{\"tool\":\"render_qa_check\",\"focus\":\"проверь геометрию, одежду и позу\"}\n```");
+                sb.AppendLine("   - Экспорт FBX: ```agent_tool\n{\"tool\":\"export_station_fbx\",\"path\":\"D:/Out/Asset.fbx\",\"selectedOnly\":false,\"bakeAnim\":true}\n``` (или `blender_action` с `export_modkit_fbx`/`export_ue5_fbx`/`export_unity_fbx`/`export_daz_fbx`)");
+                sb.AppendLine("4) Быстрый авто-рендер 4 ракурсов + VLM-проверка (`capture_qa_views` / `render_qa_check`, Workbench): ```agent_tool\n{\"tool\":\"capture_qa_views\",\"focus\":\"проверь геометрию, одежду и позу\"}\n``` (алиас: `render_qa_check`)");
                 sb.AppendLine("5) Геометрический QA-аудит (`unmappedBones`, NaN матриц, материалы, `BVHTree` клиппинг, стопы на полу): ```agent_tool\n{\"tool\":\"validate_scene_qa\"}\n```");
                 sb.AppendLine("6) Произвольный bpy-скрипт (аддоны, анимация, модификаторы, HDRI, VSE звук): ```agent_tool\n{\"tool\":\"exec_blender\",\"code\":\"import bpy\\n...\"}\n```");
                 sb.AppendLine("7) Запросить передачу эстафеты в Unreal / Unity / ModKit / DAZ / Max3ds: ```agent_tool\n{\"tool\":\"request_hub_handoff\",\"to\":\"Unreal\",\"reason\":\"...\"}\n```");
@@ -243,10 +251,11 @@ public sealed class ContextLoaderService
                 sb.AppendLine("2) Готовые действия 3ds Max (с Undo):");
                 sb.AppendLine("   - Лимит Skin до 4 костей: ```agent_tool\n{\"tool\":\"max_action\",\"action\":\"set_skin_bone_limit\",\"limit\":4}\n```");
                 sb.AppendLine("   - Изменить Morpher каналы: ```agent_tool\n{\"tool\":\"max_action\",\"action\":\"set_morpher_channels\",\"channels\":{\"Smile\":85}}\n```");
-                sb.AppendLine("   - ResetXForm + Pivot(0,0,0) / Export FBX: action=`reset_xform_and_pivot` или `export_fbx`");
+                sb.AppendLine("   - ResetXForm + Pivot(0,0,0) / сквозной экспорт FBX: ```agent_tool\n{\"tool\":\"export_station_fbx\",\"path\":\"D:/Out/Max_Asset.fbx\",\"selectedOnly\":false,\"bakeAnim\":true}\n``` (или `max_action` с `reset_xform_and_pivot`)");
                 sb.AppendLine("   - **Биомеханический C#-солвер (`solve_bio_transition`)**: для процедурной анимации, Multi-Limb IK, физики и Morpher-ключей выводи JSON `solve_bio_transition` — Hub сам выполнит расчёт и запечёт ключи в 3ds Max внутри `pymxs.undo`/`animate`: ```agent_tool\n{\"action\":\"solve_bio_transition\",\"archetype\":\"humanoid\",\"fps\":30,\"start_frame\":0,\"end_frame\":60,\"easing\":\"ease_in_out_back\",\"ik_limbs\":{\"floor_level\":0.0,\"locked_effectors\":[\"left_leg\",\"right_leg\"]},\"auto_jcm_morphs\":{\"enabled\":true,\"include_clothing_meshes\":true},\"procedural_physics\":{\"breathing\":{\"enabled\":true},\"clothing\":{\"enabled\":true,\"min_inward_angle_deg\":-5.0}}}\n```");
-                sb.AppendLine("3) Произвольный pymxs-скрипт: ```agent_tool\n{\"tool\":\"exec_max\",\"code\":\"import pymxs\\nrt = pymxs.runtime\\n...\"}\n```");
-                sb.AppendLine("4) Запросить передачу эстафеты: ```agent_tool\n{\"tool\":\"request_hub_handoff\",\"to\":\"Unreal\",\"reason\":\"...\"}\n```");
+                sb.AppendLine("3) Визуальная и геометрическая QA-проверка (4 ракурса PNG в 3ds Max + VLM; `validate_scene_qa` через Blender headless fallback): ```agent_tool\n{\"tool\":\"capture_qa_views\",\"focus\":\"проверь скин, оси +Z up и посадку\"}\n``` | ```agent_tool\n{\"tool\":\"validate_scene_qa\"}\n```");
+                sb.AppendLine("4) Произвольный pymxs-скрипт: ```agent_tool\n{\"tool\":\"exec_max\",\"code\":\"import pymxs\\nrt = pymxs.runtime\\n...\"}\n```");
+                sb.AppendLine("5) Запросить передачу эстафеты: ```agent_tool\n{\"tool\":\"request_hub_handoff\",\"to\":\"Unreal\",\"reason\":\"...\"}\n```");
                 break;
 
             case CopilotContext.ModKit:
@@ -254,8 +263,9 @@ public sealed class ContextLoaderService
                 sb.AppendLine("Выводи РОВНО ОДИН блок ```agent_tool за шаг:");
                 sb.AppendLine("1) Полный аудит FBX, костей, слотов и текстур: ```agent_tool\n{\"tool\":\"inspect_scene\"}\n```");
                 sb.AppendLine("2) Конвертация текстур в UE5 PBR (_D, DirectX _N, _ORM): ```agent_tool\n{\"tool\":\"convert_textures_ue5\"}\n```");
-                sb.AppendLine("3) Финальная сборка и проверка пакета в ModKitProjectsDir: ```agent_tool\n{\"tool\":\"prepare_modkit_package\"}\n```");
-                sb.AppendLine("4) Передать эстафету в Blender / DAZ / Unreal / Unity: ```agent_tool\n{\"tool\":\"request_hub_handoff\",\"to\":\"Blender\",\"reason\":\"...\"}\n```");
+                sb.AppendLine("3) Финальная сборка, Blender headless-подготовка и запись `modkit_qa_report.json` в ModKitProjectsDir: ```agent_tool\n{\"tool\":\"prepare_modkit_package\",\"convertTextures\":true,\"runBlenderHeadlessPass\":true,\"requireUcxCollisionForStaticProp\":true,\"requireUv1\":true}\n```");
+                sb.AppendLine("4) Визуальный QA / экспорт FBX / геом-аудит через Blender headless fallback: ```agent_tool\n{\"tool\":\"capture_qa_views\",\"focus\":\"проверь скин InzoiBase, коллизии UCX_ и материалы\"}\n``` | ```agent_tool\n{\"tool\":\"export_station_fbx\",\"path\":\"D:/Out/ModKit_Ready.fbx\"}\n``` | ```agent_tool\n{\"tool\":\"validate_scene_qa\"}\n```");
+                sb.AppendLine("5) Передать эстафету в Blender / DAZ / Unreal / Unity: ```agent_tool\n{\"tool\":\"request_hub_handoff\",\"to\":\"Blender\",\"reason\":\"...\"}\n```");
                 break;
 
             case CopilotContext.Unreal:
@@ -267,6 +277,7 @@ public sealed class ContextLoaderService
                 sb.AppendLine("   - Импорт FBX: ```agent_tool\n{\"tool\":\"ue5_action\",\"action\":\"import_fbx\",\"path\":\"D:/out.fbx\",\"destinationPath\":\"/Game/Imported/Characters\",\"skeletal\":true,\"importMorphs\":true}\n```");
                 sb.AppendLine("   - Импорт PBR текстур: ```agent_tool\n{\"tool\":\"ue5_action\",\"action\":\"import_textures_ue5\",\"texturesDir\":\"D:/tex\",\"destinationPath\":\"/Game/Imported/Textures\"}\n```");
                 sb.AppendLine("   - Создать MaterialInstance: ```agent_tool\n{\"tool\":\"ue5_action\",\"action\":\"create_material_instance\",\"name\":\"MI_Hero\",\"parentMaterial\":\"/Game/M_Base\",\"textures\":{\"BaseColor\":\"/Game/Imported/Textures/T_Hero_D\"}}\n```");
+                sb.AppendLine("   - Сквозной экспорт FBX из UE5 и QA-рендер 4 ракурсов уровня (+Z up, fallback в Blender при офлайне): ```agent_tool\n{\"tool\":\"export_station_fbx\",\"path\":\"D:/Out/UE5_Export.fbx\",\"target\":\"/Game/Imported/Characters/Hero\"}\n``` | ```agent_tool\n{\"tool\":\"capture_qa_views\",\"focus\":\"проверь SkeletalMesh и материалы UE5\"}\n```");
                 sb.AppendLine("   - **Биомеханический C#-солвер (`solve_bio_transition`)**: запекает плавный `AnimSequence`, кривые `MorphTarget` и пропсы в UE5 внутри `ScopedEditorTransaction`: ```agent_tool\n{\"action\":\"solve_bio_transition\",\"archetype\":\"humanoid\",\"fps\":30,\"start_frame\":0,\"end_frame\":60,\"easing\":\"ease_in_out_back\",\"ik_limbs\":{\"floor_level\":0.0,\"locked_effectors\":[\"left_leg\",\"right_leg\"]},\"auto_jcm_morphs\":{\"enabled\":true,\"include_clothing_meshes\":true},\"procedural_physics\":{\"breathing\":{\"enabled\":true},\"clothing\":{\"enabled\":true}}}\n```");
                 sb.AppendLine("4) Произвольный unreal Python-код: ```agent_tool\n{\"tool\":\"exec_ue5\",\"code\":\"import unreal\\n...\"}\n```");
                 sb.AppendLine("5) Передать эстафету: ```agent_tool\n{\"tool\":\"request_hub_handoff\",\"to\":\"Blender\",\"reason\":\"...\"}\n```");
@@ -274,13 +285,15 @@ public sealed class ContextLoaderService
 
             case CopilotContext.Unity:
                 sb.AppendLine("=== АВТО-ЦИКЛ АГЕНТА UNITY (HUMANOID / URP / HDRP BRIDGE :17349) ===");
-                sb.AppendLine("Выводи РОВНО ОДИН блок ```agent_tool за шаг:");
+                sb.AppendLine("Выводи РОВНО ОДИН блок ```agent_tool за шаг (ВНИМАНИЕ: в Unity нет команды exec — используй только структурированные инструменты и action):");
                 sb.AppendLine("1) Снимок сцены Unity (Render Pipeline URP/HDRP, Animators/Humanoid, BlendShapes, пакеты): ```agent_tool\n{\"tool\":\"inspect_scene\"}\n```");
                 sb.AppendLine("2) Конвертация текстур под Unity (_Albedo, OpenGL _Normal БЕЗ инверсии Y, _MaskMap [R=Metal, G=AO, A=Smoothness]): ```agent_tool\n{\"tool\":\"convert_textures_unity\"}\n``` (или генерация PBR с нуля: `{\"tool\":\"generate_pbr_texture\",\"prompt\":\"...\",\"convertForTarget\":true,\"targetProfile\":\"unity_urp\"}`)");
-                sb.AppendLine("3) Действия в открытом редакторе Unity:");
+                sb.AppendLine("3) Действия и QA в открытом редакторе Unity:");
                 sb.AppendLine("   - Импорт FBX как Humanoid (scale 0.01): ```agent_tool\n{\"tool\":\"unity_action\",\"action\":\"import_fbx_humanoid\",\"path\":\"D:/out.fbx\",\"assetPath\":\"Assets/Imported/Character.fbx\",\"humanoid\":true,\"globalScale\":0.01}\n```");
                 sb.AppendLine("   - Настроить URP/HDRP материал: ```agent_tool\n{\"tool\":\"unity_action\",\"action\":\"setup_urp_hdrp_material\",\"materialPath\":\"Assets/Imported/M_Hero.mat\",\"albedoPath\":\"Assets/Imported/Textures/T_Hero_Albedo.png\"}\n```");
                 sb.AppendLine("   - Установить BlendShape: ```agent_tool\n{\"tool\":\"unity_action\",\"action\":\"set_blendshapes\",\"target\":\"Hero\",\"shape\":\"Smile\",\"weight\":85}\n```");
+                sb.AppendLine("   - QA-валидация Unity ассета (SkinnedMeshRenderer, Humanoid Avatar, Missing Scripts, розовые шейдеры): ```agent_tool\n{\"tool\":\"validate_unity_asset\",\"assetPath\":\"Assets/Imported/Character.fbx\",\"target\":\"Hero\"}\n```");
+                sb.AppendLine("   - Сквозной экспорт FBX (+ авто-fallback в Blender, если не установлен FBX Exporter) и QA-рендер 4 ракурсов: ```agent_tool\n{\"tool\":\"export_station_fbx\",\"path\":\"D:/Out/Unity_Export.fbx\",\"target\":\"Hero\"}\n``` | ```agent_tool\n{\"tool\":\"capture_qa_views\",\"focus\":\"проверь URP/HDRP материалы и Humanoid позу\"}\n```");
                 sb.AppendLine("   - **Биомеханический C#-солвер (`solve_bio_transition`)**: расчёт в C# и запекание `AnimationClip` (Y-Up, scale `0.01`) + BlendShapes в Unity с `Undo`: ```agent_tool\n{\"action\":\"solve_bio_transition\",\"archetype\":\"humanoid\",\"fps\":30,\"start_frame\":0,\"end_frame\":60,\"easing\":\"ease_in_out_back\",\"ik_limbs\":{\"floor_level\":0.0,\"locked_effectors\":[\"left_leg\",\"right_leg\"]},\"auto_jcm_morphs\":{\"enabled\":true,\"include_clothing_meshes\":true},\"procedural_physics\":{\"breathing\":{\"enabled\":true},\"clothing\":{\"enabled\":true}}}\n```");
                 sb.AppendLine("4) Передать эстафету: ```agent_tool\n{\"tool\":\"request_hub_handoff\",\"to\":\"Blender\",\"reason\":\"...\"}\n```");
                 break;

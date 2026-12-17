@@ -13,7 +13,7 @@ using System.Reflection;
 [assembly: System.Reflection.AssemblyCompanyAttribute("Universal3DHub")]
 [assembly: System.Reflection.AssemblyConfigurationAttribute("Release")]
 [assembly: System.Reflection.AssemblyFileVersionAttribute("1.0.0.0")]
-[assembly: System.Reflection.AssemblyInformationalVersionAttribute("1.0.0+0f1f980881734e886389825d3bf88529265bbcdd")]
+[assembly: System.Reflection.AssemblyInformationalVersionAttribute("1.0.0+409b0d82e985ff8001e4261090907472348cd495")]
 [assembly: System.Reflection.AssemblyProductAttribute("Universal3DHub")]
 [assembly: System.Reflection.AssemblyTitleAttribute("Universal3DHub")]
 [assembly: System.Reflection.AssemblyVersionAttribute("1.0.0.0")]

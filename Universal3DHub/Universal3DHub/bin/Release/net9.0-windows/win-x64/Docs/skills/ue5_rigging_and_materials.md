@@ -80,3 +80,10 @@
   ]
 }
 ```
+
+## 5. Сквозной экспорт FBX и QA-рендер в UE5 (`export_station_fbx`, `capture_qa_views`)
+* `Scripts/ue5_live_bridge.py` (`:17348`, все изменения в `unreal.ScopedEditorTransaction`) поддерживает прямые действия:
+  * **`export_fbx`** (в Копилоте — `{"tool":"export_station_fbx","path":"D:/Out/UE5_Asset.fbx","target":"/Game/..."}`): бездиалоговый экспорт через `unreal.AssetExportTask` + `unreal.ExporterFBX` в координатах `+Z up` (см).
+  * **`capture_qa_views`** (в Копилоте — `{"tool":"capture_qa_views","focus":"проверь материалы и позу"}`): съёмка 4 ракурсов уровня (`front`, `side_r`, `back`, `top_3q`) в PNG через Slate post-tick callback с восстановлением положения камеры.
+* Если редактор UE5 офлайн (и доступен `.blend`/FBX контекст) или вызван `validate_scene_qa`, `LiveBridgeService` прозрачно выполняет fallback через Blender headless (`--background`).
+

@@ -18,6 +18,19 @@ inZOI ModKit, UE5, Unity. Внутри — единый 3D-копилот: ци�
 | `handoff/` | почтовый ящик между агентами, читать `handoff/PROTOCOL.md` |
 | `tools/` | `make_bundle.py`, `apply_answer.py`, `verify.ps1` |
 
+## Матрица возможностей 6 станций (`StationCapabilities`)
+
+| Станция | Транспорт | Оси / Единицы / Нормали | `exec` | `export_fbx` / `export_station_fbx` | `capture_qa_views` | `scene_qa` (`validate_*`) | Blender `--background` fallback |
+|---|---|---|---|---|---|---|---|
+| **DAZ Studio** | FileQueue (`daz_live_exec.dsa`) | `+Y` up, `+Z` fwd, `1 cm`, OpenGL | ДА (строго ES5) | ДА (`DzFbxExporter`) | ДА (4 PNG) | ДА | ДА |
+| **Blender** | Headless + TCP `:17346` | `+Z` up, `-Y` fwd, `100 cm`, OpenGL | ДА (`bpy`) | ДА (пресеты 6 станций) | ДА (Workbench) | ДА (`BVHTree`) | Основной |
+| **3ds Max** | TCP `:17347` (`max_live_listener.py`) | `+Z` up, `-Y` fwd, `1 cm`, DirectX | ДА (`pymxs`) | ДА | ДА (4 PNG) | Fallback Blender | ДА |
+| **inZOI ModKit** | Staging + Disk Audit | `+Z` up, `+X` fwd, `1 cm`, DirectX | **НЕТ** | Fallback Blender (`export_modkit_fbx`) | Fallback Blender | `prepare_modkit_package` + Blender | ДА |
+| **Unreal Engine 5** | TCP `:17348` (`ue5_live_bridge.py`) | `+Z` up, `+X` fwd, `1 cm`, DirectX | ДА (`unreal`) | ДА (`ExporterFBX`) | ДА (Slate 4 PNG) | Fallback Blender | ДА |
+| **Unity Editor** | TCP `:17349` (`UnityLiveBridge.cs`) | `+Y` up, `+Z` fwd, `100 cm`, OpenGL | **НЕТ** (запрещён) | ДА (FBX Exporter / fallback) | ДА (`Camera` -> PNG) | ДА (`validate_unity_asset`) | ДА |
+
+Сквозные `agent_tool` Копилота: `inspect_scene`, `export_station_fbx`, `capture_qa_views` (`render_qa_check`), `validate_scene_qa`, `validate_unity_asset` (только Unity), `prepare_modkit_package` (`modkit_qa_report.json`), `solve_bio_transition`. Подробный профиль активной станции подмешивается в промпт автоматически через `StationCapabilities.ForContext`.
+
 ## Правила
 
 1. **Один источник правды — `main`.** Никаких «у меня локально новее».
@@ -27,15 +40,16 @@ inZOI ModKit, UE5, Unity. Внутри — единый 3D-копилот: ци�
 5. **Один патч — одна задача.** Попутные «улучшения» запрещены.
 6. **Не трогать** `bone_mapping.json` без отдельной задачи и теста на обратимость.
 7. **Ассеты DAZ** (`.duf`, морфы, dForce, купленная одежда) в репозиторий не попадают: лицензия MIT их не покрывает.
+8. **Ограничения движков:** в `Scripts/*.dsa` — строго ES5 (без `let`, `const`, `=>`, шаблонных строк); в `Scripts/UnityLiveBridge.cs` команда `exec` запрещена; во всех 3D-редакторах обязателен явный `undo`.
 
 ## Команды
 
 ```powershell
-dotnet build "Universal3DHub/Universal3DHub.sln" -c Release
+dotnet build "Universal3DHub/Universal3DHub.sln" -c Release -r win-x64
 dotnet test  "Universal3DHub/Universal3DHub.sln" -c Release
 powershell -ExecutionPolicy Bypass -File tools\verify.ps1   # всё сразу
-python tools/make_bundle.py T-020           # пакет контекста для второй стороны
-python tools/apply_answer.py T-020          # применить ответ второй стороны
+python tools/make_bundle.py T-108           # пакет контекста для второй стороны
+python tools/apply_answer.py T-108          # применить ответ второй стороны
 ```
 
 ## Текущее состояние

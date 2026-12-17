@@ -1,12 +1,12 @@
 {
   "schema": 1,
   "stage": "Cross-Station Parity (T-101..T-123)",
-  "task": "T-106",
+  "task": "T-115",
   "turn": "agent",
-  "base": "0f1f980",
-  "round": 6,
+  "base": "409b0d8",
+  "round": 15,
   "bounces": 0,
-  "updated": "2026-12-17T13:07:00-08:00",
+  "updated": "2026-12-17T14:05:00-08:00",
   "instructions_for_next_agent": [
     "1. Обязательно начинайте сессию с чтения AGENTS.md и handoff/STATE.json.",
     "2. Выполняйте строго 1–2 атомарных шага за раз (максимум 1–2 файла кода за шаг).",
@@ -68,7 +68,7 @@
     {
       "id": "T-106",
       "title": "C# Конвейер prepare_modkit_package и modkit_qa_report.json",
-      "status": "awaiting_windows_verify",
+      "status": "done",
       "files": [
         "Universal3DHub/Universal3DHub/Services/Nodes/ModKitAdapter.cs"
       ],
@@ -78,7 +78,7 @@
     {
       "id": "T-107",
       "title": "C# Интеграция инструментов в AiCopilotViewModel и ContextLoaderService",
-      "status": "pending",
+      "status": "done",
       "files": [
         "Universal3DHub/Universal3DHub/ViewModels/AiCopilotViewModel.cs",
         "Universal3DHub/Universal3DHub/Services/ContextLoaderService.cs"
@@ -89,7 +89,7 @@
     {
       "id": "T-108",
       "title": "Документация AGENTS.md и актуализация скиллов Docs/skills/*",
-      "status": "pending",
+      "status": "done",
       "files": [
         "AGENTS.md",
         "Docs/skills/ue5_rigging_and_materials.md",
@@ -102,7 +102,7 @@
     {
       "id": "T-109",
       "title": "Юнит-тесты StationCapabilities, ModKit QA и ES5-линтер для DAZ",
-      "status": "pending",
+      "status": "done",
       "files": [
         "Universal3DHub/Universal3DHub.Tests/StationCapabilitiesAndModKitTests.cs",
         "Universal3DHub/Universal3DHub.Tests/DazScriptEs5LinterTests.cs"
@@ -113,7 +113,7 @@
     {
       "id": "T-110",
       "title": "DAZ Studio: preflight перед экспортом и detect_generation",
-      "status": "pending",
+      "status": "done",
       "files": [
         "Scripts/daz_live_exec.dsa"
       ],
@@ -123,7 +123,7 @@
     {
       "id": "T-111",
       "title": "DAZ Studio: extract_materials_spec (Iray в JSON)",
-      "status": "pending",
+      "status": "done",
       "files": [
         "Scripts/daz_live_exec.dsa"
       ],
@@ -133,7 +133,7 @@
     {
       "id": "T-112",
       "title": "Blender: единый пресетный export_fbx под все 6 станций",
-      "status": "pending",
+      "status": "done",
       "files": [
         "Scripts/blender_live_addon.py"
       ],
@@ -143,7 +143,7 @@
     {
       "id": "T-113",
       "title": "Blender: генераторы коллизий UCX и LOD-уровней",
-      "status": "pending",
+      "status": "done",
       "files": [
         "Scripts/blender_ops_modeling.py",
         "Scripts/blender_live_addon.py"
@@ -154,7 +154,7 @@
     {
       "id": "T-114",
       "title": "3ds Max: apply_materials_spec и extract_materials_spec",
-      "status": "pending",
+      "status": "done",
       "files": [
         "Scripts/max_live_listener.py"
       ],
@@ -164,7 +164,7 @@
     {
       "id": "T-115",
       "title": "3ds Max: validate_scene_qa и модификаторы оптимизации/пивота",
-      "status": "pending",
+      "status": "awaiting_windows_verify",
       "files": [
         "Scripts/max_live_listener.py"
       ],
@@ -257,5 +257,5 @@
       "acceptance": "pwsh tools/verify.ps1 STATUS: PASS (0 warnings, 0 errors, все тесты зелёные)"
     }
   ],
-  "comment": "T-105 verified PASS on Windows (250/250 tests). T-106 implemented in Services/Nodes/ModKitAdapter.cs (PrepareModKitPackageAsync + ModKitQaReport/modkit_qa_report.json covering InzoiBase root/origin, <=4 weights + Normalize All, UV1, UCX_ collisions, _D/DirectX _N/_ORM conversion & POT check) with clean patch handoff/tasks/T-106/diff.patch against 0f1f980; awaiting Windows verify.ps1."
+  "comment": "T-114 verified PASS on Windows (264/264 tests, 0 warnings, 0 errors). T-115 implemented in Scripts/max_live_listener.py: added validate_scene_qa (Skin <= 4 & vertex influence sampling, Map Channel 1/2 UV1 check, XForm scale/rotation/negative determinant, NaN normals & smoothing groups, Multimaterial empty slot audit, floorZ delta) plus undo-wrapped optimize_mesh_prooptimizer (with Skin slot preservation), align_pivot_origin, and add_edit_poly; patch handoff/tasks/T-115/diff.patch relative to T-114 awaiting Windows verify.ps1."
 }

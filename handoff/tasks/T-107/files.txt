@@ -1,0 +1,5 @@
+# Контекст для шага T-107 (удерживаем 15–30k токенов)
+Universal3DHub/Universal3DHub/Models/StationCapabilities.cs:1-187
+Universal3DHub/Universal3DHub/Services/ContextLoaderService.cs:1-445
+Universal3DHub/Universal3DHub/ViewModels/AiCopilotViewModel.cs:1255-1505
+Universal3DHub/Universal3DHub/ViewModels/AiCopilotViewModel.cs:2310-2395

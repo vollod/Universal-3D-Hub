@@ -1,0 +1,370 @@
+diff --git a/Scripts/blender_live_addon.py b/Scripts/blender_live_addon.py
+index 7646f2c..f16623a 100644
+--- a/Scripts/blender_live_addon.py
++++ b/Scripts/blender_live_addon.py
+@@ -251,6 +251,262 @@ def _resolve_target_meshes(target_name: str | None) -> list:
+     return [o for o in bpy.context.scene.objects if o.type == "MESH"]
+ 
+ 
++_FBX_STATION_PRESETS = {
++    "modkit": {
++        "display": "inZOI ModKit",
++        "axis_forward": "-Y",
++        "axis_up": "Z",
++        "global_scale": 1.0,
++        "apply_unit_scale": True,
++        "apply_scale_options": "FBX_SCALE_NONE",
++        "armature_nodetype": "NULL",
++        "add_leaf_bones": False,
++        "primary_bone_axis": "Y",
++        "secondary_bone_axis": "X",
++        "mesh_smooth_type": "FACE",
++        "use_tspace": True,
++        "default_bake_anim": True,
++        "coord": {"upAxis": "+Z", "forwardAxis": "+X", "unitScaleCm": 1.0},
++    },
++    "ue5": {
++        "display": "Unreal Engine 5",
++        "axis_forward": "-Y",
++        "axis_up": "Z",
++        "global_scale": 1.0,
++        "apply_unit_scale": True,
++        "apply_scale_options": "FBX_SCALE_NONE",
++        "armature_nodetype": "NULL",
++        "add_leaf_bones": False,
++        "primary_bone_axis": "Y",
++        "secondary_bone_axis": "X",
++        "mesh_smooth_type": "FACE",
++        "use_tspace": True,
++        "default_bake_anim": True,
++        "coord": {"upAxis": "+Z", "forwardAxis": "+X", "unitScaleCm": 1.0},
++    },
++    "unity": {
++        "display": "Unity Editor",
++        "axis_forward": "-Z",
++        "axis_up": "Y",
++        "global_scale": "unity_auto",
++        "apply_unit_scale": True,
++        "apply_scale_options": "FBX_SCALE_UNITS",
++        "armature_nodetype": "NULL",
++        "add_leaf_bones": False,
++        "primary_bone_axis": "Y",
++        "secondary_bone_axis": "X",
++        "mesh_smooth_type": "FACE",
++        "use_tspace": True,
++        "default_bake_anim": True,
++        "coord": {"upAxis": "+Y", "forwardAxis": "+Z", "unitScaleCm": 100.0},
++    },
++    "daz": {
++        "display": "DAZ Studio",
++        "axis_forward": "Z",
++        "axis_up": "Y",
++        "global_scale": 1.0,
++        "apply_unit_scale": True,
++        "apply_scale_options": "FBX_SCALE_NONE",
++        "armature_nodetype": "NULL",
++        "add_leaf_bones": False,
++        "primary_bone_axis": "Y",
++        "secondary_bone_axis": "X",
++        "mesh_smooth_type": "FACE",
++        "use_tspace": True,
++        "default_bake_anim": False,
++        "coord": {"upAxis": "+Y", "forwardAxis": "+Z", "unitScaleCm": 1.0},
++    },
++    "max": {
++        "display": "3ds Max",
++        "axis_forward": "-Y",
++        "axis_up": "Z",
++        "global_scale": 1.0,
++        "apply_unit_scale": True,
++        "apply_scale_options": "FBX_SCALE_NONE",
++        "armature_nodetype": "NULL",
++        "add_leaf_bones": False,
++        "primary_bone_axis": "Y",
++        "secondary_bone_axis": "X",
++        "mesh_smooth_type": "FACE",
++        "use_tspace": True,
++        "default_bake_anim": True,
++        "coord": {"upAxis": "+Z", "forwardAxis": "-Y", "unitScaleCm": 1.0},
++    },
++    "blender": {
++        "display": "Blender",
++        "axis_forward": "-Y",
++        "axis_up": "Z",
++        "global_scale": 1.0,
++        "apply_unit_scale": True,
++        "apply_scale_options": "FBX_SCALE_NONE",
++        "armature_nodetype": "NULL",
++        "add_leaf_bones": False,
++        "primary_bone_axis": "Y",
++        "secondary_bone_axis": "X",
++        "mesh_smooth_type": "FACE",
++        "use_tspace": True,
++        "default_bake_anim": True,
++        "coord": {"upAxis": "+Z", "forwardAxis": "-Y", "unitScaleCm": 100.0},
++    },
++}
++
++_FBX_PRESET_ALIASES = {
++    "modkit": "modkit",
++    "inzoi": "modkit",
++    "inzoi_modkit": "modkit",
++    "inzoimodkit": "modkit",
++    "ue5": "ue5",
++    "unreal": "ue5",
++    "unrealengine5": "ue5",
++    "unreal_engine_5": "ue5",
++    "unity": "unity",
++    "unity3d": "unity",
++    "unity_editor": "unity",
++    "daz": "daz",
++    "daz_studio": "daz",
++    "dazstudio": "daz",
++    "max": "max",
++    "max3ds": "max",
++    "3dsmax": "max",
++    "3ds_max": "max",
++    "blender": "blender",
++    "default": "blender",
++}
++
++
++def _resolve_fbx_preset_key(raw_value: str | None) -> str:
++    cleaned = str(raw_value or "").strip().lower().replace(" ", "_")
++    if not cleaned:
++        return "blender"
++    return _FBX_PRESET_ALIASES.get(cleaned, "")
++
++
++def _export_fbx_with_preset(payload: dict, forced_preset: str | None = None) -> dict:
++    fbx_path = str(payload.get("path") or payload.get("exportPath") or "").strip()
++    if not fbx_path:
++        return {"ok": False, "output": "", "error": "Не указан путь экспорта (path)."}
++
++    raw_preset = forced_preset if forced_preset is not None else (
++        payload.get("targetEngine")
++        or payload.get("preset")
++        or payload.get("engine")
++        or payload.get("station")
++        or "blender"
++    )
++    preset_key = _resolve_fbx_preset_key(str(raw_preset))
++    if not preset_key or preset_key not in _FBX_STATION_PRESETS:
++        return {
++            "ok": False,
++            "output": "",
++            "error": f"Неизвестный пресет/станция FBX '{raw_preset}'. Допустимые: modkit, ue5, unity, daz, max, blender.",
++        }
++
++    cfg = _FBX_STATION_PRESETS[preset_key]
++    unit_scale = float(bpy.context.scene.unit_settings.scale_length)
++    if "globalScale" in payload and payload.get("globalScale") is not None:
++        scale_val = float(payload.get("globalScale"))
++    elif cfg["global_scale"] == "unity_auto":
++        scale_val = 0.01 if abs(unit_scale - 0.01) < 1e-4 else 1.0
++    else:
++        scale_val = float(cfg["global_scale"])
++
++    use_selection = bool(payload.get("selectedOnly", payload.get("useSelection", False)))
++    bake_anim = bool(payload.get("bakeAnim", payload.get("includeAnimation", cfg["default_bake_anim"])))
++    use_mesh_mods = bool(payload.get("applyMeshModifiers", payload.get("useMeshModifiers", False)))
++    armature_nodetype = str(payload.get("armatureNodeType") or cfg["armature_nodetype"]).upper()
++    if preset_key == "modkit":
++        armature_nodetype = "NULL"
++
++    add_leaf_bones = bool(payload.get("addLeafBones", cfg["add_leaf_bones"]))
++    embed_textures = bool(payload.get("embedTextures", False))
++    target_query = str(payload.get("target") or "").strip()
++    include_children = bool(payload.get("includeChildren", True))
++
++    with contextlib.suppress(Exception):
++        bpy.ops.ed.undo_push(message=f"Universal3DHub export_fbx ({preset_key})")
++
++    os.makedirs(os.path.dirname(os.path.abspath(fbx_path)), exist_ok=True)
++
++    prev_selected = list(bpy.context.selected_objects)
++    prev_active = bpy.context.view_layer.objects.active
++    selection_changed = False
++
++    try:
++        if target_query:
++            target_obj = bpy.data.objects.get(target_query)
++            if target_obj is None:
++                q_low = target_query.lower()
++                target_obj = next(
++                    (o for o in bpy.context.scene.objects if q_low in o.name.lower()),
++                    None,
++                )
++            if target_obj is None:
++                return {"ok": False, "output": "", "error": f"Целевой объект '{target_query}' не найден для export_fbx."}
++
++            with contextlib.suppress(Exception):
++                if bpy.context.mode != "OBJECT":
++                    bpy.ops.object.mode_set(mode="OBJECT")
++            bpy.ops.object.select_all(action="DESELECT")
++            target_obj.select_set(True)
++            if include_children:
++                for child in getattr(target_obj, "children_recursive", []):
++                    child.select_set(True)
++            bpy.context.view_layer.objects.active = target_obj
++            use_selection = True
++            selection_changed = True
++
++        bpy.ops.export_scene.fbx(
++            filepath=fbx_path,
++            use_selection=use_selection,
++            global_scale=scale_val,
++            apply_unit_scale=bool(cfg["apply_unit_scale"]),
++            apply_scale_options=str(cfg["apply_scale_options"]),
++            axis_forward=str(cfg["axis_forward"]),
++            axis_up=str(cfg["axis_up"]),
++            armature_nodetype=armature_nodetype,
++            add_leaf_bones=add_leaf_bones,
++            primary_bone_axis=str(cfg["primary_bone_axis"]),
++            secondary_bone_axis=str(cfg["secondary_bone_axis"]),
++            mesh_smooth_type=str(cfg["mesh_smooth_type"]),
++            use_tspace=bool(cfg["use_tspace"]),
++            use_mesh_modifiers=use_mesh_mods,
++            bake_anim=bake_anim,
++            bake_anim_use_all_bones=True,
++            bake_anim_use_nla_strips=False,
++            bake_anim_use_all_actions=False,
++            bake_anim_force_startend_keying=True,
++            path_mode="COPY",
++            embed_textures=embed_textures,
++        )
++    finally:
++        if selection_changed:
++            with contextlib.suppress(Exception):
++                bpy.ops.object.select_all(action="DESELECT")
++                for obj in prev_selected:
++                    if obj and obj.name in bpy.data.objects:
++                        obj.select_set(True)
++                bpy.context.view_layer.objects.active = prev_active
++
++    _mark_command("export_fbx")
++    return {
++        "ok": True,
++        "output": f"FBX экспортирован из Blender (пресет {preset_key} / {cfg['display']}, up={cfg['axis_up']}, forward={cfg['axis_forward']}, scale={scale_val}): {fbx_path}",
++        "error": "",
++        "data": {
++            "exportedPath": fbx_path,
++            "preset": preset_key,
++            "targetEngine": preset_key,
++            "globalScale": scale_val,
++            "axisUp": cfg["axis_up"],
++            "axisForward": cfg["axis_forward"],
++            "armatureNodeType": armature_nodetype,
++            "selectedOnly": use_selection,
++            "bakeAnim": bake_anim,
++            "coordinateSystem": dict(cfg["coord"]),
++        },
++    }
++
++
+ def _run_structured_action(payload: dict) -> dict:
+     action = str(payload.get("action", "")).strip().lower()
+     if not action:
+@@ -375,92 +631,19 @@ def _run_structured_action(payload: dict) -> dict:
+             "data": {"importedPath": fbx_path, "totalObjects": len(bpy.context.scene.objects)},
+         }
+ 
+-    if action in ("export_modkit_fbx", "export_ue5_fbx"):
+-        fbx_path = str(payload.get("path", "")).strip()
+-        if not fbx_path:
+-            return {"ok": False, "output": "", "error": "Не указан путь экспорта (path)."}
++    if action == "export_fbx":
++        return _export_fbx_with_preset(payload)
+ 
+-        os.makedirs(os.path.dirname(os.path.abspath(fbx_path)), exist_ok=True)
+-        bpy.ops.export_scene.fbx(
+-            filepath=fbx_path,
+-            use_selection=bool(payload.get("selectedOnly", False)),
+-            global_scale=1.0,
+-            apply_unit_scale=True,
+-            axis_forward="-Y",
+-            axis_up="Z",
+-            armature_nodetype="NULL",
+-            add_leaf_bones=False,
+-            mesh_smooth_type="FACE",
+-            use_mesh_modifiers=bool(payload.get("applyMeshModifiers", False)),
+-            bake_anim=bool(payload.get("bakeAnim", True)),
++    if action in ("export_modkit_fbx", "export_ue5_fbx", "export_unity_fbx", "export_daz_fbx"):
++        forced = (
++            "modkit" if action == "export_modkit_fbx"
++            else "ue5" if action == "export_ue5_fbx"
++            else "unity" if action == "export_unity_fbx"
++            else "daz"
+         )
++        res = _export_fbx_with_preset(payload, forced_preset=forced)
+         _mark_command(action)
+-        return {
+-            "ok": True,
+-            "output": f"FBX экспортирован по правилам UE5 / inZOI ModKit: {fbx_path}",
+-            "error": "",
+-            "data": {"exportedPath": fbx_path},
+-        }
+-
+-    if action == "export_unity_fbx":
+-        fbx_path = str(payload.get("path", "")).strip()
+-        if not fbx_path:
+-            return {"ok": False, "output": "", "error": "Не указан путь экспорта (path)."}
+-
+-        os.makedirs(os.path.dirname(os.path.abspath(fbx_path)), exist_ok=True)
+-        unit_scale = float(bpy.context.scene.unit_settings.scale_length)
+-        scale_val = 0.01 if abs(unit_scale - 0.01) < 1e-4 else float(payload.get("globalScale", 1.0))
+-        bpy.ops.export_scene.fbx(
+-            filepath=fbx_path,
+-            use_selection=bool(payload.get("selectedOnly", False)),
+-            global_scale=scale_val,
+-            apply_unit_scale=True,
+-            apply_scale_options="FBX_SCALE_UNITS",
+-            axis_forward="-Z",
+-            axis_up="Y",
+-            armature_nodetype="NULL",
+-            add_leaf_bones=False,
+-            mesh_smooth_type="FACE",
+-            use_mesh_modifiers=bool(payload.get("applyMeshModifiers", False)),
+-            bake_anim=bool(payload.get("bakeAnim", True)),
+-        )
+-        _mark_command(action)
+-        return {
+-            "ok": True,
+-            "output": f"FBX экспортирован для Unity (Y-Up, global_scale={scale_val}): {fbx_path}",
+-            "error": "",
+-            "data": {"exportedPath": fbx_path, "globalScale": scale_val},
+-        }
+-
+-    if action == "export_daz_fbx":
+-        fbx_path = str(payload.get("path", "")).strip()
+-        if not fbx_path:
+-            return {"ok": False, "output": "", "error": "Не указан путь экспорта (path)."}
+-
+-        os.makedirs(os.path.dirname(os.path.abspath(fbx_path)), exist_ok=True)
+-        bpy.ops.export_scene.fbx(
+-            filepath=fbx_path,
+-            use_selection=bool(payload.get("selectedOnly", False)),
+-            global_scale=float(payload.get("globalScale", 1.0)),
+-            apply_unit_scale=True,
+-            apply_scale_options="FBX_SCALE_NONE",
+-            axis_forward="Z",
+-            axis_up="Y",
+-            armature_nodetype="NULL",
+-            add_leaf_bones=False,
+-            primary_bone_axis="Y",
+-            secondary_bone_axis="X",
+-            mesh_smooth_type="FACE",
+-            use_mesh_modifiers=bool(payload.get("applyMeshModifiers", False)),
+-            bake_anim=bool(payload.get("bakeAnim", False)),
+-        )
+-        _mark_command(action)
+-        return {
+-            "ok": True,
+-            "output": f"FBX экспортирован для DAZ Studio (Y-Up): {fbx_path}",
+-            "error": "",
+-            "data": {"exportedPath": fbx_path},
+-        }
++        return res
+ 
+     if action == "list_addons":
+         addons = _collect_enabled_addons()

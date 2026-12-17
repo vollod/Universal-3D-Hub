@@ -84,3 +84,10 @@
   ]
 }
 ```
+
+## 5. QA-валидация, экспорт и отсутствие `exec` в Unity (`validate_unity_asset`, `export_station_fbx`, `capture_qa_views`)
+* **Строго без `exec`:** в `Scripts/UnityLiveBridge.cs` (`:17349`) намеренно нет произвольного выполнения кода (`StationCapabilities.Unity.SupportsExec == false`). Используй только структурированные `agent_tool` и `unity_action` (все правки сцены пишутся через `Undo`).
+* **`validate_unity_asset`** (`{"tool":"validate_unity_asset","assetPath":"Assets/Imported/Character.fbx","target":"Hero"}`): проверяет `SkinnedMeshRenderer` (число весов/костей), валидность `Humanoid Avatar`, отсутствие `Missing Scripts` и сломанных/розовых шейдеров (`Hidden/InternalErrorShader` / отсутствующий материал).
+* **`capture_qa_views`** (`{"tool":"capture_qa_views","focus":"проверь URP материалы и позу"}`): снимает 4 ракурса сцены (`front`, `side_r`, `back`, `top_3q`) через временную скрытую `Camera` → `RenderTexture` → PNG (левосторонний `+Y up`) с гарантированным `DestroyImmediate` в `finally`.
+* **`export_station_fbx`** (`{"tool":"export_station_fbx","path":"D:/Out/Unity_Export.fbx","target":"Hero"}`): экспортирует FBX через reflection `UnityEditor.Formats.Fbx.Exporter`; если пакет `com.unity.formats.fbx` не установлен или Unity офлайн, `LiveBridgeService` автоматически переходит на fallback в Blender headless (`export_unity_fbx`).
+

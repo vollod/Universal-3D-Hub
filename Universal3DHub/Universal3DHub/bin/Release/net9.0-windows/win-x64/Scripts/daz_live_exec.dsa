@@ -15,6 +15,9 @@
 //     * "set_surface_material" / "daz_material_swap" — точечная смена материалов Iray/PBR, цвета, прозрачности, карт текстур (DzImageMgr) и material-пресетов .duf (с beginUndo/acceptUndo)
 //     * "capture_qa_views" — быстрый OpenGL capture 4 ракурсов (front, side_r, back, top_3q) без нагрузки на Iray/VRAM
 //     * "validate_scene_qa" — быстрая проверка сцены DAZ (границы пола, материалы, NaN, кости)
+//     * "detect_generation" — определение поколения фигуры (Genesis 1–9) и коллизий имён/меток узлов в сцене
+//     * "preflight_export" — предэкспортная подготовка (скрытие ресниц/бровей/геошеллов, SubD=0, заморозка dForce в beginUndo/acceptUndo)
+//     * "extract_materials_spec" — экспорт поверхностей Iray (Base Color, Roughness, Metallic, Normal, Cutout Opacity и пути карт) в формат materials_spec.json
 //     * "export_fbx" — экспорт сцены/фигуры в FBX Binary через DzFbxExporter (без камер/света, с морфами, в beginUndo/acceptUndo)
 // - Записывает результат (id, ok, output, error, data) в daz_result.json
 // - В интерактивном режиме открывает окно "Live Watch" с DzTimer (пульс daz_heartbeat.txt).
@@ -2255,6 +2258,620 @@
         };
     }
 
+    function collectNodeBoneLookupEs5(oNode) {
+        var oMap = {};
+        var nCount = 0;
+        var aSample = [];
+        if (oNode && typeof oNode.getAllBones === "function") {
+            var aBones = oNode.getAllBones();
+            if (aBones) {
+                nCount = aBones.length;
+                for (var i = 0; i < aBones.length; i++) {
+                    var oBone = aBones[i];
+                    if (!oBone) continue;
+                    var sBName = String(oBone.getName() || "");
+                    if (sBName) {
+                        oMap[sBName.toLowerCase()] = true;
+                        if (aSample.length < 16) {
+                            aSample.push(sBName);
+                        }
+                    }
+                }
+            }
+        }
+        return {
+            count: nCount,
+            map: oMap,
+            sample: aSample
+        };
+    }
+
+    function collectNodeGenerationModifierHintsEs5(oNode) {
+        var oHints = {
+            hasFacs: false,
+            isG9: false,
+            isG81: false,
+            isG8: false,
+            isG3: false,
+            isG2: false,
+            isG1: false
+        };
+        if (!oNode || typeof oNode.getObject !== "function") return oHints;
+        var oObj = oNode.getObject();
+        if (!oObj || typeof oObj.getNumModifiers !== "function") return oHints;
+
+        var nMods = Math.min(oObj.getNumModifiers(), 400);
+        for (var i = 0; i < nMods; i++) {
+            var oMod = oObj.getModifier(i);
+            if (!oMod) continue;
+            var oChan = (typeof oMod.getValueChannel === "function") ? oMod.getValueChannel() : null;
+            var sMName = String(oMod.getName() || "").toLowerCase();
+            var sCName = oChan ? String(oChan.getName() || "").toLowerCase() : "";
+            var sCPath = (oChan && typeof oChan.getPath === "function") ? String(oChan.getPath() || "").toLowerCase() : "";
+            var sHay = sMName + " " + sCName + " " + sCPath;
+
+            if (sHay.indexOf("facs_") !== -1 || sHay.indexOf("/facs") !== -1 || sHay.indexOf("facs ") !== -1) {
+                oHints.hasFacs = true;
+            }
+            if (sHay.indexOf("genesis 9") !== -1 || sHay.indexOf("genesis9") !== -1) {
+                oHints.isG9 = true;
+            } else if (sHay.indexOf("genesis 8.1") !== -1 || sHay.indexOf("genesis8_1") !== -1 || sHay.indexOf("genesis 8_1") !== -1) {
+                oHints.isG81 = true;
+            } else if (sHay.indexOf("genesis 8") !== -1 || sHay.indexOf("genesis8") !== -1) {
+                oHints.isG8 = true;
+            } else if (sHay.indexOf("genesis 3") !== -1 || sHay.indexOf("genesis3") !== -1) {
+                oHints.isG3 = true;
+            } else if (sHay.indexOf("genesis 2") !== -1 || sHay.indexOf("genesis2") !== -1) {
+                oHints.isG2 = true;
+            } else if (sHay.indexOf("genesis") !== -1) {
+                oHints.isG1 = true;
+            }
+        }
+        return oHints;
+    }
+
+    function detectGenderHintEs5(sMeta) {
+        if (/(female|woman|girl|g2f|g3f|g8f|g8\.?1f|8_1f|victoria)/.test(sMeta)) {
+            return "female";
+        }
+        if (/(\bmale\b|_male|man\b|boy\b|g2m|g3m|g8m|g8\.?1m|8_1m|michael)/.test(sMeta)) {
+            return "male";
+        }
+        return "unknown";
+    }
+
+    function detectGenerationForFigureEs5(oNode) {
+        var sName = String(oNode.getName() || "");
+        var sLabel = String(oNode.getLabel() || sName);
+        var sClass = String(oNode.className ? oNode.className() : "");
+        var sAssetUri = (typeof oNode.getAssetUri === "function") ? String(oNode.getAssetUri() || "") : "";
+        var sElementId = (typeof oNode.getElementID === "function") ? String(oNode.getElementID() || "") : "";
+        var oFollow = (typeof oNode.getFollowTarget === "function") ? oNode.getFollowTarget() : null;
+
+        var oBoneInfo = collectNodeBoneLookupEs5(oNode);
+        var oBoneMap = oBoneInfo.map;
+        var oHints = collectNodeGenerationModifierHintsEs5(oNode);
+        var sMeta = (sName + " " + sLabel + " " + sAssetUri + " " + sElementId).toLowerCase();
+        var sGender = detectGenderHintEs5(sMeta);
+
+        var bHasLThighSnake = !!oBoneMap["l_thigh"];
+        var bHasRThighSnake = !!oBoneMap["r_thigh"];
+        var bHasLUpperArmSnake = !!oBoneMap["l_upperarm"];
+        var bHasSpine4Snake = !!(oBoneMap["spine1"] && oBoneMap["spine4"]);
+
+        var bHasBendRig = !!(oBoneMap["lthighbend"] && oBoneMap["lshldrbend"]);
+        var bHasLegacyRig = !!(oBoneMap["lthigh"] && oBoneMap["lshldr"] && !bHasBendRig);
+        var bHasG81FaceBones = !!(oBoneMap["luppereyelidinner"] || oBoneMap["lbrowinner"] || oBoneMap["lnostril"] || oBoneMap["l_uppereyelidinner"]);
+        var bHasMetatarsals = !!oBoneMap["lmetatarsals"];
+        var bHasPectoral = !!oBoneMap["lpectoral"];
+        var bHasAbdomen2 = !!oBoneMap["abdomen2"];
+
+        var sGeneration = "Unknown";
+        var sFamily = "Unknown";
+        var sConfidence = "low";
+        var aMarkers = [];
+
+        if (bHasLThighSnake || bHasRThighSnake || bHasLUpperArmSnake || (bHasSpine4Snake && !bHasLegacyRig && !bHasBendRig) || /(genesis[\s_\-]*9|\bg9\b)/.test(sMeta) || oHints.isG9) {
+            sGeneration = (sGender === "male") ? "G9M" : ((sGender === "female") ? "G9F" : "G9");
+            sFamily = "Genesis 9";
+            sConfidence = (bHasLThighSnake || bHasLUpperArmSnake) ? "high" : "medium";
+            if (bHasLThighSnake) aMarkers.push("bone:l_thigh");
+            if (bHasLUpperArmSnake) aMarkers.push("bone:l_upperarm");
+            if (oHints.isG9) aMarkers.push("mod:Genesis9");
+        } else if (/(genesis[\s_\-]*8[_\s\.\-]*1|\bg8\.?1[fm]?\b|victoria[\s_]*8\.?1|michael[\s_]*8\.?1)/.test(sMeta) || oHints.isG81 || (bHasBendRig && (oHints.hasFacs || bHasG81FaceBones))) {
+            sGeneration = (sGender === "male") ? "G8.1M" : ((sGender === "female") ? "G8.1F" : "G8.1");
+            sFamily = "Genesis 8.1";
+            sConfidence = (bHasBendRig && (oHints.hasFacs || bHasG81FaceBones || oHints.isG81)) ? "high" : "medium";
+            if (bHasBendRig) aMarkers.push("bone:lThighBend+lShldrBend");
+            if (oHints.hasFacs) aMarkers.push("mod:FACS");
+            if (bHasG81FaceBones) aMarkers.push("bone:G8.1Face");
+        } else if (/(genesis[\s_\-]*8|\bg8[fm]?\b|victoria[\s_]*8|michael[\s_]*8)/.test(sMeta) || oHints.isG8) {
+            sGeneration = (sGender === "male") ? "G8M" : ((sGender === "female") ? "G8F" : "G8");
+            sFamily = "Genesis 8";
+            sConfidence = bHasBendRig ? "high" : "medium";
+            if (bHasBendRig) aMarkers.push("bone:lThighBend+lShldrBend");
+            if (oHints.isG8) aMarkers.push("mod:Genesis8");
+        } else if (/(genesis[\s_\-]*3|\bg3[fm]?\b|victoria[\s_]*7|michael[\s_]*7)/.test(sMeta) || oHints.isG3) {
+            sGeneration = (sGender === "male") ? "G3M" : ((sGender === "female") ? "G3F" : "G3");
+            sFamily = "Genesis 3";
+            sConfidence = bHasBendRig ? "high" : "medium";
+            if (bHasBendRig) aMarkers.push("bone:lThighBend+lShldrBend");
+            if (oHints.isG3) aMarkers.push("mod:Genesis3");
+        } else if (bHasBendRig) {
+            sGeneration = (sGender === "male") ? "G8M" : ((sGender === "female") ? "G8F" : "G8");
+            sFamily = "Genesis 8 (or 3)";
+            sConfidence = "medium";
+            aMarkers.push("bone:lThighBend+lShldrBend");
+            aMarkers.push("fallback:g3_g8_rig");
+        } else if (/(genesis[\s_\-]*2|\bg2[fm]?\b|victoria[\s_]*6|michael[\s_]*6)/.test(sMeta) || oHints.isG2 || (bHasLegacyRig && (bHasMetatarsals || bHasPectoral))) {
+            sGeneration = (sGender === "male") ? "G2M" : ((sGender === "female") ? "G2F" : "G2");
+            sFamily = "Genesis 2";
+            sConfidence = bHasLegacyRig ? "high" : "medium";
+            if (bHasLegacyRig) aMarkers.push("bone:lThigh+lShldr");
+            if (bHasMetatarsals) aMarkers.push("bone:lMetatarsals");
+            if (oHints.isG2) aMarkers.push("mod:Genesis2");
+        } else if (bHasLegacyRig || /(genesis[\s_\-]*1|\bg1\b|victoria[\s_]*5|michael[\s_]*5|\bgenesis\b)/.test(sMeta) || oHints.isG1 || bHasAbdomen2) {
+            sGeneration = "G1";
+            sFamily = "Genesis 1";
+            sConfidence = bHasLegacyRig ? "high" : "medium";
+            if (bHasLegacyRig) aMarkers.push("bone:lThigh+lShldr");
+            if (bHasAbdomen2) aMarkers.push("bone:abdomen2");
+        }
+
+        return {
+            name: sName,
+            label: sLabel,
+            className: sClass,
+            isCharacterFigure: !oFollow,
+            followTarget: oFollow ? String(oFollow.getLabel() || oFollow.getName()) : "",
+            generation: sGeneration,
+            family: sFamily,
+            gender: sGender,
+            confidence: sConfidence,
+            boneCount: oBoneInfo.count,
+            assetUri: sAssetUri,
+            markers: aMarkers
+        };
+    }
+
+    function collectSceneNodeCollisionsEs5(bIncludeBones) {
+        var oByName = {};
+        var oByNameLower = {};
+        var oByLabel = {};
+        var oBonesByName = {};
+
+        var nTotal = Scene.getNumNodes();
+        for (var i = 0; i < nTotal; i++) {
+            var oNode = Scene.getNode(i);
+            if (!oNode) continue;
+
+            var bIsBone = oNode.inherits("DzBone");
+            var sName = String(oNode.getName() || "");
+            var sLabel = String(oNode.getLabel() || "");
+            var sClass = String(oNode.className ? oNode.className() : "");
+            var oParent = oNode.getNodeParent();
+            var oEntry = {
+                index: i,
+                name: sName,
+                label: sLabel,
+                className: sClass,
+                parent: oParent ? String(oParent.getName() || "") : "",
+                isBone: bIsBone
+            };
+
+            if (bIsBone) {
+                if (sName) {
+                    if (!oBonesByName[sName]) oBonesByName[sName] = [];
+                    oBonesByName[sName].push(oEntry);
+                }
+                if (!bIncludeBones) {
+                    continue;
+                }
+            }
+
+            if (sName) {
+                if (!oByName[sName]) oByName[sName] = [];
+                oByName[sName].push(oEntry);
+
+                var sLow = sName.toLowerCase();
+                if (!oByNameLower[sLow]) oByNameLower[sLow] = [];
+                oByNameLower[sLow].push(oEntry);
+            }
+            if (sLabel) {
+                if (!oByLabel[sLabel]) oByLabel[sLabel] = [];
+                oByLabel[sLabel].push(oEntry);
+            }
+        }
+
+        function extractDuplicates(oBuckets, nCap) {
+            var aOut = [];
+            for (var sKey in oBuckets) {
+                if (!oBuckets.hasOwnProperty(sKey)) continue;
+                var aList = oBuckets[sKey];
+                if (aList && aList.length > 1) {
+                    aOut.push({
+                        key: sKey,
+                        count: aList.length,
+                        nodes: aList.slice(0, 10)
+                    });
+                    if (aOut.length >= nCap) break;
+                }
+            }
+            return aOut;
+        }
+
+        var aNameCols = extractDuplicates(oByName, 40);
+        var aCiNameCols = extractDuplicates(oByNameLower, 40);
+        var aLabelCols = extractDuplicates(oByLabel, 40);
+        var aBoneCols = extractDuplicates(oBonesByName, 20);
+
+        return {
+            hasCollisions: (aNameCols.length > 0 || aCiNameCols.length > 0 || aLabelCols.length > 0),
+            nameCollisionCount: aNameCols.length,
+            caseInsensitiveNameCollisionCount: aCiNameCols.length,
+            labelCollisionCount: aLabelCols.length,
+            boneNameCollisionCount: aBoneCols.length,
+            nameCollisions: aNameCols,
+            caseInsensitiveNameCollisions: aCiNameCols,
+            labelCollisions: aLabelCols,
+            boneNameCollisionsSample: aBoneCols
+        };
+    }
+
+    function runDetectGenerationAction(oPayload) {
+        var sTargetQuery = String((oPayload && oPayload.target) || "").trim();
+        var aFigures = [];
+        var oCollisions = collectSceneNodeCollisionsEs5(oPayload && oPayload.includeBones === true);
+
+        if (sTargetQuery) {
+            var oTarget = findTargetNode(sTargetQuery);
+            if (!oTarget) {
+                throw new Error("Не найден целевой узел для detect_generation: " + sTargetQuery);
+            }
+            aFigures.push(detectGenerationForFigureEs5(oTarget));
+        } else {
+            var nTotal = Scene.getNumNodes();
+            for (var i = 0; i < nTotal; i++) {
+                var oNode = Scene.getNode(i);
+                if (!oNode) continue;
+                if (oNode.inherits("DzFigure") || oNode.inherits("DzSkeleton")) {
+                    aFigures.push(detectGenerationForFigureEs5(oNode));
+                }
+            }
+        }
+
+        var oPrimary = null;
+        for (var f = 0; f < aFigures.length; f++) {
+            if (aFigures[f].isCharacterFigure) {
+                oPrimary = aFigures[f];
+                break;
+            }
+        }
+        if (!oPrimary && aFigures.length > 0) {
+            oPrimary = aFigures[0];
+        }
+
+        return {
+            target: sTargetQuery,
+            primaryGeneration: oPrimary ? oPrimary.generation : "Unknown",
+            primaryFamily: oPrimary ? oPrimary.family : "Unknown",
+            primaryFigure: oPrimary ? oPrimary.label : "",
+            figuresCount: aFigures.length,
+            figures: aFigures,
+            collisions: oCollisions
+        };
+    }
+
+    function isNodeScopedToTargetEs5(oNode, oTarget) {
+        if (!oTarget) return true;
+        if (oNode === oTarget) return true;
+        if (isNodeDescendantOf(oNode, oTarget)) return true;
+        var oFollow = (typeof oNode.getFollowTarget === "function") ? oNode.getFollowTarget() : null;
+        return (oFollow === oTarget);
+    }
+
+    function classifyPreflightHideReasonEs5(oNode, bHideEyelashes, bHideEyebrows, bHideGeoshells) {
+        if (!oNode) return "";
+        var sClass = String(oNode.className ? oNode.className() : "");
+        var sName = String(oNode.getName() || "");
+        var sLabel = String(oNode.getLabel() || "");
+        var sHay = sName + " " + sLabel;
+        var sLow = sHay.toLowerCase();
+
+        var bIsGeoshell = oNode.inherits("DzGeometryShellNode")
+            || sClass === "DzGeometryShellNode"
+            || sLow.indexOf("geometry shell") !== -1
+            || hasAnyWordToken(sHay, ["geoshell", "geometryshell"]);
+        if (bHideGeoshells && bIsGeoshell) {
+            return "geoshell";
+        }
+
+        var bIsRootCharacter = (oNode.inherits("DzFigure") || oNode.inherits("DzSkeleton"))
+            && (typeof oNode.getFollowTarget !== "function" || !oNode.getFollowTarget());
+        if (bIsRootCharacter) {
+            return "";
+        }
+
+        if (bHideEyelashes && hasAnyWordToken(sHay, ["eyelash", "eyelashes", "lash", "lashes", "tear", "tears", "eyemoisture", "moisture", "caruncle"])) {
+            return "eyelashes_or_tear";
+        }
+        if (bHideEyebrows && hasAnyWordToken(sHay, ["eyebrow", "eyebrows", "brow", "brows"])) {
+            return "eyebrows";
+        }
+        return "";
+    }
+
+    function hideNodeForPreflightEs5(oNode, sReason, aHiddenOut) {
+        var bWasVisible = (typeof oNode.isVisible === "function") ? oNode.isVisible() : true;
+        var bChanged = false;
+
+        if (bWasVisible && typeof oNode.setVisible === "function") {
+            oNode.setVisible(false);
+            bChanged = true;
+        }
+
+        if (typeof oNode.getNumProperties === "function") {
+            var nProps = oNode.getNumProperties();
+            for (var p = 0; p < nProps; p++) {
+                var oProp = oNode.getProperty(p);
+                if (!oProp || typeof oProp.setValue !== "function") continue;
+                var sNorm = normalizeKey(oProp.getLabel() || oProp.getName());
+                if (sNorm === "visible" || sNorm === "visibleinrender" || sNorm === "visibleinviewport") {
+                    var vCur = (typeof oProp.getBoolValue === "function") ? oProp.getBoolValue() : ((typeof oProp.getValue === "function") ? oProp.getValue() : null);
+                    if (vCur !== false && vCur !== 0) {
+                        oProp.setValue(false);
+                        bChanged = true;
+                    }
+                }
+            }
+        }
+
+        aHiddenOut.push({
+            name: String(oNode.getName() || ""),
+            label: String(oNode.getLabel() || ""),
+            className: String(oNode.className ? oNode.className() : ""),
+            reason: sReason,
+            wasVisible: bWasVisible,
+            changed: bChanged
+        });
+    }
+
+    function tryResetSingleSubDPropEs5(oNode, oProp, aSubdOut) {
+        if (!oProp || typeof oProp.setValue !== "function") return;
+        var sPName = String(oProp.getName() || "");
+        var sPLabel = String(oProp.getLabel() || sPName);
+        var sNormName = normalizeKey(sPName);
+        var sNormLabel = normalizeKey(sPLabel);
+
+        var bIsResolution = (sNormName === "lodlevel" || sNormName === "meshresolution" || sNormLabel === "meshresolution");
+        var bIsSubdLevel = (sNormName === "subdivisionlevel" || sNormName === "subdlevel" || sNormName === "viewsubdlevel" || sNormName === "rendersubdlevel"
+            || sNormLabel === "subdivisionlevel" || sNormLabel === "subdlevel" || sNormLabel === "viewsubdlevel" || sNormLabel === "rendersubdlevel"
+            || sNormLabel === "renderdivisionlevel");
+
+        if (!bIsResolution && !bIsSubdLevel) return;
+
+        var vOld = (typeof oProp.getValue === "function") ? oProp.getValue() : null;
+        if (bIsResolution && typeof oProp.getNumItems === "function" && typeof oProp.getItemString === "function") {
+            var nItems = oProp.getNumItems();
+            var nBaseIdx = 0;
+            for (var k = 0; k < nItems; k++) {
+                var sItem = String(oProp.getItemString(k) || "").toLowerCase();
+                if (sItem.indexOf("base") !== -1) {
+                    nBaseIdx = k;
+                    break;
+                }
+            }
+            if (vOld !== nBaseIdx) {
+                oProp.setValue(nBaseIdx);
+                aSubdOut.push({
+                    node: String(oNode.getLabel() || oNode.getName()),
+                    property: sPLabel || sPName,
+                    oldValue: vOld,
+                    newValue: nBaseIdx
+                });
+            }
+            return;
+        }
+
+        if (typeof vOld === "number" && vOld !== 0) {
+            oProp.setValue(0);
+            aSubdOut.push({
+                node: String(oNode.getLabel() || oNode.getName()),
+                property: sPLabel || sPName,
+                oldValue: vOld,
+                newValue: 0
+            });
+        }
+    }
+
+    function resetNodeSubDToZeroEs5(oNode, aSubdOut) {
+        if (!oNode) return;
+        if (typeof oNode.getNumProperties === "function") {
+            var nProps = oNode.getNumProperties();
+            for (var p = 0; p < nProps; p++) {
+                tryResetSingleSubDPropEs5(oNode, oNode.getProperty(p), aSubdOut);
+            }
+        }
+
+        var oObj = (typeof oNode.getObject === "function") ? oNode.getObject() : null;
+        if (oObj && typeof oObj.getNumModifiers === "function") {
+            var nMods = oObj.getNumModifiers();
+            for (var m = 0; m < nMods; m++) {
+                var oMod = oObj.getModifier(m);
+                if (!oMod) continue;
+                var oChan = (typeof oMod.getValueChannel === "function") ? oMod.getValueChannel() : null;
+                if (oChan) {
+                    tryResetSingleSubDPropEs5(oNode, oChan, aSubdOut);
+                }
+                if (typeof oMod.getNumProperties === "function") {
+                    var nMProps = oMod.getNumProperties();
+                    for (var mp = 0; mp < nMProps; mp++) {
+                        tryResetSingleSubDPropEs5(oNode, oMod.getProperty(mp), aSubdOut);
+                    }
+                }
+            }
+        }
+    }
+
+    function tryApplyDForceFreezePropEs5(oNode, sModName, oProp, bIsDForceContext, aDForceOut) {
+        if (!oProp || typeof oProp.setValue !== "function") return;
+        var sPName = String(oProp.getName() || "");
+        var sPLabel = String(oProp.getLabel() || sPName);
+        var sNormName = normalizeKey(sPName);
+        var sNormLabel = normalizeKey(sPLabel);
+        var sPath = (typeof oProp.getPath === "function") ? String(oProp.getPath() || "").toLowerCase() : "";
+        var bInSimContext = bIsDForceContext || (sPath.indexOf("sim") !== -1 || sPath.indexOf("dforce") !== -1);
+
+        var bFreezeProp = (sNormName === "freezesimulation" || sNormLabel === "freezesimulation"
+            || (bInSimContext && (sNormName === "freeze" || sNormLabel === "freeze")));
+        var bDisableSimProp = (sNormName === "visibleinsimulation" || sNormLabel === "visibleinsimulation"
+            || sNormName === "enablesimulation" || sNormLabel === "enablesimulation"
+            || (bInSimContext && (sNormName === "simulate" || sNormLabel === "simulate")));
+
+        if (!bFreezeProp && !bDisableSimProp) return;
+
+        var bTargetVal = bFreezeProp ? true : false;
+        var vOld = (typeof oProp.getBoolValue === "function") ? oProp.getBoolValue() : ((typeof oProp.getValue === "function") ? oProp.getValue() : null);
+        if (vOld === bTargetVal || (bTargetVal === true && vOld === 1) || (bTargetVal === false && vOld === 0)) {
+            return;
+        }
+
+        oProp.setValue(bTargetVal);
+        aDForceOut.push({
+            node: String(oNode.getLabel() || oNode.getName()),
+            modifier: sModName || "",
+            property: sPLabel || sPName,
+            oldValue: vOld,
+            newValue: bTargetVal
+        });
+    }
+
+    function freezeNodeDForceEs5(oNode, aDForceOut) {
+        if (!oNode) return;
+        if (typeof oNode.getNumProperties === "function") {
+            var nProps = oNode.getNumProperties();
+            for (var p = 0; p < nProps; p++) {
+                tryApplyDForceFreezePropEs5(oNode, "", oNode.getProperty(p), false, aDForceOut);
+            }
+        }
+
+        var oObj = (typeof oNode.getObject === "function") ? oNode.getObject() : null;
+        if (oObj && typeof oObj.getNumModifiers === "function") {
+            var nMods = oObj.getNumModifiers();
+            for (var m = 0; m < nMods; m++) {
+                var oMod = oObj.getModifier(m);
+                if (!oMod) continue;
+                var sModClass = String(oMod.className ? oMod.className() : "");
+                var sModName = String(oMod.getLabel ? (oMod.getLabel() || oMod.getName() || "") : (oMod.getName() || ""));
+                var sModHay = (sModClass + " " + sModName).toLowerCase();
+                var bDForceMod = (sModHay.indexOf("dforce") !== -1 || sModHay.indexOf("dynamicsurface") !== -1 || sModHay.indexOf("simulation") !== -1);
+
+                var oChan = (typeof oMod.getValueChannel === "function") ? oMod.getValueChannel() : null;
+                if (oChan) {
+                    tryApplyDForceFreezePropEs5(oNode, sModName, oChan, bDForceMod, aDForceOut);
+                }
+                if (typeof oMod.getNumProperties === "function") {
+                    var nMProps = oMod.getNumProperties();
+                    for (var mp = 0; mp < nMProps; mp++) {
+                        tryApplyDForceFreezePropEs5(oNode, sModName, oMod.getProperty(mp), bDForceMod, aDForceOut);
+                    }
+                }
+            }
+        }
+
+        var oShape = (oObj && typeof oObj.getCurrentShape === "function") ? oObj.getCurrentShape() : null;
+        if (oShape && typeof oShape.getNumMaterials === "function") {
+            var nMats = oShape.getNumMaterials();
+            for (var mt = 0; mt < nMats; mt++) {
+                var oMat = oShape.getMaterial(mt);
+                if (!oMat) continue;
+                var oSimProp = findMaterialProperty(oMat, ["Freeze Simulation", "Visible in Simulation", "Dynamics Strength"]);
+                if (oSimProp) {
+                    var sMatLbl = String(oMat.getLabel() || oMat.getName() || "");
+                    var sSimNorm = normalizeKey(oSimProp.getLabel() || oSimProp.getName());
+                    if (sSimNorm === "freezesimulation" || sSimNorm === "visibleinsimulation") {
+                        tryApplyDForceFreezePropEs5(oNode, "Material:" + sMatLbl, oSimProp, true, aDForceOut);
+                    }
+                }
+            }
+        }
+    }
+
+    function runPreflightExportAction(oPayload, hubPrint) {
+        var sTargetQuery = String((oPayload && oPayload.target) || "").trim();
+        var oTarget = null;
+        if (sTargetQuery) {
+            oTarget = findTargetNode(sTargetQuery);
+            if (!oTarget) {
+                throw new Error("Не найден целевой узел для preflight_export: " + sTargetQuery);
+            }
+        }
+
+        var bHideEyelashes = !(oPayload && (oPayload.hideEyelashes === false || oPayload.hideLashes === false));
+        var bHideEyebrows = !(oPayload && (oPayload.hideEyebrows === false || oPayload.hideBrows === false));
+        var bHideGeoshells = !(oPayload && (oPayload.hideGeoshells === false || oPayload.hideShells === false));
+        var bSetSubDZero = !(oPayload && (oPayload.setSubDZero === false || oPayload.subdZero === false));
+        var bFreezeDForce = !(oPayload && (oPayload.freezeDForce === false || oPayload.freezeSimulation === false));
+        var bRunDetect = !(oPayload && oPayload.detectGeneration === false);
+
+        var aHiddenNodes = [];
+        var aSubdResetNodes = [];
+        var aDForceFrozen = [];
+        var nScopedCount = 0;
+
+        var nTotal = Scene.getNumNodes();
+        for (var i = 0; i < nTotal; i++) {
+            var oNode = Scene.getNode(i);
+            if (!oNode) continue;
+            if (oNode.inherits("DzBone") || oNode.inherits("DzCamera") || oNode.inherits("DzLight")) continue;
+            if (oTarget && !isNodeScopedToTargetEs5(oNode, oTarget)) continue;
+
+            nScopedCount++;
+
+            var sHideReason = classifyPreflightHideReasonEs5(oNode, bHideEyelashes, bHideEyebrows, bHideGeoshells);
+            if (sHideReason) {
+                hideNodeForPreflightEs5(oNode, sHideReason, aHiddenNodes);
+            }
+
+            if (bSetSubDZero) {
+                resetNodeSubDToZeroEs5(oNode, aSubdResetNodes);
+            }
+
+            if (bFreezeDForce) {
+                freezeNodeDForceEs5(oNode, aDForceFrozen);
+            }
+        }
+
+        var oGenerationInfo = bRunDetect ? runDetectGenerationAction(oPayload || {}) : null;
+
+        if (hubPrint) {
+            hubPrint("Preflight DAZ завершён: скрыто=" + aHiddenNodes.length
+                + ", SubD=0 (" + aSubdResetNodes.length + ")"
+                + ", dForce заморожен (" + aDForceFrozen.length + ")"
+                + (oGenerationInfo ? (", поколение=" + oGenerationInfo.primaryGeneration) : "")
+                + ".");
+        }
+
+        return {
+            target: sTargetQuery,
+            scopedNodesCount: nScopedCount,
+            options: {
+                hideEyelashes: bHideEyelashes,
+                hideEyebrows: bHideEyebrows,
+                hideGeoshells: bHideGeoshells,
+                setSubDZero: bSetSubDZero,
+                freezeDForce: bFreezeDForce
+            },
+            hiddenCount: aHiddenNodes.length,
+            hiddenNodes: aHiddenNodes,
+            subdResetCount: aSubdResetNodes.length,
+            subdResetNodes: aSubdResetNodes,
+            dforceFrozenCount: aDForceFrozen.length,
+            dforceFrozenItems: aDForceFrozen,
+            generation: oGenerationInfo
+        };
+    }
+
     function runCaptureQaViewsAction(oPayload) {
         var oVpMgr = (typeof MainWindow !== "undefined" && MainWindow) ? MainWindow.getViewportMgr() : null;
         var oActiveVp = oVpMgr ? oVpMgr.getActiveViewport() : null;
@@ -3451,6 +4068,298 @@
         };
     }
 
+    function roundSpecFloatEs5(nVal) {
+        if (!isFinite(Number(nVal))) return 0;
+        return Math.round(Number(nVal) * 10000) / 10000;
+    }
+
+    function clampSpec01Es5(nVal) {
+        var n = Number(nVal);
+        if (!isFinite(n)) return 0;
+        if (n < 0) return 0;
+        if (n > 1) return 1;
+        return roundSpecFloatEs5(n);
+    }
+
+    function readMaterialColor01Es5(oMat, aCandidateNames, aDefaultRgba, bFallbackDiffuse) {
+        var oProp = findMaterialProperty(oMat, aCandidateNames);
+        var oCol = null;
+        if (oProp) {
+            if (typeof oProp.getColorValue === "function") {
+                oCol = oProp.getColorValue();
+            } else if (typeof oProp.getValue === "function") {
+                oCol = oProp.getValue();
+            }
+        }
+        if (!oCol && bFallbackDiffuse && oMat && typeof oMat.getDiffuseColor === "function") {
+            oCol = oMat.getDiffuseColor();
+        }
+        if (oCol && typeof oCol === "object") {
+            var nR = null;
+            var nG = null;
+            var nB = null;
+            if (typeof oCol.red === "number") {
+                nR = oCol.red / 255.0;
+                nG = oCol.green / 255.0;
+                nB = oCol.blue / 255.0;
+            } else if (typeof oCol.r === "number") {
+                nR = (oCol.r > 1.0) ? (oCol.r / 255.0) : oCol.r;
+                nG = (oCol.g > 1.0) ? (oCol.g / 255.0) : oCol.g;
+                nB = (oCol.b > 1.0) ? (oCol.b / 255.0) : oCol.b;
+            }
+            if (nR !== null && nG !== null && nB !== null) {
+                return [clampSpec01Es5(nR), clampSpec01Es5(nG), clampSpec01Es5(nB), 1.0];
+            }
+        }
+        return [
+            roundSpecFloatEs5(aDefaultRgba[0]),
+            roundSpecFloatEs5(aDefaultRgba[1]),
+            roundSpecFloatEs5(aDefaultRgba[2]),
+            roundSpecFloatEs5(aDefaultRgba.length > 3 ? aDefaultRgba[3] : 1.0)
+        ];
+    }
+
+    function readMaterialScalarInfoEs5(oMat, aCandidateNames, nDefault) {
+        var oProp = findMaterialProperty(oMat, aCandidateNames);
+        if (oProp) {
+            var vRaw = null;
+            if (typeof oProp.getDoubleValue === "function") {
+                vRaw = oProp.getDoubleValue();
+            } else if (typeof oProp.getValue === "function") {
+                vRaw = oProp.getValue();
+            }
+            if (typeof vRaw === "number" && isFinite(vRaw)) {
+                return { found: true, value: roundSpecFloatEs5(vRaw) };
+            }
+        }
+        return { found: false, value: roundSpecFloatEs5(nDefault) };
+    }
+
+    function readMaterialTexturePathEs5(oMat, aCandidateNames, bFallbackColorMap) {
+        var oProp = findMaterialProperty(oMat, aCandidateNames);
+        var oMap = null;
+        if (oProp) {
+            if (typeof oProp.getMapValue === "function") {
+                oMap = oProp.getMapValue();
+            } else if (typeof oProp.getValue === "function" && oProp.inherits && oProp.inherits("DzImageProperty")) {
+                oMap = oProp.getValue();
+            }
+        }
+        if (!oMap && bFallbackColorMap && oMat && typeof oMat.getColorMap === "function") {
+            oMap = oMat.getColorMap();
+        }
+        if (oMap && typeof oMap.getFilename === "function") {
+            return String(oMap.getFilename() || "").trim().replace(/\\/g, "/");
+        }
+        return "";
+    }
+
+    function sanitizeSpecNameEs5(sRaw) {
+        var sClean = String(sRaw || "").replace(/[^A-Za-z0-9_\-\.]+/g, "_");
+        return sClean || "Material";
+    }
+
+    function classifyMaterialAlphaModeEs5(sMatName, nCutoutOpacity, sOpacityMapPath) {
+        var sLow = String(sMatName || "").toLowerCase();
+        if (hasAnyWordToken(sLow, ["glass", "cornea", "tear", "tears", "moisture", "eyemoisture", "eyewet", "water"])) {
+            return "BLEND";
+        }
+        if (sOpacityMapPath || nCutoutOpacity < 0.99 || hasAnyWordToken(sLow, ["hair", "lash", "eyelash", "eyelashes", "brow", "eyebrow", "eyebrows", "lace", "transparent"])) {
+            return "MASK";
+        }
+        return "OPAQUE";
+    }
+
+    function runExtractMaterialsSpecAction(oPayload, hubPrint) {
+        var oQueryPayload = {};
+        if (oPayload && typeof oPayload === "object") {
+            for (var sKey in oPayload) {
+                if (oPayload.hasOwnProperty(sKey)) {
+                    oQueryPayload[sKey] = oPayload[sKey];
+                }
+            }
+        }
+        if (oQueryPayload.scope === "scene" || oQueryPayload.allNodes === true) {
+            if (!oQueryPayload.targetCategory && !oQueryPayload.category) {
+                oQueryPayload.targetCategory = "all";
+            }
+        }
+
+        var aMatches = collectSurfaceTargets(oQueryPayload);
+        if (aMatches.length === 0 && !oQueryPayload.target && !oQueryPayload.targetCategory && !oQueryPayload.category) {
+            oQueryPayload.targetCategory = "all";
+            aMatches = collectSurfaceTargets(oQueryPayload);
+        }
+
+        var bIncludeDuplicates = (oQueryPayload.includeDuplicates === true);
+        var bStrictDeduplicate = (oQueryPayload.strictDeduplicate === true);
+        var aSpecs = [];
+        var oSeenByName = {};
+        var oSeenTextures = {};
+        var aUniqueTextures = [];
+
+        function registerTexPath(sPath) {
+            if (sPath && !oSeenTextures[sPath]) {
+                oSeenTextures[sPath] = true;
+                aUniqueTextures.push(sPath);
+            }
+        }
+
+        for (var i = 0; i < aMatches.length; i++) {
+            var oEntry = aMatches[i];
+            var oMat = oEntry.material;
+            var sNodeName = String(oEntry.node.getName() || "");
+            var sNodeLabel = String(oEntry.node.getLabel() || sNodeName);
+            var sMatName = oEntry.name || oEntry.label || ("Slot_" + oEntry.slotIndex);
+            var sMatClass = String(oMat.className ? oMat.className() : "");
+
+            var aBaseColor = readMaterialColor01Es5(oMat, ["Base Color", "Diffuse Color", "Diffuse"], [0.8, 0.8, 0.8, 1.0], true);
+            var oRoughInfo = readMaterialScalarInfoEs5(oMat, ["Glossy Roughness", "Roughness", "Specular Roughness"], 0.5);
+            var nRoughness = oRoughInfo.value;
+            if (!oRoughInfo.found) {
+                var oGlossInfo = readMaterialScalarInfoEs5(oMat, ["Glossiness"], -1);
+                if (oGlossInfo.found && oGlossInfo.value >= 0) {
+                    nRoughness = clampSpec01Es5(1.0 - oGlossInfo.value);
+                }
+            } else {
+                nRoughness = clampSpec01Es5(nRoughness);
+            }
+
+            var oMetalInfo = readMaterialScalarInfoEs5(oMat, ["Metallic Weight", "Metallicity", "Metallic Flakes Weight"], 0.0);
+            var nMetallic = clampSpec01Es5(oMetalInfo.value);
+
+            var oSpecInfo = readMaterialScalarInfoEs5(oMat, ["Glossy Layered Weight", "Specular Strength", "Reflectivity"], 0.5);
+            var nSpecular = clampSpec01Es5(oSpecInfo.value);
+
+            var oIorInfo = readMaterialScalarInfoEs5(oMat, ["Refraction Index", "IOR", "Index of Refraction"], 1.45);
+            var nIor = roundSpecFloatEs5(oIorInfo.value);
+
+            var oOpacityInfo = readMaterialScalarInfoEs5(oMat, ["Cutout Opacity", "Opacity Strength", "Opacity"], 1.0);
+            var nCutoutOpacity = clampSpec01Es5(oOpacityInfo.value);
+            aBaseColor[3] = nCutoutOpacity;
+
+            var oSssInfo = readMaterialScalarInfoEs5(oMat, ["Translucency Weight", "Subsurface Weight", "SSS Amount"], 0.0);
+            var nSubsurface = clampSpec01Es5(oSssInfo.value);
+
+            var oCoatInfo = readMaterialScalarInfoEs5(oMat, ["Top Coat Weight", "Coat Weight"], 0.0);
+            var nCoat = clampSpec01Es5(oCoatInfo.value);
+
+            var aEmColor = readMaterialColor01Es5(oMat, ["Emission Color"], [0.0, 0.0, 0.0, 1.0], false);
+            var oEmLumInfo = readMaterialScalarInfoEs5(oMat, ["Emission Strength", "Luminance"], 0.0);
+            var nEmStrength = roundSpecFloatEs5(oEmLumInfo.value);
+            if (aEmColor[0] <= 0.001 && aEmColor[1] <= 0.001 && aEmColor[2] <= 0.001) {
+                nEmStrength = 0.0;
+            } else if (nEmStrength < 0) {
+                nEmStrength = 0.0;
+            }
+
+            var sDiffuseMap = readMaterialTexturePathEs5(oMat, ["Base Color", "Diffuse Color", "Diffuse"], true);
+            var sRoughMap = readMaterialTexturePathEs5(oMat, ["Glossy Roughness", "Roughness", "Specular Roughness"], false);
+            var sMetalMap = readMaterialTexturePathEs5(oMat, ["Metallic Weight", "Metallicity"], false);
+            var sNormalMap = readMaterialTexturePathEs5(oMat, ["Normal Map", "Normal"], false);
+            var sBumpMap = readMaterialTexturePathEs5(oMat, ["Bump Strength", "Bump"], false);
+            var sOpacityMap = readMaterialTexturePathEs5(oMat, ["Cutout Opacity", "Opacity Strength", "Opacity"], false);
+            var sEmissionMap = readMaterialTexturePathEs5(oMat, ["Emission Color"], false);
+
+            registerTexPath(sDiffuseMap);
+            registerTexPath(sRoughMap);
+            registerTexPath(sMetalMap);
+            registerTexPath(sNormalMap);
+            registerTexPath(sBumpMap);
+            registerTexPath(sOpacityMap);
+            registerTexPath(sEmissionMap);
+
+            var sAlphaMode = classifyMaterialAlphaModeEs5(sMatName + " " + oEntry.label, nCutoutOpacity, sOpacityMap);
+            var sSig = sDiffuseMap + "|" + sNormalMap + "|" + sRoughMap + "|" + sOpacityMap + "|" + aBaseColor.join(",") + "|" + nRoughness + "|" + nMetallic;
+            var sOutName = sMatName;
+
+            if (!bIncludeDuplicates) {
+                var oPrev = oSeenByName[sMatName];
+                if (oPrev) {
+                    if (oPrev.sig === sSig || bStrictDeduplicate) {
+                        continue;
+                    }
+                    sOutName = sanitizeSpecNameEs5(sNodeName) + "_" + sMatName;
+                    if (oSeenByName[sOutName]) {
+                        continue;
+                    }
+                }
+                oSeenByName[sOutName] = { sig: sSig };
+            }
+
+            aSpecs.push({
+                name: sOutName,
+                label: oEntry.label,
+                node: sNodeLabel,
+                nodeName: sNodeName,
+                nodeCategory: oEntry.nodeCategory,
+                slotIndex: oEntry.slotIndex,
+                className: sMatClass,
+                baseColor: aBaseColor,
+                metallic: nMetallic,
+                roughness: nRoughness,
+                specular: nSpecular,
+                ior: nIor,
+                emissionColor: aEmColor,
+                emissionStrength: nEmStrength,
+                subsurfaceWeight: nSubsurface,
+                coatWeight: nCoat,
+                alpha: nCutoutOpacity,
+                cutoutOpacity: nCutoutOpacity,
+                alphaMode: sAlphaMode,
+                textures: {
+                    diffuse: sDiffuseMap,
+                    roughness: sRoughMap,
+                    metallic: sMetalMap,
+                    normal: sNormalMap,
+                    bump: sBumpMap,
+                    opacity: sOpacityMap,
+                    emission: sEmissionMap
+                }
+            });
+        }
+
+        var oResult = {
+            schema: 1,
+            sourceStation: "daz_studio",
+            normalFormat: "OpenGL",
+            coordinateSystem: { upAxis: "+Y", forwardAxis: "+Z", unitScaleCm: 1.0 },
+            matchedSurfacesCount: aMatches.length,
+            materialsCount: aSpecs.length,
+            textureFilesCount: aUniqueTextures.length,
+            textureFiles: aUniqueTextures,
+            specPath: "",
+            materials: aSpecs
+        };
+
+        var sRawOutPath = String((oPayload && (oPayload.path || oPayload.outputPath || oPayload.specPath)) || "").trim().replace(/\\/g, "/");
+        if (!sRawOutPath && oPayload && oPayload.outputDir) {
+            var sOutDir = String(oPayload.outputDir).trim().replace(/\\/g, "/").replace(/\/+$/, "");
+            if (sOutDir) {
+                sRawOutPath = sOutDir + "/materials_spec.json";
+            }
+        }
+        if (sRawOutPath) {
+            var oOutInfo = new DzFileInfo(sRawOutPath);
+            var sParentDir = String(oOutInfo.path() || "").replace(/\\/g, "/");
+            if (sParentDir) {
+                var oParentDir = new DzDir(sParentDir);
+                if (!oParentDir.exists()) {
+                    oParentDir.mkpath(sParentDir);
+                }
+            }
+            if (!writeJsonFile(sRawOutPath, oResult)) {
+                throw new Error("Не удалось записать materials_spec.json в " + sRawOutPath);
+            }
+            oResult.specPath = sRawOutPath;
+        }
+
+        if (hubPrint) {
+            hubPrint("Извлечена Iray-спецификация материалов DAZ: " + aSpecs.length + " слотов, текстур=" + aUniqueTextures.length + (oResult.specPath ? (" (" + oResult.specPath + ")") : "") + ".");
+        }
+        return oResult;
+    }
+
     function executePendingCommand(sBridgeDir) {
         var sCmdPath = sBridgeDir + "/daz_command.json";
         var oInfo = new DzFileInfo(sCmdPath);
@@ -3589,6 +4498,34 @@
             return true;
         }
 
+        if (sAction === "detect_generation") {
+            try {
+                oCapturedData = runDetectGenerationAction(oPayload);
+                oRes.data = oCapturedData;
+                oRes.output = "Поколение DAZ: " + oCapturedData.primaryGeneration
+                    + " (фигур: " + oCapturedData.figuresCount
+                    + ", коллизий имён: " + oCapturedData.collisions.nameCollisionCount + ").";
+            } catch (errDetectGen) {
+                oRes.ok = false;
+                oRes.error = String(errDetectGen);
+            }
+            writeJsonFile(sBridgeDir + "/daz_result.json", oRes);
+            return true;
+        }
+
+        if (sAction === "extract_materials_spec" || sAction === "extract_materials") {
+            try {
+                oCapturedData = runExtractMaterialsSpecAction(oPayload, hubPrint);
+                oRes.data = oCapturedData;
+                oRes.output = aLogs.join("\n") || ("Извлечено материалов DAZ (Iray): " + oCapturedData.materialsCount + ".");
+            } catch (errExtractMats) {
+                oRes.ok = false;
+                oRes.error = String(errExtractMats);
+            }
+            writeJsonFile(sBridgeDir + "/daz_result.json", oRes);
+            return true;
+        }
+
         if (sAction === "wardrobe_action" || sAction === "daz_wardrobe") {
             var sWardrobeSub = String(oPayload.subAction || oPayload.operation || oPayload.mode || "list_attached_items").toLowerCase();
             if (sWardrobeSub === "list_attached_items" || sWardrobeSub === "list" || sWardrobeSub === "inventory") {
@@ -3664,7 +4601,7 @@
             return true;
         }
 
-        if (sAction === "set_morphs" || sAction === "load_and_fit" || sAction === "pose_and_keyframe" || sAction === "pose_to_pose_animate" || sAction === "animate_pose_to_pose" || sAction === "apply_baked_animation" || sAction === "fit_pose_to_surface" || sAction === "semantic_pose_in_scene" || sAction === "semantic_pose" || sAction === "import_3d_file" || sAction === "export_fbx") {
+        if (sAction === "set_morphs" || sAction === "load_and_fit" || sAction === "pose_and_keyframe" || sAction === "pose_to_pose_animate" || sAction === "animate_pose_to_pose" || sAction === "apply_baked_animation" || sAction === "fit_pose_to_surface" || sAction === "semantic_pose_in_scene" || sAction === "semantic_pose" || sAction === "import_3d_file" || sAction === "export_fbx" || sAction === "preflight_export") {
             beginUndo();
             try {
                 if (sAction === "set_morphs") {
@@ -3677,6 +4614,8 @@
                     oCapturedData = runPoseAndKeyframeAction(oPayload, hubPrint);
                 } else if (sAction === "fit_pose_to_surface" || sAction === "semantic_pose_in_scene" || sAction === "semantic_pose") {
                     oCapturedData = runFitPoseToSurfaceAction(oPayload, hubPrint);
+                } else if (sAction === "preflight_export") {
+                    oCapturedData = runPreflightExportAction(oPayload, hubPrint);
                 } else if (sAction === "export_fbx") {
                     oCapturedData = runExportFbxAction(oPayload, hubPrint);
                 } else {

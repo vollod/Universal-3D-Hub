@@ -6,6 +6,8 @@
   - create_primitive_part
   - edit_mesh_bmesh
   - add_or_apply_modifier
+  - generate_collision_ucx
+  - generate_lods
 """
 
 from __future__ import annotations
@@ -725,5 +727,299 @@ def add_or_apply_modifier(payload: dict) -> dict:
             "applied": applied,
             "hasShapeKeys": _has_shape_keys(obj),
             "modifiersInStack": [m.name for m in obj.modifiers],
+        },
+    }
+
+
+def _resolve_modeling_targets(payload: dict, exclude_prefixes: tuple[str, ...] = ("UCX_",)) -> list:
+    target_name = str(payload.get("target") or payload.get("object") or "").strip()
+    if target_name:
+        direct = bpy.data.objects.get(target_name)
+        if direct is None:
+            q_low = target_name.lower()
+            direct = next((o for o in bpy.context.scene.objects if q_low in o.name.lower()), None)
+        if direct is None:
+            return []
+        if direct.type == "MESH":
+            return [direct]
+        return [
+            c for c in getattr(direct, "children_recursive", [])
+            if c.type == "MESH" and not any(c.name.startswith(px) for px in exclude_prefixes)
+        ]
+
+    selected = [
+        o for o in bpy.context.selected_objects
+        if o.type == "MESH" and not any(o.name.startswith(px) for px in exclude_prefixes)
+    ]
+    if selected:
+        return selected
+
+    return [
+        o for o in bpy.context.scene.objects
+        if o.type == "MESH" and not any(o.name.startswith(px) for px in exclude_prefixes)
+    ]
+
+
+def _link_object_near_source(obj, source_obj) -> None:
+    linked = False
+    if source_obj is not None:
+        for col in getattr(source_obj, "users_collection", []):
+            with contextlib.suppress(Exception):
+                col.objects.link(obj)
+                linked = True
+                break
+    if not linked:
+        bpy.context.scene.collection.objects.link(obj)
+
+
+def generate_collision_ucx(payload: dict) -> dict:
+    with contextlib.suppress(Exception):
+        bpy.ops.ed.undo_push(message="Universal3DHub generate_collision_ucx")
+
+    targets = _resolve_modeling_targets(payload, exclude_prefixes=("UCX_",))
+    if not targets:
+        return {"ok": False, "output": "", "error": "Подходящие Mesh-объекты для generate_collision_ucx не найдены."}
+
+    mode = str(payload.get("mode") or "convex_hull").strip().lower()
+    prefix = str(payload.get("prefix") or "UCX_").strip() or "UCX_"
+    if not prefix.endswith("_"):
+        prefix += "_"
+    replace_existing = _as_bool(payload.get("replaceExisting"), True)
+    hide_in_render = _as_bool(payload.get("hideInRender"), True)
+    max_faces = max(12, min(4096, int(payload.get("maxFaces", 128))))
+
+    prev_selected = list(bpy.context.selected_objects)
+    prev_active = bpy.context.view_layer.objects.active
+    _ensure_object_mode()
+
+    created: list[dict] = []
+    try:
+        for src_obj in targets:
+            if src_obj.data is None or len(src_obj.data.vertices) == 0:
+                continue
+
+            ucx_name = f"{prefix}{src_obj.name}"
+            existing = bpy.data.objects.get(ucx_name)
+            if existing is not None:
+                if replace_existing:
+                    old_data = existing.data
+                    bpy.data.objects.remove(existing, do_unlink=True)
+                    if old_data is not None and old_data.users == 0:
+                        with contextlib.suppress(Exception):
+                            bpy.data.meshes.remove(old_data)
+                else:
+                    continue
+
+            bm = bmesh.new()
+            try:
+                if mode == "box":
+                    bbox_corners = [Vector(c) for c in src_obj.bound_box]
+                    min_v = Vector((min(v.x for v in bbox_corners), min(v.y for v in bbox_corners), min(v.z for v in bbox_corners)))
+                    max_v = Vector((max(v.x for v in bbox_corners), max(v.y for v in bbox_corners), max(v.z for v in bbox_corners)))
+                    center = (min_v + max_v) * 0.5
+                    dims = max_v - min_v
+                    mat = Matrix.Translation(center) @ Matrix.Diagonal((max(dims.x, 1e-4), max(dims.y, 1e-4), max(dims.z, 1e-4), 1.0))
+                    bmesh.ops.create_cube(bm, size=1.0, matrix=mat)
+                else:
+                    bm.from_mesh(src_obj.data)
+                    res = bmesh.ops.convex_hull(bm, input=bm.verts)
+                    geom_hull = set(res.get("geom", []))
+                    for v in list(bm.verts):
+                        if v not in geom_hull:
+                            bm.verts.remove(v)
+                    bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
+
+                ucx_mesh = bpy.data.meshes.new(ucx_name)
+                bm.to_mesh(ucx_mesh)
+            finally:
+                bm.free()
+
+            ucx_mesh.materials.clear()
+            ucx_obj = bpy.data.objects.new(ucx_name, ucx_mesh)
+            ucx_obj.matrix_world = src_obj.matrix_world.copy()
+            if src_obj.parent is not None:
+                ucx_obj.parent = src_obj.parent
+                ucx_obj.matrix_parent_inverse = src_obj.matrix_parent_inverse.copy()
+            ucx_obj.display_type = "WIRE"
+            ucx_obj.hide_render = hide_in_render
+            _link_object_near_source(ucx_obj, src_obj)
+
+            # Если выпуклая оболочка слишком плотная, аккуратно упрощаем Decimate + повторный convex_hull
+            if mode != "box" and len(ucx_mesh.polygons) > max_faces:
+                ratio = max(0.05, min(1.0, float(max_faces) / float(len(ucx_mesh.polygons))))
+                dec = ucx_obj.modifiers.new(name="UCX_Decimate", type="DECIMATE")
+                dec.ratio = ratio
+                bpy.ops.object.select_all(action="DESELECT")
+                ucx_obj.select_set(True)
+                bpy.context.view_layer.objects.active = ucx_obj
+                bpy.ops.object.modifier_apply(modifier=dec.name)
+
+                bm_re = bmesh.new()
+                try:
+                    bm_re.from_mesh(ucx_obj.data)
+                    res_re = bmesh.ops.convex_hull(bm_re, input=bm_re.verts)
+                    geom_re = set(res_re.get("geom", []))
+                    for v in list(bm_re.verts):
+                        if v not in geom_re:
+                            bm_re.verts.remove(v)
+                    bmesh.ops.recalc_face_normals(bm_re, faces=bm_re.faces)
+                    bm_re.to_mesh(ucx_obj.data)
+                finally:
+                    bm_re.free()
+                ucx_obj.data.update()
+
+            created.append({
+                "source": src_obj.name,
+                "ucxObject": ucx_obj.name,
+                "mode": mode,
+                "vertices": len(ucx_obj.data.vertices),
+                "faces": len(ucx_obj.data.polygons),
+            })
+    finally:
+        with contextlib.suppress(Exception):
+            bpy.ops.object.select_all(action="DESELECT")
+            for obj in prev_selected:
+                if obj and obj.name in bpy.data.objects:
+                    obj.select_set(True)
+            bpy.context.view_layer.objects.active = prev_active
+
+    bpy.context.view_layer.update()
+    return {
+        "ok": True,
+        "output": f"Сгенерированы коллизии UCX: {len(created)} шт. ({', '.join(c['ucxObject'] for c in created)}).",
+        "error": "",
+        "data": {
+            "mode": mode,
+            "count": len(created),
+            "created": created,
+        },
+    }
+
+
+def _copy_lod_mesh_object(src_obj, lod_name: str, link_source_obj):
+    new_mesh = src_obj.data.copy()
+    new_mesh.name = lod_name
+    lod_obj = src_obj.copy()
+    lod_obj.name = lod_name
+    lod_obj.data = new_mesh
+    _link_object_near_source(lod_obj, link_source_obj)
+    return lod_obj
+
+
+def generate_lods(payload: dict) -> dict:
+    with contextlib.suppress(Exception):
+        bpy.ops.ed.undo_push(message="Universal3DHub generate_lods")
+
+    targets = [
+        o for o in _resolve_modeling_targets(payload, exclude_prefixes=("UCX_",))
+        if not ("_LOD" in o.name and o.name.rsplit("_LOD", 1)[-1].isdigit())
+    ]
+    if not targets:
+        return {"ok": False, "output": "", "error": "Подходящие Mesh-объекты для generate_lods не найдены."}
+
+    raw_ratios = payload.get("ratios")
+    if isinstance(raw_ratios, (list, tuple)) and len(raw_ratios) >= 1:
+        ratios = [max(0.05, min(1.0, float(r))) for r in raw_ratios[:6]]
+    else:
+        lod1_ratio = max(0.05, min(0.95, float(payload.get("lod1Ratio", 0.5))))
+        lod2_ratio = max(0.05, min(0.95, float(payload.get("lod2Ratio", 0.25))))
+        ratios = [1.0, lod1_ratio, lod2_ratio]
+
+    create_lod0 = _as_bool(payload.get("createLod0"), True)
+    replace_existing = _as_bool(payload.get("replaceExisting"), True)
+    smooth_shading = _as_bool(payload.get("smoothShading"), True)
+    shape_key_strategy = str(payload.get("shapeKeyStrategy") or "protect_stack").strip().lower()
+    if shape_key_strategy not in ("protect_stack", "strip_on_lods"):
+        shape_key_strategy = "protect_stack"
+
+    prev_selected = list(bpy.context.selected_objects)
+    prev_active = bpy.context.view_layer.objects.active
+    _ensure_object_mode()
+
+    generated: list[dict] = []
+    try:
+        for src_obj in targets:
+            if src_obj.data is None:
+                continue
+            src_has_sk = _has_shape_keys(src_obj)
+            lod_entries: list[dict] = []
+
+            for level_idx, ratio in enumerate(ratios):
+                if level_idx == 0 and not create_lod0:
+                    continue
+
+                lod_name = f"{src_obj.name}_LOD{level_idx}"
+                existing = bpy.data.objects.get(lod_name)
+                if existing is not None:
+                    if replace_existing:
+                        old_data = existing.data
+                        bpy.data.objects.remove(existing, do_unlink=True)
+                        if old_data is not None and old_data.users == 0:
+                            with contextlib.suppress(Exception):
+                                bpy.data.meshes.remove(old_data)
+                    else:
+                        continue
+
+                lod_obj = _copy_lod_mesh_object(src_obj, lod_name, src_obj)
+                _set_smooth_shading(lod_obj, smooth_shading)
+
+                applied_decimate = False
+                protection_mode = "none"
+                if ratio < 0.999:
+                    mod = lod_obj.modifiers.new(name=f"LOD{level_idx}_Decimate", type="DECIMATE")
+                    mod.decimate_type = "COLLAPSE"
+                    mod.ratio = ratio
+
+                    if src_has_sk and shape_key_strategy == "protect_stack":
+                        # Защита Shape Keys: оставляем Decimate в стеке без разрушительного modifier_apply.
+                        protection_mode = "shape_keys_preserved_in_stack"
+                    else:
+                        if src_has_sk and shape_key_strategy == "strip_on_lods":
+                            with contextlib.suppress(Exception):
+                                lod_obj.shape_key_clear()
+                            protection_mode = "source_shape_keys_untouched_lod_stripped"
+
+                        bpy.ops.object.select_all(action="DESELECT")
+                        lod_obj.select_set(True)
+                        bpy.context.view_layer.objects.active = lod_obj
+                        bpy.ops.object.modifier_apply(modifier=mod.name)
+                        applied_decimate = True
+
+                lod_entries.append({
+                    "level": level_idx,
+                    "object": lod_obj.name,
+                    "ratio": ratio,
+                    "faces": len(lod_obj.data.polygons),
+                    "vertices": len(lod_obj.data.vertices),
+                    "hasShapeKeys": _has_shape_keys(lod_obj),
+                    "decimateApplied": applied_decimate,
+                    "shapeKeyProtection": protection_mode,
+                })
+
+            generated.append({
+                "source": src_obj.name,
+                "sourceFaces": len(src_obj.data.polygons),
+                "sourceHasShapeKeys": src_has_sk,
+                "lods": lod_entries,
+            })
+    finally:
+        with contextlib.suppress(Exception):
+            bpy.ops.object.select_all(action="DESELECT")
+            for obj in prev_selected:
+                if obj and obj.name in bpy.data.objects:
+                    obj.select_set(True)
+            bpy.context.view_layer.objects.active = prev_active
+
+    bpy.context.view_layer.update()
+    total_lods = sum(len(item["lods"]) for item in generated)
+    return {
+        "ok": True,
+        "output": f"Сгенерированы LOD-уровни: {total_lods} шт. для {len(generated)} мешей (ratios={ratios}, shapeKeyStrategy={shape_key_strategy}).",
+        "error": "",
+        "data": {
+            "ratios": ratios,
+            "shapeKeyStrategy": shape_key_strategy,
+            "totalLodsCreated": total_lods,
+            "meshes": generated,
         },
     }
