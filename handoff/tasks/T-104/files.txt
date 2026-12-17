@@ -1,0 +1,3 @@
+# Контекст для шага T-104 (удерживаем 15–30k токенов)
+Scripts/UnityLiveBridge.cs:1-50
+Scripts/UnityLiveBridge.cs:455-990

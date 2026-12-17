@@ -1,0 +1,3 @@
+# Контекст для шага T-103 (удерживаем 15–30k токенов)
+Scripts/ue5_live_bridge.py:1-50
+Scripts/ue5_live_bridge.py:365-800

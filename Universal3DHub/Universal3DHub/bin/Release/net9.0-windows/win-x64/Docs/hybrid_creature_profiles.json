@@ -1,0 +1,208 @@
+{
+  "schemaVersion": "1.0.0",
+  "description": "Стандартные контракты и профили сборки гибридных существ (T-019a): centaur, fairy_winged, harpy, naga_lamia.",
+  "profiles": {
+    "centaur": {
+      "archetype": "centaur",
+      "displayName": "Кентавр (торс человека + корпус лошади)",
+      "aliases": ["centaur", "кентавр", "horse_hybrid"],
+      "humanGenderHint": "male",
+      "upperCut": {
+        "sourceRole": "human_upper",
+        "keepBones": ["head", "neck_01", "neck_02", "clavicle_l", "clavicle_r", "upperarm_l", "upperarm_r", "lowerarm_l", "lowerarm_r", "hand_l", "hand_r", "spine_01", "spine_02", "spine_03", "spine_04", "spine_05", "abdomenLower", "abdomenUpper", "chestLower", "chestUpper"],
+        "discardBones": ["thigh_l", "thigh_r", "calf_l", "calf_r", "foot_l", "foot_r", "ball_l", "ball_r", "lThighBend", "rThighBend", "lShin", "rShin", "lFoot", "rFoot", "lToe", "rToe"],
+        "cutPlane": "waist_below_spine_01",
+        "defaultCutZRatio": 0.54,
+        "keepAboveCut": true
+      },
+      "lowerCut": {
+        "sourceRole": "equine_body",
+        "keepBones": ["horse_pelvis", "horse_spine_01", "horse_spine_02", "horse_chest", "horse_leg_fl_1", "horse_leg_fl_2", "horse_leg_fr_1", "horse_leg_fr_2", "horse_leg_bl_1", "horse_leg_bl_2", "horse_leg_br_1", "horse_leg_br_2", "tail_01", "tail_02", "tail_03"],
+        "discardBones": ["horse_neck", "horse_neck_01", "horse_neck_02", "horse_head", "horse_jaw", "horse_ear_l", "horse_ear_r"],
+        "cutPlane": "withers_front_chest",
+        "defaultCutZRatio": 0.72,
+        "keepAboveCut": false
+      },
+      "seam": {
+        "upperRingZone": "waist_ring_spine_01",
+        "lowerRingZone": "withers_ring_horse_chest",
+        "method": "bridge_edge_loops",
+        "smoothIterations": 6,
+        "smoothBandWidthMeters": 0.06,
+        "autoScaleToMatchRing": true,
+        "preserveFaceVertices": true,
+        "preserveShapeKeys": true
+      },
+      "rigJoin": {
+        "primaryAttachBone": "pelvis",
+        "dazAttachBone": "abdomenLower",
+        "secondaryAttachBone": "horse_chest",
+        "transferWeightsAtSeam": true,
+        "weightTransferRadiusMeters": 0.08,
+        "limitWeights": 4,
+        "boneChains": {
+          "equineSpine": ["horse_pelvis", "horse_spine_01", "horse_spine_02", "horse_chest"],
+          "equineLegs": ["horse_leg_fl_1", "horse_leg_fr_1", "horse_leg_bl_1", "horse_leg_br_1"],
+          "tail": ["tail_01", "tail_02", "tail_03", "tail_04"]
+        }
+      },
+      "floorAlignment": {
+        "alignToFloorZ": true,
+        "floorZ": 0.0,
+        "autoAdjustLegHeightToFloor": false
+      },
+      "qaChecks": ["no_open_seam_holes", "preserve_human_face_shapekeys", "seam_weight_continuity", "floor_z_contact", "no_unmapped_bones"]
+    },
+    "fairy_winged": {
+      "archetype": "fairy_winged",
+      "displayName": "Крылатая фея (человек + пара крыльев на спине)",
+      "aliases": ["fairy_winged", "fairy", "фея", "winged", "эльф_крылья"],
+      "humanGenderHint": "female",
+      "upperCut": {
+        "sourceRole": "human_full",
+        "keepBones": ["pelvis", "hip", "spine_01", "spine_02", "spine_03", "spine_04", "spine_05", "clavicle_l", "clavicle_r", "neck_01", "head", "thigh_l", "thigh_r", "calf_l", "calf_r", "foot_l", "foot_r"],
+        "discardBones": [],
+        "cutPlane": "none_full_body",
+        "defaultCutZRatio": 0.0,
+        "keepAboveCut": true
+      },
+      "lowerCut": {
+        "sourceRole": "wings_pair",
+        "keepBones": ["wing_l_1", "wing_l_2", "wing_l_3", "wing_l_4", "wing_r_1", "wing_r_2", "wing_r_3", "wing_r_4"],
+        "discardBones": [],
+        "cutPlane": "wing_root_scapula",
+        "defaultCutZRatio": 0.0,
+        "keepAboveCut": true
+      },
+      "seam": {
+        "upperRingZone": "upper_back_spine_03_scapula",
+        "lowerRingZone": "wing_root_sockets_lr",
+        "method": "attach_and_blend",
+        "smoothIterations": 3,
+        "smoothBandWidthMeters": 0.035,
+        "autoScaleToMatchRing": false,
+        "preserveFaceVertices": true,
+        "preserveShapeKeys": true
+      },
+      "rigJoin": {
+        "primaryAttachBone": "spine_03",
+        "dazAttachBone": "chestUpper",
+        "secondaryAttachBone": "spine_04",
+        "transferWeightsAtSeam": true,
+        "weightTransferRadiusMeters": 0.045,
+        "limitWeights": 4,
+        "boneChains": {
+          "wingLeft": ["wing_l_1", "wing_l_2", "wing_l_3", "wing_l_4"],
+          "wingRight": ["wing_r_1", "wing_r_2", "wing_r_3", "wing_r_4"]
+        }
+      },
+      "floorAlignment": {
+        "alignToFloorZ": true,
+        "floorZ": 0.0,
+        "autoAdjustLegHeightToFloor": false
+      },
+      "qaChecks": ["wings_parented_to_spine_03", "preserve_human_face_shapekeys", "seam_weight_continuity", "floor_z_contact", "no_unmapped_bones"]
+    },
+    "harpy": {
+      "archetype": "harpy",
+      "displayName": "Гарпия (верх/лицо женщины + крылья и птичьи ноги/когти)",
+      "aliases": ["harpy", "гарпия", "bird_hybrid", "сирин"],
+      "humanGenderHint": "female",
+      "upperCut": {
+        "sourceRole": "human_torso_and_face",
+        "keepBones": ["head", "neck_01", "neck_02", "spine_01", "spine_02", "spine_03", "spine_04", "spine_05", "clavicle_l", "clavicle_r", "pelvis", "hip"],
+        "discardBones": ["thigh_l", "thigh_r", "calf_l", "calf_r", "foot_l", "foot_r", "ball_l", "ball_r", "lThighBend", "rThighBend", "lShin", "rShin", "lFoot", "rFoot", "upperarm_l", "upperarm_r", "lowerarm_l", "lowerarm_r", "hand_l", "hand_r", "lShldrBend", "rShldrBend", "lForearmBend", "rForearmBend", "lHand", "rHand"],
+        "cutPlane": "pelvis_hip_thigh_socket",
+        "defaultCutZRatio": 0.46,
+        "keepAboveCut": true
+      },
+      "lowerCut": {
+        "sourceRole": "avian_wings_and_talons",
+        "keepBones": ["wing_l_1", "wing_l_2", "wing_l_3", "wing_l_4", "wing_r_1", "wing_r_2", "wing_r_3", "wing_r_4", "bird_thigh_l", "bird_shin_l", "bird_tarsus_l", "bird_talon_l_1", "bird_thigh_r", "bird_shin_r", "bird_tarsus_r", "bird_talon_r_1"],
+        "discardBones": ["bird_head", "bird_beak", "bird_body_torso"],
+        "cutPlane": "thigh_knee_socket_and_shoulder",
+        "defaultCutZRatio": 0.50,
+        "keepAboveCut": false
+      },
+      "seam": {
+        "upperRingZone": "pelvis_thigh_sockets_and_clavicles",
+        "lowerRingZone": "avian_thigh_and_wing_roots",
+        "method": "bridge_edge_loops",
+        "smoothIterations": 5,
+        "smoothBandWidthMeters": 0.045,
+        "autoScaleToMatchRing": true,
+        "preserveFaceVertices": true,
+        "preserveShapeKeys": true
+      },
+      "rigJoin": {
+        "primaryAttachBone": "pelvis",
+        "dazAttachBone": "pelvis",
+        "secondaryAttachBone": "spine_03",
+        "transferWeightsAtSeam": true,
+        "weightTransferRadiusMeters": 0.06,
+        "limitWeights": 4,
+        "boneChains": {
+          "wingLeft": ["wing_l_1", "wing_l_2", "wing_l_3", "wing_l_4"],
+          "wingRight": ["wing_r_1", "wing_r_2", "wing_r_3", "wing_r_4"],
+          "talonLegLeft": ["bird_thigh_l", "bird_shin_l", "bird_tarsus_l", "bird_talon_l_1"],
+          "talonLegRight": ["bird_thigh_r", "bird_shin_r", "bird_tarsus_r", "bird_talon_r_1"]
+        }
+      },
+      "floorAlignment": {
+        "alignToFloorZ": true,
+        "floorZ": 0.0,
+        "autoAdjustLegHeightToFloor": true
+      },
+      "qaChecks": ["talons_contact_floor_z0", "wings_parented_to_spine_03", "preserve_human_face_shapekeys", "seam_weight_continuity", "no_unmapped_bones"]
+    },
+    "naga_lamia": {
+      "archetype": "naga_lamia",
+      "displayName": "Нага / Ламия (верх женщины + змеиный хвост)",
+      "aliases": ["naga_lamia", "naga", "lamia", "нага", "ламия", "змея", "snake_hybrid"],
+      "humanGenderHint": "female",
+      "upperCut": {
+        "sourceRole": "human_torso_and_hips",
+        "keepBones": ["head", "neck_01", "neck_02", "clavicle_l", "clavicle_r", "upperarm_l", "upperarm_r", "lowerarm_l", "lowerarm_r", "hand_l", "hand_r", "spine_01", "spine_02", "spine_03", "spine_04", "spine_05", "pelvis", "hip", "abdomenLower", "abdomenUpper", "chestLower", "chestUpper"],
+        "discardBones": ["thigh_l", "thigh_r", "calf_l", "calf_r", "foot_l", "foot_r", "ball_l", "ball_r", "lThighBend", "rThighBend", "lShin", "rShin", "lFoot", "rFoot", "lToe", "rToe"],
+        "cutPlane": "pelvis_hip_cut",
+        "defaultCutZRatio": 0.48,
+        "keepAboveCut": true
+      },
+      "lowerCut": {
+        "sourceRole": "serpent_tail_body",
+        "keepBones": ["tail_01", "tail_02", "tail_03", "tail_04", "tail_05", "tail_06", "tail_07", "tail_08", "tail_09", "tail_10", "tail_11", "tail_12"],
+        "discardBones": ["snake_head", "snake_jaw", "snake_neck_hood"],
+        "cutPlane": "serpent_anterior_collar",
+        "defaultCutZRatio": 0.85,
+        "keepAboveCut": false
+      },
+      "seam": {
+        "upperRingZone": "pelvis_waist_ring",
+        "lowerRingZone": "serpent_anterior_collar_ring",
+        "method": "bridge_edge_loops",
+        "smoothIterations": 6,
+        "smoothBandWidthMeters": 0.055,
+        "autoScaleToMatchRing": true,
+        "preserveFaceVertices": true,
+        "preserveShapeKeys": true
+      },
+      "rigJoin": {
+        "primaryAttachBone": "pelvis",
+        "dazAttachBone": "pelvis",
+        "secondaryAttachBone": "spine_01",
+        "transferWeightsAtSeam": true,
+        "weightTransferRadiusMeters": 0.075,
+        "limitWeights": 4,
+        "boneChains": {
+          "serpentTail": ["tail_01", "tail_02", "tail_03", "tail_04", "tail_05", "tail_06", "tail_07", "tail_08", "tail_09", "tail_10", "tail_11", "tail_12"]
+        }
+      },
+      "floorAlignment": {
+        "alignToFloorZ": true,
+        "floorZ": 0.0,
+        "autoAdjustLegHeightToFloor": true
+      },
+      "qaChecks": ["tail_chain_12_bones_parented_to_pelvis", "preserve_human_face_shapekeys", "seam_weight_continuity", "floor_z_contact", "no_open_seam_holes"]
+    }
+  }
+}

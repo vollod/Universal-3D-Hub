@@ -1,134 +1,59 @@
-# PROMT.md — План этапа: Математический движок анимации, морфинга и физики (`AnimationSolverService`)
+# PROMT.md — План этапа: Выравнивание возможностей всех 6 станций (`T-101`–`T-123`)
 
-> **Статус этапа:** Завершён (`T-020`–`T-026`: `249/249` тестов `STATUS: PASS`, `0` ошибок, `0` предупреждений).
-> **Стартовая инструкция для следующего агента:**
-> *«Этап `AnimationSolverService` (`T-020`–`T-026`) полностью завершён и принят (`249/249` тестов `STATUS: PASS` по `verify.ps1`). Ожидается постановка задач следующего этапа от пользователя.»*
-
----
-
-## 1. Общая цель нового этапа
-
-Реализовать в **Universal 3D Hub** единый высокопроизводительный математический движок анимации, морфинга и процедурной физики на стороне C# (**`AnimationSolverService`**) на базе `System.Numerics` (`Vector3`, `Quaternion`, `Matrix4x4`), охватывающий **все 5 живых станций**:
-- **DAZ Studio 4.x** (`Scripts/daz_live_exec.dsa`, строго ES5)
-- **Blender 4.2–5.2** (`Scripts/blender_live_addon.py`, порт `:17346`, Slotted Actions)
-- **Autodesk 3ds Max 2024+** (`Scripts/max_live_listener.py`, порт `:17347`)
-- **Unreal Engine 5** (`Scripts/ue5_live_bridge.py`, порт `:17348`)
-- **Unity Editor** (`Scripts/UnityLiveBridge.cs`, порт `:17349`)
-
-Локальная LLM (4B–9B параметров на 8 ГБ VRAM) формирует только компактную декларативную JSON-команду **`solve_bio_transition`**. Вся тригонометрия, калибровка длин морфированных костей, Multi-Limb IK (`0 / 2 / 4 / 6–8` конечностей), волны хвостов/наг, махи крыльев, авто-JCM морфы тела и одежды, пружинная физика (`breathing`, `pectorals`, `hair`, `clothing`, маятник украшений `jewelry_pendulums`) и жёсткие сокеты пропсов в руках считаются за миллисекунды в C# в каноническом пространстве, а затем конвертируются в оси, масштаб и имена костей/морфов активной станции.
+> **Статус этапа:** Старт (`T-101` — первый активный шаг; предыдущие этапы `T-001`–`T-026` архивированы в `CHANGELOG.md`, `249/249` тестов PASS).
+> **Стартовая инструкция для агента:**
+> 1. Начинайте сессию с чтения `AGENTS.md` и `handoff/STATE.json`.
+> 2. Берите **строго 1–2 шага за раз** (максимум 1–2 файла кода за шаг).
+> 3. После шага обновляйте `handoff/STATE.json`, запускайте `dotnet build Universal3DHub/Universal3DHub.sln -c Release -r win-x64` и `dotnet test Universal3DHub/Universal3DHub.sln -c Release` (или `pwsh tools/verify.ps1`) и сообщайте пользователю о готовности к коммиту/проверке на Windows.
 
 ---
 
-## 2. Эталонный JSON-контракт `solve_bio_transition`
+## 1. Цель этапа
 
-```json
-{
-  "action": "solve_bio_transition",
-  "archetype": "humanoid",
-  "fps": 30,
-  "start_frame": 0,
-  "end_frame": 60,
-  "easing": "ease_in_out_back",
-  "calibrate_morphed_bone_lengths": true,
-  "spine_follow_through": {
-    "enabled": true,
-    "delay_frames_per_joint": 2.5
-  },
-  "ik_limbs": {
-    "floor_level": 0.0,
-    "locked_effectors": ["left_leg", "right_leg"]
-  },
-  "procedural_anatomy": {
-    "tail_wave": {
-      "enabled": false,
-      "frequency_hz": 1.2,
-      "amplitude_deg": 15.0,
-      "keep_above_floor": true
-    },
-    "wing_flap": {
-      "enabled": false,
-      "frequency_hz": 1.5,
-      "amplitude_deg": 35.0,
-      "feather_phase_delay": 0.12
-    }
-  },
-  "auto_jcm_morphs": {
-    "enabled": true,
-    "include_clothing_meshes": true,
-    "strength_multiplier": 1.0
-  },
-  "procedural_physics": {
-    "breathing": { "enabled": true, "rate_hz": 0.25, "amplitude": 0.8 },
-    "pectorals": { "enabled": true, "stiffness": 140.0, "damping": 9.0 },
-    "hair": { "enabled": true, "stiffness": 95.0, "damping": 6.5, "chain_delay": 0.08 },
-    "clothing": { "enabled": true, "stiffness": 110.0, "damping": 7.5, "chain_delay": 0.1, "min_inward_angle_deg": -5.0 },
-    "jewelry_pendulums": { "enabled": true, "gravity": 9.81, "damping": 0.92 }
-  },
-  "rigid_sockets": [
-    { "prop_node": "Weapon_Right", "attach_bone": "rHand", "maintain_initial_offset": true }
-  ]
-}
-```
+Довести взаимодействие ИИ-Копилота со всеми **6 станциями** (`DAZ Studio`, `Blender`, `3ds Max`, `Unreal Engine 5`, `Unity Editor`, `inZOI ModKit`) до полного паритета и автономности:
+- **Фаза 1 (`T-101`–`T-109`) — Базовое выравнивание мостов и QA:** `export_fbx`, `capture_qa_views`, `validate_unity_asset`, `StationCapabilities` + Blender headless fallback, `prepare_modkit_package` + `modkit_qa_report.json`, интеграция в Копилот/скиллы и ES5-линтер.
+- **Фаза 2 (`T-110`–`T-123`) — Сквозной обмен материалами, геометрией, анимацией и безопасностью сцен:** `extract_materials_spec` ↔ `apply_materials_spec`, конвертация PBR-карт (`OpenGL↔DirectX`, `_ORM↔_MaskMap`), preflight DAZ и генератор `UCX_`/LOD в Blender, паритет 3ds Max (материалы/`validate_scene_qa`/оптимизатор), импорт анимаций и валидатор в UE5, Humanoid bone remapping и Prefab-сборка в Unity, чекпоинты сцен, `AssetProvenance`, диспетчер VRAM/прогресса и полный цикл ModKit.
 
 ---
 
-## 3. Архитектурные требования и ограничения
+## 2. Критические технические ограничения
 
-1. **Полный рабочий код без заглушек (`// TODO`):** каждый шаг должен оставлять решение 100% компилируемым и с проходящими тестами.
-2. **Стек и стиль:** `.NET 9.0` WPF, `CommunityToolkit.Mvvm`, математика солвера строго на `System.Numerics` (`Vector3`, `Quaternion`, `Matrix4x4`), без `double.NaN` в сериализуемых моделях.
-3. **Обратная совместимость `bone_mapping.json`:** существующий маппинг 9 профилей `Genesis 1–9 ↔ InzoiBase / Ue5Mannequin / UnityHumanoid`, обратимость `ToModKit ↔ ToDaz` и все существующие `200` тестов `Universal3DHub.Tests` не должны ломаться.
-4. **Специфика 5 мостов (при реализации в Шагах 4–5):**
-   - **DAZ (`daz_live_exec.dsa`):** строго **ES5** (`var`, `function`, без `let`/`const`/`=>`/шаблонных строк), кэширование `DzNode`/`DzProperty` до цикла по кадрам, обязательный `beginUndo()` / `acceptUndo()`.
-   - **Blender 4.2–5.2 (`blender_live_addon.py`):** выполнение в главном потоке через `bpy.app.timers`, `bpy.ops.ed.undo_push()`, поддержка **Slotted Actions** Blender 4.4–5.x, без `mesh.use_auto_smooth`.
-   - **3ds Max (`max_live_listener.py`):** внутри `with pymxs.undo(True, "AI Bio Animation"):` и `with pymxs.animate(True):`, работа с костями, пропсами и каналами `Morpher`.
-   - **UE5 (`ue5_live_bridge.py`):** в Slate post-tick внутри `unreal.ScopedEditorTransaction`, запись ключей и `MorphTarget` кривых.
-   - **Unity (`UnityLiveBridge.cs`):** в `EditorApplication.update` с `Undo`, `AnimationClip.SetCurve`, левосторонней `Y-Up` и масштабом `0.01f`, плюс `SkinnedMeshRenderer` BlendShapes.
-5. **Один шаг за сеанс:** выполняй строго 1 шаг из чек-листа, не перескакивая вперёд и не трогая чужие шаги.
+1. **DAZ Studio (`Scripts/daz_live_exec.dsa`) — строго ES5:** запрещены `let`, `const`, `=>`, шаблонные строки `` `...` ``, деструктуризация и default-параметры функций; модификации сцены — строго в `beginUndo()` / `acceptUndo("...")` (или `cancelUndo()` при ошибке); оси DAZ `+Y up`, единицы см.
+2. **Blender (`Scripts/blender_live_addon.py`, `blender_ops_modeling.py`):** Blender 4.2–5.2 (`bpy`), `+Z up`, `bpy.ops.ed.undo_push(...)`, без `use_auto_smooth`, headless fallback `--background`.
+3. **3ds Max (`Scripts/max_live_listener.py`):** Python 3 + `pymxs`, `+Z up`, единицы см, восстановление камеры/вьюпорта в `try/finally` и `pymxs.undo` при правке сцены.
+4. **Unreal Engine 5 (`Scripts/ue5_live_bridge.py`):** `+Z up`, масштаб см, все изменения через `unreal.ScopedEditorTransaction(...)`, скриншоты через Slate post-tick.
+5. **Unity Editor (`Scripts/UnityLiveBridge.cs`):** **НЕ добавлять команду `exec`**; `+Y up` (левосторонняя система координат), временные `Camera`/`RenderTexture`/`Texture2D` удалять через `Object.DestroyImmediate` в `finally`; `export_fbx` — только через reflection `UnityEditor.Formats.Fbx.Exporter`; правки сцены — через `Undo`.
+6. **inZOI ModKit (`Services/Nodes/ModKitAdapter.cs`):** строго по `Docs/modkit_rules.md` (`InzoiBase`, `<=4` веса на вершину + Normalize All, `root` в `(0,0,0)`, `UV1`, `UCX_`, текстуры `_D`, `_N` DirectX Y-invert, `_ORM`).
 
 ---
 
-## 4. Чек-лист шагов (`T-020` .. `T-026`)
+## 3. Декомпозиция по шагам (`T-101`–`T-123`)
 
-- **[x] Шаг 1 (`T-020`) — Контракт `bone_mapping.json` (`v3.1.0`) и C#-модели кинематики/JCM/физики**
-  - *Файлы:* `bone_mapping.json`, `Universal3DHub/Universal3DHub/Models/BoneMappingModels.cs`, `Universal3DHub/Universal3DHub/Services/BoneMappingService.cs`, `Universal3DHub/Universal3DHub.Tests/BoneMappingServiceTests.cs`.
-  - *Содержание:* Поднять `schemaVersion` до `"3.1.0"`; добавить контрактные секции `kinematicChains` (`spineChain`, `ikLimbs`, `wingChains`, `tailChains`), `secondaryPhysicsNodes` (`pectorals`, `breathingBones`, `hairBones`, `clothBones`, `jewelryPendulums`) и `poseDrivenJcmRules` в корень, профили `Genesis 1–9`, `targetProfiles` (`InzoiBase`, `Ue5Mannequin`, `UnityHumanoid`) и универсальные авто-паттерны; реализовать двустороннее разрешение имён костей/морфов и осей/масштаба (`Y-Up ↔ Z-Up`, `1 cm ↔ 0.01 m`) между каноническим пространством и любой из 5 станций.
-  - *Проверка на Windows:* `pwsh tools/verify.ps1` — `STATUS: PASS` (`0` ошибок/предупреждений, `220/220` тестов зелёные).
+Актуальный статус и детали требований каждого шага ведутся в `handoff/STATE.json` и `handoff/ROADMAP.md`:
 
-- **[x] Шаг 2 (`T-021`) — Модели солвера и ядро `AnimationSolverService` (калибровка длин, интерполяция, Multi-Limb IK)**
-  - *Файлы:* `Universal3DHub/Universal3DHub/Models/AnimationSolverModels.cs`, `Universal3DHub/Universal3DHub/Services/AnimationSolverService.cs`, `Universal3DHub/Universal3DHub.Tests/AnimationSolverServiceTests.cs`.
-  - *Содержание:* Создать декларативные контракты (`BioTransitionRequest`, `ScenePoseHierarchy`, `BakedAnimationTrack`); реализовать потокобезопасное ядро на `System.Numerics`: динамическую калибровку длин костей по мировым координатам после морфинга, `Quaternion.Slerp` / `Squad` + кривые (`linear`, `ease_in_out_cubic`, `ease_in_out_back`), волновую задержку `spineChain` (2–4 кадра на 30 FPS) и аналитический `SolveMultiLimbIK` для `0 / 2 / 4 / 6–8` конечностей с `Pole Vector` и `floor_level`.
-  - *Проверка на Windows:* `pwsh tools/verify.ps1` — `STATUS: PASS` (`0` ошибок/предупреждений, `225/225` тестов зелёные).
+### Фаза 1 — Базовое выравнивание 6 станций (`T-101`–`T-109`)
+- `T-101`: `Scripts/daz_live_exec.dsa` (`export_fbx` + ненулевые морфы/heartbeat в `inspect_scene`).
+- `T-102`: `Scripts/max_live_listener.py` (`capture_qa_views`).
+- `T-103`: `Scripts/ue5_live_bridge.py` (`export_fbx` + `capture_qa_views`).
+- `T-104`: `Scripts/UnityLiveBridge.cs` (`capture_qa_views` + `export_fbx` via reflection + `validate_unity_asset`).
+- `T-105`: `Models/StationCapabilities.cs` + `Services/LiveBridgeService.cs` (матрица возможностей и Blender headless fallback).
+- `T-106`: `Services/Nodes/ModKitAdapter.cs` (`prepare_modkit_package` + `modkit_qa_report.json`).
+- `T-107`: `ViewModels/AiCopilotViewModel.cs` + `Services/ContextLoaderService.cs` (новые `agent_tool` и фильтр `StationCapabilities` в промпте).
+- `T-108`: `AGENTS.md` + `Docs/skills/{ue5_rigging_and_materials,unity_humanoid_and_urp,modkit_qa_and_textures}.md` (сохранить 20 документов / 16 скиллов).
+- `T-109`: `Universal3DHub.Tests/{StationCapabilitiesAndModKitTests,DazScriptEs5LinterTests}.cs` (тесты + ES5-линтер).
 
-- **[x] Шаг 3 (`T-022`) — Процедурная анатомия (хвост/нага, крылья), авто-JCM, пружинная физика, сокеты и конвертер станций**
-  - *Файлы:* `Universal3DHub/Universal3DHub/Services/AnimationSolverService.cs`, `Universal3DHub/Universal3DHub/Models/AnimationSolverModels.cs`, `Universal3DHub/Universal3DHub.Tests/AnimationSolverServiceTests.cs`.
-  - *Содержание:* Дополнить солвер: `SolveProceduralAnatomy` (бегущая синусоида хвоста/наги/щупалец с защитой от проваливания под `floor_level`; маховая биомеханика крыльев с задержкой перьев), `SolvePoseDrivenMorphs` (`SmoothStep` по `poseDrivenJcmRules` для тела и одежды), `ApplyProceduralPhysics` (`breathing`, полунеявный Эйлер Spring-Damper + `chain_delay` + `min_inward_angle_deg`, маятниковая физика украшений), `SolveRigidSockets` ($M_{local} = M_{parent}^{-1} \cdot M_{prop}$) и `ConvertTrackForStation` под все 5 станций (Эйлер/Кватернионы, оси, масштаб `0.01` для Unity).
-  - *Проверка на Windows:* `pwsh tools/verify.ps1` — `STATUS: PASS` (`0` ошибок, `231/231` тестов зелёные; три предупреждения `xUnit2012` устранены заменой на `Assert.Contains`).
-
-- **[x] Шаг 4 (`T-023`) — Унификация в `LiveBridgeService.cs` + приёмники DAZ (`daz_live_exec.dsa`) и Blender (`blender_live_addon.py`)**
-  - *Файлы:* `Universal3DHub/Universal3DHub/Services/LiveBridgeService.cs`, `Scripts/daz_live_exec.dsa`, `Scripts/blender_live_addon.py`, `Universal3DHub/Universal3DHub.Tests/`.
-  - *Содержание:* Добавить в `LiveBridgeService.cs` единые методы `CaptureScenePoseHierarchyAsync` и `ApplyBakedAnimationAsync`; реализовать оба обработчика в `daz_live_exec.dsa` (строго ES5, захват фигуры/одежды/пропсов, словарь кэша `DzNode`/`DzProperty` до цикла, `beginUndo()/acceptUndo()`) и `blender_live_addon.py` (`bpy.app.timers`, `undo_push`, Slotted Actions Blender 4.4–5.x, `shape_keys.key_blocks` тела и одежды).
-  - *Проверка на Windows:* `pwsh tools/verify.ps1` — `STATUS: PASS` (`0` ошибок/предупреждений, `236/236` тестов зелёные).
-
-- **[x] Шаг 5 (`T-024`) — Приёмники для 3ds Max (`max_live_listener.py`), UE5 (`ue5_live_bridge.py`) и Unity (`UnityLiveBridge.cs`)**
-  - *Файлы:* `Scripts/max_live_listener.py`, `Scripts/ue5_live_bridge.py`, `Scripts/UnityLiveBridge.cs`, `Universal3DHub/Universal3DHub.Tests/`.
-  - *Содержание:* Реализовать команды захвата иерархии (`capture_scene_pose_hierarchy`) и пакетного запекания ключей костей/пропсов/морфов (`apply_baked_animation`) в `max_live_listener.py` (`with pymxs.undo` / `with pymxs.animate`, `Morpher`), `ue5_live_bridge.py` (Slate post-tick + `ScopedEditorTransaction`, `AnimSequence`/`MorphTarget`) и `UnityLiveBridge.cs` (`EditorApplication.update`, `Undo`, `AnimationClip.SetCurve`, `Y-Up`/`0.01f`, `SkinnedMeshRenderer` BlendShapes).
-  - *Проверка на Windows:* `pwsh tools/verify.ps1` — `STATUS: PASS` (`0` ошибок/предупреждений включая `SyntaxWarning`, `240/240` тестов зелёные).
-
-- **[x] Шаг 6 (`T-025`) — Интеграция `solve_bio_transition` в `AiCopilotViewModel.cs`, `ContextLoaderService.cs` и 6 скиллов `Docs/skills/`**
-  - *Файлы:* `Universal3DHub/Universal3DHub/ViewModels/AiCopilotViewModel.cs`, `Universal3DHub/Universal3DHub/Services/ContextLoaderService.cs`, `Docs/skills/creative_animation_timeline.md`, `Docs/skills/daz_animation_and_mocap.md`, `Docs/skills/daz_cross_gen_clothing.md`, `Docs/skills/creative_proportions_fantasy.md`, `Docs/skills/ue5_rigging_and_materials.md`, `Docs/skills/unity_humanoid_and_urp.md`, `Universal3DHub/Universal3DHub.Tests/ContextLoaderAndCopilotTests.cs`.
-  - *Содержание:* Перехватывать JSON-интент `solve_bio_transition` в `AiCopilotViewModel.cs` на любой из 5 активных станций (выгрузка VRAM при необходимости → `CaptureScenePoseHierarchyAsync` → `AnimationSolverService` → `ApplyBakedAnimationAsync` → сводка в чат по кадрам/костям/сокетам/морфам и времени расчёта); добавить описание `solve_bio_transition` в `ContextLoaderService.cs` (без изменения числа файлов `Docs/`, сохраняя `20` документов / `16` скиллов) и эталонный JSON-контракт во все 6 указанных скиллов.
-  - *Проверка на Windows:* `pwsh tools/verify.ps1` — `STATUS: PASS` (`0` ошибок, `242/242` тестов зелёные; 2 предупреждения `CS8619` в `ContextLoaderAndCopilotTests.cs` устранены).
-
-- **[x] Шаг 7 (`T-026`) — Полный регрессионный набор xUnit-тестов в `Universal3DHub.Tests` и финальная приёмка этапа**
-  - *Файлы:* `Universal3DHub/Universal3DHub.Tests/AnimationSolverServiceTests.cs`, `Universal3DHub/Universal3DHub.Tests/LiveBridgeAnimationContractTests.cs`, `handoff/ROADMAP.md`, `handoff/KNOWN-ISSUES.md`, `handoff/STATE.json`.
-  - *Содержание:* Довести покрытие тестами до полного по всем требованиям: калибровка длин костей после морфинга и Multi-Limb IK (0, 2, 4, 6/8 конечностей), волна хвоста/наги и мах крыльев, жёсткий сокет пропса в руке при вращении кисти (со смещением и без), триггер JCM-морфов, пружинная физика одежды и маятник украшений, конвертация координат между всеми 5 движками, TCP-loopback и проверка контрактов всех 5 мостов.
-  - *Проверка на Windows:* `pwsh tools/verify.ps1` — `STATUS: PASS` (`0` ошибок, `0` предупреждений, `249/249` тестов зелёные).
-
----
-
-## 5. Правило завершения каждого шага
-
-После выполнения очередного шага агент обязан:
-1. Запустить проверку (`pwsh tools/verify.ps1` на Windows или `py_compile`/JSON/пакет в облаке) и зафиксировать итог в `logs/build.txt` и `handoff/KNOWN-ISSUES.md`.
-2. Отметить выполненный шаг `[x]` в `PROMT.md` и `handoff/ROADMAP.md`, а следующий перевести в `[-> В РАБОТЕ]`.
-3. Обновить `handoff/STATE.json` (`task`, `turn` строго `"agent"` или `"gemini"`, `comment`), подготовить папку `handoff/tasks/<NEXT_ID>/` (`brief.md`, `files.txt`, `python tools/make_bundle.py <NEXT_ID>`) и остановиться для проверки пользователем.
+### Фаза 2 — Полный паритет материалов, анимаций, чекпоинтов и QA (`T-110`–`T-123`)
+- `T-110`: `Scripts/daz_live_exec.dsa` — preflight-подготовка к экспорту (скрытие ресниц/бровей/геошеллов, `SubD=0`, dForce) и `detect_generation`.
+- `T-111`: `Scripts/daz_live_exec.dsa` — извлечение спецификации материалов Iray `extract_materials_spec`.
+- `T-112`: `Scripts/blender_live_addon.py` — единый пресетный `export_fbx` под все 6 станций (`modkit`, `ue5`, `unity`, `daz`, `max`).
+- `T-113`: `Scripts/blender_ops_modeling.py`, `Scripts/blender_live_addon.py` — генераторы `generate_collision_ucx` (`UCX_*`) и `generate_lods`.
+- `T-114`: `Scripts/max_live_listener.py` — `apply_materials_spec` и `extract_materials_spec` для `PhysicalMaterial`.
+- `T-115`: `Scripts/max_live_listener.py` — `validate_scene_qa` и детерминированные actions (`ProOptimizer`, `Edit_Poly`, pivot `(0,0,0)`).
+- `T-116`: `Scripts/ue5_live_bridge.py` — `import_animation_fbx` и авто-флаги текстур/масок (`TC_Masks`, `TC_Normalmap`, `BLEND_Masked`).
+- `T-117`: `Scripts/ue5_live_bridge.py` — `validate_ue5_asset` (`PhysicsAsset`, пустые слоты, `UV1`) и `extract_materials_spec`.
+- `T-118`: `Scripts/UnityLiveBridge.cs` — Humanoid bone remapping по `bone_mapping.json`, `import_animation_clip`, Prefab-сборка и профили волос/кожи.
+- `T-119`: `Services/TexturePipelineService.cs`, `Services/LiveBridgeService.cs` — сквозной конвертер материалов/карт (`OpenGL↔DirectX`, `SpecGloss↔MetalRough`, `_ORM↔_MaskMap`).
+- `T-120`: `Models/PipelineManifest.cs`, `Services/LiveBridgeService.cs` — `AssetProvenance` и чекпоинты сцен `save_checkpoint` / `restore_checkpoint`.
+- `T-121`: `Services/LocalAiService.cs`, `Services/LiveBridgeService.cs` — диспетчер VRAM-бюджета и heartbeat-прогресс долгих операций.
+- `T-122`: `Services/Nodes/ModKitAdapter.cs`, `Scripts/blender_worker.py` — сверка эталонной A-позы/роста/каблуков Zoi, дескрипторы мода и обратный разбор.
+- `T-123`: `ViewModels/AiCopilotViewModel.cs`, `Universal3DHub.Tests/CrossStationExtendedTests.cs` — интеграция Фазы 2 в Копилот и регрессионные тесты.

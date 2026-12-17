@@ -1,0 +1,16 @@
+# История изменений Universal 3D Hub
+
+## Этап `AnimationSolverService` (`T-020`–`T-026`) — Завершён (`249/249` тестов PASS)
+- **T-020:** Расширен `bone_mapping.json` до `v3.1.0` (канонические цепочки конечностей, хвоста, крыльев, `poseDrivenJcmRules`, физические группы) и обновлены `BoneMappingModels.cs` / `BoneMappingService.cs`.
+- **T-021:** Реализованы `Models/AnimationSolverModels.cs` и ядро `Services/AnimationSolverService.cs` — калибровка длин морфированных костей, интерполяция `Slerp`/`Squad` + easing, волна `spineChain`, Multi-Limb Analytical IK для `0/2/4/8` конечностей.
+- **T-022:** Добавлены процедурная анатомия (`tail_wave`, защита пола для Наги, `wing_flap`), авто-триггеры `poseDrivenJcmRules`, пружинная физика (`breathing`, Spring-Damper + Chain Delay, `jewelry_pendulums`), жёсткие сокеты пропсов (`SolveRigidSockets`) и адаптация треков под 5 станций (`ConvertTrackForStation`).
+- **T-023 – T-024:** Реализованы команды `capture_scene_pose_hierarchy` и `apply_baked_animation` во всех 5 живых мостах (`Scripts/daz_live_exec.dsa` строго ES5 с `beginUndo`/`acceptUndo`, `Scripts/blender_live_addon.py` со Slotted Actions, `Scripts/max_live_listener.py`, `Scripts/ue5_live_bridge.py`, `Scripts/UnityLiveBridge.cs`) и единые методы оркестрации в `LiveBridgeService.cs`.
+- **T-025 – T-026:** Подключён инструмент `solve_bio_transition` в `AiCopilotViewModel.cs` и `ContextLoaderService.cs` (`20` документов / `16` скиллов), обновлён контракт в `Docs/skills/*`, добавлен регрессионный набор xUnit-тестов (`AnimationSolverServiceTests`, `LiveBridgeAnimationContractTests`, `249/249` PASS, `0` предупреждений в `pwsh tools/verify.ps1`).
+
+## Этап `DAZ + Blender Pipeline` (`T-001`–`T-019b` + `T-009`) — Завершён (`200/200` тестов PASS)
+- **T-001, T-005, T-010, T-011:** Обратимый маппинг `hip ↔ pelvis` для 9 профилей `bone_mapping.json` + очистка `.001+` в `blender_worker.py`, безопасный SHA256-синк `Scripts/` с `.bak`, быстрый индекс библиотек DAZ (`DazLibraryIndexService`), настраиваемый лимит шагов ИИ-агента и защита от зацикливания.
+- **T-002 – T-004, T-006:** Геометрическая QA-валидация (`validate_scene_qa`) и 4-ракурсные рендеры (`render_qa_views` / `capture_qa_views` + коллаж 2×2 для VLM), детерминированные JSON-рецепты (`PipelineRecipeService`), запуск Blender `--background` (headless).
+- **T-007, T-008, T-012 – T-019b, T-009:** 2-костный IK ног для `pose_to_pose`, кросс-поколенческая и послойная подгонка одежды (`fit_clothing_layers` + `rigid_bone_attach` + `wardrobe_action`), параметрическое моделирование `blender_ops_modeling.py`, условный морфинг (`morph_by_condition`), точечная замена PBR/Iray материалов и карт (`material_texture_swap` в Blender и `daz_material_swap` в DAZ), 30 FPS анимация и `semantic_pose_in_scene`, конвертация `Genesis 1–9 ↔ Genesis 1–9`, гибридная сборка существ (`blender_ops_hybrid.py` + `HybridCreatureSpecService`), а также локальная генерация PBR-текстур (`GenerativeTextureService`).
+
+## Следующий этап (`T-101`–`T-108`) — Выравнивание возможностей всех 6 станций
+- Очередь задач переведена на этап выравнивания мостов и QA (`DAZ`, `Blender`, `3ds Max`, `UE5`, `Unity`, `inZOI ModKit`): см. `handoff/STATE.json`, `handoff/ROADMAP.md` и `PROMT.md`.

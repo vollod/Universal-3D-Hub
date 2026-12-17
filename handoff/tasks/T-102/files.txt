@@ -1,0 +1,3 @@
+# Контекст для шага T-102 (удерживаем 15–30k токенов)
+Scripts/max_live_listener.py:1-50
+Scripts/max_live_listener.py:240-495

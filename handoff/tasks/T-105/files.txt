@@ -1,0 +1,4 @@
+# Контекст для шага T-105 (удерживаем 15–30k токенов)
+Universal3DHub/Universal3DHub/Models/StationCapabilities.cs:1-200
+Universal3DHub/Universal3DHub/Services/LiveBridgeService.cs:120-170
+Universal3DHub/Universal3DHub/Services/LiveBridgeService.cs:935-1465

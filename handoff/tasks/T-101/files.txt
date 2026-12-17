@@ -1,0 +1,5 @@
+# Контекст для шага T-101 (удерживаем 15–30k токенов)
+Scripts/daz_live_exec.dsa:1-360
+Scripts/daz_live_exec.dsa:970-1100
+Scripts/daz_live_exec.dsa:1840-2000
+Scripts/daz_bridge.dsa:240-375

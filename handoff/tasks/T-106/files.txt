@@ -1,0 +1,3 @@
+# Контекст для шага T-106 (удерживаем 15–30k токенов)
+Docs/modkit_rules.md:1-65
+Universal3DHub/Universal3DHub/Services/Nodes/ModKitAdapter.cs:1-715
