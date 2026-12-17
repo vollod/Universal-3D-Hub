@@ -701,4 +701,394 @@ public sealed class AnimationSolverServiceTests
         var backProp = roundTripBlender.Frames[3].Props["Shield_Prop"].WorldPosition.ToVector3();
         Assert.True(Vector3.Distance(origProp, backProp) < 0.05f);
     }
+
+    [Fact]
+    public void SolveTransition_CentaurSixLimbAndPoleVector_EnforcesFloorAndBendDirection()
+    {
+        var doc = LoadMappingDoc();
+        var solver = new AnimationSolverService();
+
+        // 1. Direct Pole Vector direction verification (+Y vs -Y)
+        var upperLen = 40f;
+        var lowerLen = 40f;
+        var ikMinusY = AnimationSolverService.SolveTwoBoneAnalyticalIK(
+            new Vector3(0f, 0f, 80f),
+            new Vector3(0f, -5f, 40f),
+            new Vector3(0f, 0f, 0f),
+            new Vector3(0f, 0f, 15f),
+            upperLen,
+            lowerLen,
+            -Vector3.UnitY);
+        var ikPlusY = AnimationSolverService.SolveTwoBoneAnalyticalIK(
+            new Vector3(0f, 0f, 80f),
+            new Vector3(0f, 5f, 40f),
+            new Vector3(0f, 0f, 0f),
+            new Vector3(0f, 0f, 15f),
+            upperLen,
+            lowerLen,
+            Vector3.UnitY);
+
+        Assert.True(ikMinusY.SolvedMidWorldPos.Y < -5f);
+        Assert.True(ikPlusY.SolvedMidWorldPos.Y > 5f);
+
+        // 2. Full SolveTransition for 4-limb Centaur locking all 4 hooves on floor
+        var centaurHierarchy = new ScenePoseHierarchy
+        {
+            ActiveStation = NodeType.Blender,
+            SkeletonType = SkeletonType.InzoiBase,
+            Archetype = "centaur",
+            Bones =
+            [
+                MakeBone("pelvis", null, new Vector3(0f, 0f, 85f)),
+                MakeBone("spine_05", "pelvis", new Vector3(0f, -35f, 115f)),
+                MakeBone("thigh_l", "pelvis", new Vector3(14f, 65f, 80f)),
+                MakeBone("calf_l", "thigh_l", new Vector3(14f, 65f, 40f)),
+                MakeBone("foot_l", "calf_l", new Vector3(14f, 65f, 0f)),
+                MakeBone("thigh_r", "pelvis", new Vector3(-14f, 65f, 80f)),
+                MakeBone("calf_r", "thigh_r", new Vector3(-14f, 65f, 40f)),
+                MakeBone("foot_r", "calf_r", new Vector3(-14f, 65f, 0f)),
+                MakeBone("front_thigh_l", "pelvis", new Vector3(16f, 25f, 80f)),
+                MakeBone("front_calf_l", "front_thigh_l", new Vector3(16f, 25f, 40f)),
+                MakeBone("front_foot_l", "front_calf_l", new Vector3(16f, 25f, 0f)),
+                MakeBone("front_thigh_r", "pelvis", new Vector3(-16f, 25f, 80f)),
+                MakeBone("front_calf_r", "front_thigh_r", new Vector3(-16f, 25f, 40f)),
+                MakeBone("front_foot_r", "front_calf_r", new Vector3(-16f, 25f, 0f))
+            ],
+            KeyframePoses =
+            [
+                new SceneKeyframePose { Frame = 0 },
+                new SceneKeyframePose
+                {
+                    Frame = 8,
+                    Bones = new Dictionary<string, SceneBoneTransform>(StringComparer.OrdinalIgnoreCase)
+                    {
+                        ["pelvis"] = new() { LocalPosition = SolverVec3.FromVector3(new Vector3(0f, 0f, 68f)) }
+                    }
+                }
+            ]
+        };
+
+        var centaurReq = new BioTransitionRequest
+        {
+            Archetype = "centaur",
+            Fps = 30,
+            StartFrame = 0,
+            EndFrame = 8,
+            SpineFollowThrough = new() { Enabled = false },
+            IkLimbs = new IkLimbsSettings
+            {
+                FloorLevel = 0.0,
+                LockedEffectors = ["front_left", "front_right", "back_left", "back_right"]
+            }
+        };
+
+        var centaurTrack = solver.SolveTransition(centaurReq, centaurHierarchy, null, doc);
+        Assert.Equal(9, centaurTrack.Frames.Count);
+        foreach (var f in centaurTrack.Frames)
+        {
+            Assert.True(f.Bones["front_foot_l"].WorldPosition.Z >= -0.05f);
+            Assert.True(f.Bones["foot_r"].WorldPosition.Z >= -0.05f);
+        }
+
+        // 3. Full SolveTransition for 6-limb custom creature via CustomLimbs + EffectorTargets
+        var sixLimbBones = new List<SceneBoneNode> { MakeBone("pelvis", null, new Vector3(0f, 0f, 45f)) };
+        var customLimbs = new Dictionary<string, IkLimbChainSpec>(StringComparer.OrdinalIgnoreCase);
+        var customTargets = new Dictionary<string, SolverVec3>(StringComparer.OrdinalIgnoreCase);
+
+        for (var idx = 0; idx < 6; idx++)
+        {
+            var sideSign = idx % 2 == 0 ? 1f : -1f;
+            var yPos = (idx / 2 - 1) * 20f;
+            var root = $"limb{idx}_root";
+            var mid = $"limb{idx}_mid";
+            var eff = $"limb{idx}_eff";
+
+            sixLimbBones.Add(MakeBone(root, "pelvis", new Vector3(sideSign * 15f, yPos, 45f)));
+            sixLimbBones.Add(MakeBone(mid, root, new Vector3(sideSign * 30f, yPos, 45f)));
+            sixLimbBones.Add(MakeBone(eff, mid, new Vector3(sideSign * 35f, yPos, 0f)));
+
+            var limbKey = $"limb_{idx}";
+            customLimbs[limbKey] = new IkLimbChainSpec { Root = root, Mid = mid, Effector = eff, PoleAxisHint = "+Z" };
+            customTargets[limbKey] = new SolverVec3(sideSign * 32f, yPos, idx == 0 ? -12f : 5f);
+        }
+
+        var sixHierarchy = new ScenePoseHierarchy { ActiveStation = NodeType.Blender, Archetype = "insectoid", Bones = sixLimbBones };
+        var sixReq = new BioTransitionRequest
+        {
+            Archetype = "insectoid",
+            StartFrame = 0,
+            EndFrame = 4,
+            IkLimbs = new IkLimbsSettings
+            {
+                FloorLevel = 0.0,
+                CustomLimbs = customLimbs,
+                EffectorTargets = customTargets
+            }
+        };
+
+        var sixTrack = solver.SolveTransition(sixReq, sixHierarchy, null, doc);
+        Assert.Equal(5, sixTrack.Frames.Count);
+        for (var idx = 0; idx < 6; idx++)
+        {
+            var effPos = sixTrack.Frames[4].Bones[$"limb{idx}_eff"].WorldPosition.ToVector3();
+            Assert.True(float.IsFinite(effPos.X) && float.IsFinite(effPos.Y) && float.IsFinite(effPos.Z));
+            Assert.True(effPos.Z >= -0.05f); // Even -12 target gets clamped above floor
+        }
+    }
+
+    [Fact]
+    public void SolveTransition_CombinedWingedNagaAndSanitizedExtremeInputs_ProducesValidJsonWithoutNan()
+    {
+        var doc = LoadMappingDoc();
+        var solver = new AnimationSolverService();
+
+        var sanitizedVec = new SolverVec3(float.NaN, float.PositiveInfinity, -10f);
+        Assert.Equal(0f, sanitizedVec.X);
+        Assert.Equal(0f, sanitizedVec.Y);
+        Assert.Equal(-10f, sanitizedVec.Z);
+
+        var zeroQuat = new SolverQuat(0f, 0f, 0f, 0f);
+        Assert.Equal(1f, zeroQuat.W);
+
+        var creature = new ScenePoseHierarchy
+        {
+            ActiveStation = NodeType.Blender,
+            SkeletonType = SkeletonType.InzoiBase,
+            Archetype = "naga",
+            Bones =
+            [
+                new SceneBoneNode
+                {
+                    Name = "pelvis",
+                    ParentName = null,
+                    WorldPosition = new SolverVec3(0f, 0f, 18f),
+                    Scale = SolverVec3.One,
+                    CalibratedLengthCm = 20f
+                },
+                MakeBone("spine_05", "pelvis", new Vector3(0f, 0f, 55f)),
+                MakeBone("wing_l_1", "spine_05", new Vector3(15f, 5f, 58f)),
+                MakeBone("wing_l_2", "wing_l_1", new Vector3(45f, 10f, 65f)),
+                MakeBone("wing_r_1", "spine_05", new Vector3(-15f, 5f, 58f)),
+                MakeBone("wing_r_2", "wing_r_1", new Vector3(-45f, 10f, 65f)),
+                MakeBone("tail_01", "pelvis", new Vector3(0f, 20f, 5f)),
+                MakeBone("tail_02", "tail_01", new Vector3(0f, 45f, 0f)),
+                MakeBone("tail_03", "tail_02", new Vector3(0f, 70f, -3f))
+            ]
+        };
+
+        var request = new BioTransitionRequest
+        {
+            Archetype = "naga",
+            Fps = 0, // Must clamp safely to 30
+            StartFrame = 10,
+            EndFrame = 5, // Inverted span must clamp safely without throwing
+            CalibrateMorphedBoneLengths = false,
+            ProceduralAnatomy = new ProceduralAnatomySettings
+            {
+                TailWave = new() { Enabled = true, FrequencyHz = 1.5, AmplitudeDeg = 20.0, KeepAboveFloor = true },
+                WingFlap = new() { Enabled = true, FrequencyHz = 1.5, AmplitudeDeg = 30.0, FeatherPhaseDelay = 0.1 }
+            }
+        };
+
+        var track = solver.SolveTransition(request, creature, null, doc);
+        Assert.Equal(30, track.Fps);
+        Assert.Single(track.Frames);
+        Assert.Equal(20f, track.CalibratedBoneLengthsCm["pelvis"]);
+        Assert.True(track.Frames[0].Bones["tail_03"].WorldPosition.Z >= -0.001f);
+
+        var json = JsonSerializer.Serialize(track);
+        Assert.DoesNotContain("NaN", json, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("Infinity", json, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
+    public void SolveTransition_RigidSocket_WithoutInitialOffset_SnapsDirectlyToAttachBone()
+    {
+        var doc = LoadMappingDoc();
+        var solver = new AnimationSolverService();
+        var hierarchy = BuildMorphedHumanoidHierarchy();
+        var handRestPos = new Vector3(-28f, -5f, 95f);
+        hierarchy.Bones.Add(MakeBone("hand_r", "spine_05", handRestPos));
+        hierarchy.PropNodes.Add(new ScenePropNode
+        {
+            Name = "Orb_Right",
+            WorldPosition = SolverVec3.FromVector3(new Vector3(12f, 40f, 150f)),
+            WorldRotation = SolverQuat.FromQuaternion(Quaternion.CreateFromYawPitchRoll(0.9f, -0.4f, 0.3f))
+        });
+
+        hierarchy.KeyframePoses.Add(new SceneKeyframePose
+        {
+            Frame = 10,
+            Bones = new Dictionary<string, SceneBoneTransform>(StringComparer.OrdinalIgnoreCase)
+            {
+                ["pelvis"] = new() { LocalPosition = SolverVec3.FromVector3(new Vector3(20f, 10f, 90f)) },
+                ["hand_r"] = new() { LocalRotation = SolverQuat.FromQuaternion(Quaternion.CreateFromAxisAngle(Vector3.UnitZ, 1.1f)) }
+            }
+        });
+
+        var request = new BioTransitionRequest
+        {
+            Fps = 30,
+            StartFrame = 0,
+            EndFrame = 10,
+            SpineFollowThrough = new() { Enabled = false },
+            IkLimbs = new() { LockedEffectors = [] },
+            ProceduralPhysics = new()
+            {
+                Breathing = new() { Enabled = false },
+                Pectorals = new() { Enabled = false },
+                Hair = new() { Enabled = false },
+                Clothing = new() { Enabled = false },
+                JewelryPendulums = new() { Enabled = false }
+            },
+            RigidSockets =
+            [
+                new RigidSocketSpec { PropNode = "Orb_Right", AttachBone = "hand_r", MaintainInitialOffset = false }
+            ]
+        };
+
+        var track = solver.SolveTransition(request, hierarchy, null, doc);
+        foreach (var frame in track.Frames)
+        {
+            var handPos = frame.Bones["hand_r"].WorldPosition.ToVector3();
+            var propPos = frame.Props["Orb_Right"].WorldPosition.ToVector3();
+            Assert.True(Vector3.Distance(handPos, propPos) < 0.01f);
+
+            var handRot = frame.Bones["hand_r"].WorldRotation.ToQuaternion();
+            var propRot = frame.Props["Orb_Right"].WorldRotation.ToQuaternion();
+            Assert.InRange(MathF.Abs(Quaternion.Dot(handRot, propRot)), 0.999f, 1.001f);
+        }
+    }
+
+    [Fact]
+    public void SolveTransition_AutoJcmMorphs_TriggersAcrossMultipleJointsAndScalesWithStrengthMultiplier()
+    {
+        var doc = LoadMappingDoc();
+        var solver = new AnimationSolverService();
+
+        var hierarchy = new ScenePoseHierarchy
+        {
+            ActiveStation = NodeType.Blender,
+            SkeletonType = SkeletonType.Genesis8Female,
+            Archetype = "humanoid",
+            Bones =
+            [
+                MakeBone("hip", null, new Vector3(0f, 0f, 95f)),
+                MakeBone("abdomenLower", "hip", new Vector3(0f, 0f, 108f)),
+                MakeBone("chestLower", "abdomenLower", new Vector3(0f, 0f, 125f)),
+                MakeBone("lThighBend", "hip", new Vector3(10f, 0f, 90f)),
+                MakeBone("lShin", "lThighBend", new Vector3(10f, 0f, 45f)),
+                MakeBone("lFoot", "lShin", new Vector3(10f, 0f, 0f)),
+                MakeBone("lForearmBend", "chestLower", new Vector3(32f, 0f, 130f))
+            ],
+            KeyframePoses =
+            [
+                new SceneKeyframePose { Frame = 0 },
+                new SceneKeyframePose
+                {
+                    Frame = 10,
+                    Bones = new Dictionary<string, SceneBoneTransform>(StringComparer.OrdinalIgnoreCase)
+                    {
+                        ["lThighBend"] = new() { LocalRotation = SolverQuat.FromQuaternion(Quaternion.CreateFromAxisAngle(Vector3.UnitX, 110f * (MathF.PI / 180f))) },
+                        ["lShin"] = new() { LocalRotation = SolverQuat.FromQuaternion(Quaternion.CreateFromAxisAngle(Vector3.UnitX, 145f * (MathF.PI / 180f))) },
+                        ["lForearmBend"] = new() { LocalRotation = SolverQuat.FromQuaternion(Quaternion.CreateFromAxisAngle(Vector3.UnitY, 85f * (MathF.PI / 180f))) }
+                    }
+                }
+            ],
+            MorphTargets =
+            [
+                new SceneMorphTarget { MeshName = "Genesis8Female", MorphName = "pJCMThighFwd_115_L", IsClothingMesh = false },
+                new SceneMorphTarget { MeshName = "Genesis8Female", MorphName = "pJCMShinBend_155_L", IsClothingMesh = false },
+                new SceneMorphTarget { MeshName = "Genesis8Female", MorphName = "pJCMForeArmFwd_135_L", IsClothingMesh = false },
+                new SceneMorphTarget { MeshName = "Coat_Mesh", MorphName = "Coat_ElbowFold_L", IsClothingMesh = true }
+            ]
+        };
+
+        var reqFull = new BioTransitionRequest
+        {
+            Fps = 30,
+            StartFrame = 0,
+            EndFrame = 10,
+            SpineFollowThrough = new() { Enabled = false },
+            IkLimbs = new() { LockedEffectors = [] },
+            ProceduralPhysics = new() { Breathing = new() { Enabled = false } },
+            AutoJcmMorphs = new() { Enabled = true, IncludeClothingMeshes = true, StrengthMultiplier = 1.0 }
+        };
+        var reqHalfNoCloth = new BioTransitionRequest
+        {
+            Fps = 30,
+            StartFrame = 0,
+            EndFrame = 10,
+            SpineFollowThrough = new() { Enabled = false },
+            IkLimbs = new() { LockedEffectors = [] },
+            ProceduralPhysics = new() { Breathing = new() { Enabled = false } },
+            AutoJcmMorphs = new() { Enabled = true, IncludeClothingMeshes = false, StrengthMultiplier = 0.5 }
+        };
+
+        var trackFull = solver.SolveTransition(reqFull, hierarchy, null, doc);
+        var trackHalf = solver.SolveTransition(reqHalfNoCloth, hierarchy, null, doc);
+
+        var lastFull = trackFull.Frames[^1].Morphs;
+        var lastHalf = trackHalf.Frames[^1].Morphs;
+
+        Assert.True(lastFull["pJCMThighFwd_115_L"] > 0.9f);
+        Assert.True(lastFull["pJCMShinBend_155_L"] > 0.9f);
+        Assert.True(lastFull["pJCMForeArmFwd_135_L"] > 0.55f);
+        Assert.True(lastFull["Coat_ElbowFold_L"] > 0.55f);
+
+        Assert.InRange(lastHalf["pJCMThighFwd_115_L"], lastFull["pJCMThighFwd_115_L"] * 0.48f, lastFull["pJCMThighFwd_115_L"] * 0.52f);
+        Assert.False(lastHalf.ContainsKey("Coat_ElbowFold_L"));
+    }
+
+    [Fact]
+    public void SolveTransition_HairChainDelay_PropagatesWaveAlongChainWithoutInstability()
+    {
+        var doc = LoadMappingDoc();
+        var solver = new AnimationSolverService();
+        var hierarchy = BuildMorphedHumanoidHierarchy();
+        hierarchy.Bones.Add(MakeBone("hair_01", "head", new Vector3(0f, 8f, 145f)));
+        hierarchy.Bones.Add(MakeBone("hair_02", "hair_01", new Vector3(0f, 11f, 132f)));
+        hierarchy.Bones.Add(MakeBone("hair_03", "hair_02", new Vector3(0f, 14f, 118f)));
+
+        hierarchy.KeyframePoses.Add(new SceneKeyframePose
+        {
+            Frame = 6,
+            Bones = new Dictionary<string, SceneBoneTransform>(StringComparer.OrdinalIgnoreCase)
+            {
+                ["pelvis"] = new() { LocalPosition = SolverVec3.FromVector3(new Vector3(0f, 0f, 115f)) }
+            }
+        });
+        hierarchy.KeyframePoses.Add(new SceneKeyframePose
+        {
+            Frame = 18,
+            Bones = new Dictionary<string, SceneBoneTransform>(StringComparer.OrdinalIgnoreCase)
+            {
+                ["pelvis"] = new() { LocalPosition = SolverVec3.FromVector3(new Vector3(0f, 0f, 80f)) }
+            }
+        });
+
+        var request = new BioTransitionRequest
+        {
+            Fps = 30,
+            StartFrame = 0,
+            EndFrame = 18,
+            IkLimbs = new() { LockedEffectors = [] },
+            ProceduralPhysics = new ProceduralPhysicsSettings
+            {
+                Breathing = new() { Enabled = false },
+                Hair = new() { Enabled = true, Stiffness = 95.0, Damping = 6.5, ChainDelay = 0.12 }
+            }
+        };
+
+        var track = solver.SolveTransition(request, hierarchy, null, doc);
+        Assert.Contains(track.Frames, f => MathF.Abs(f.Bones["hair_01"].RotationEulerDeg.X) > 0.1f);
+        Assert.Contains(track.Frames, f => MathF.Abs(f.Bones["hair_03"].RotationEulerDeg.X) > 0.05f);
+
+        // Chain delay dampens tip amplitude relative to root during impulse
+        var maxRootDeg = track.Frames.Max(f => MathF.Abs(f.Bones["hair_01"].RotationEulerDeg.X));
+        var maxTipDeg = track.Frames.Max(f => MathF.Abs(f.Bones["hair_03"].RotationEulerDeg.X));
+        Assert.True(maxRootDeg >= maxTipDeg);
+        Assert.True(maxRootDeg < 45f);
+    }
 }
+

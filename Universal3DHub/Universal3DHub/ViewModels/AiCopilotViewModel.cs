@@ -1,4 +1,5 @@
 using System.Collections.ObjectModel;
+using System.Globalization;
 using System.IO;
 using System.Text.Json;
 using System.Text.RegularExpressions;
@@ -22,12 +23,19 @@ public sealed partial class AiCopilotViewModel : ObservableObject
     private readonly LiveBridgeService _liveBridge;
     private readonly TexturePipelineService _texturePipeline;
     private readonly GenerativeTextureService _generativeTexture;
+    private readonly BoneMappingService _boneMappingService;
+    private readonly AnimationSolverService _animationSolver;
     private readonly ModKitAdapter _modKitAdapter;
     private readonly UnrealAdapter _unrealAdapter;
     private readonly UnityAdapter _unityAdapter;
     private readonly Action<string> _appendMainLog;
     private readonly Action<string> _reportCliError;
     private readonly Action? _yieldFocusTo3D;
+
+    private static readonly JsonSerializerOptions BioSolverJsonOptions = new()
+    {
+        PropertyNameCaseInsensitive = true
+    };
 
     private CopilotContext _selectedContext = CopilotContext.DAZ;
     private CopilotContext _transitionTargetContext = CopilotContext.Blender;
@@ -47,6 +55,8 @@ public sealed partial class AiCopilotViewModel : ObservableObject
     private bool _unrealOnline;
     private bool _unityOnline;
     private string _lastCopilotError = string.Empty;
+    private string _floatingAgentStepStatus = "Готов • DAZ";
+    private string _latestAgentOutputText = string.Empty;
     private readonly List<AgentHandoffNote> _sessionHandoffs = [];
     private CancellationTokenSource? _chatCts;
 
@@ -74,6 +84,8 @@ public sealed partial class AiCopilotViewModel : ObservableObject
         _liveBridge = new LiveBridgeService(processRunner);
         _texturePipeline = new TexturePipelineService();
         _generativeTexture = generativeTextureService ?? new GenerativeTextureService();
+        _boneMappingService = new BoneMappingService();
+        _animationSolver = new AnimationSolverService(_boneMappingService);
         _modKitAdapter = new ModKitAdapter();
         _unrealAdapter = new UnrealAdapter(_texturePipeline, _liveBridge);
         _unityAdapter = new UnityAdapter(_texturePipeline, _liveBridge);
@@ -105,6 +117,8 @@ public sealed partial class AiCopilotViewModel : ObservableObject
             Messages.Clear();
             _latestSceneSnapshotJson = null;
             _sessionHandoffs.Clear();
+            LatestAgentOutputText = string.Empty;
+            FloatingAgentStepStatus = $"Готов • {ActiveStationShortName}";
             SaveCopilotHistorySafe();
         }, () => Messages.Count > 0 && !IsSending);
         UnloadVramCommand = new AsyncRelayCommand(UnloadVramAsync, () => !IsSending);
@@ -130,6 +144,9 @@ public sealed partial class AiCopilotViewModel : ObservableObject
                 ]
             });
         }
+
+        _latestAgentOutputText = Messages.LastOrDefault(m => !m.IsUser)?.RawText ?? string.Empty;
+        _floatingAgentStepStatus = $"Готов • {ActiveStationShortName}";
     }
 
     public ObservableCollection<CopilotChatMessage> Messages { get; } = [];
@@ -247,6 +264,26 @@ public sealed partial class AiCopilotViewModel : ObservableObject
         private set => SetProperty(ref _docsStatusText, value);
     }
 
+    public string FloatingAgentStepStatus
+    {
+        get => _floatingAgentStepStatus;
+        private set => SetProperty(ref _floatingAgentStepStatus, value);
+    }
+
+    public string LatestAgentOutputText
+    {
+        get => _latestAgentOutputText;
+        private set
+        {
+            if (SetProperty(ref _latestAgentOutputText, value))
+            {
+                OnPropertyChanged(nameof(HasLatestAgentOutput));
+            }
+        }
+    }
+
+    public bool HasLatestAgentOutput => !string.IsNullOrWhiteSpace(_latestAgentOutputText);
+
     public string BridgeStatusSummary
     {
         get => _bridgeStatusSummary;
@@ -357,6 +394,10 @@ public sealed partial class AiCopilotViewModel : ObservableObject
         OnPropertyChanged(nameof(ActiveAgentStatusText));
 
         TransitionTargetContext = SuggestNextStation(nextStation);
+        if (!IsSending)
+        {
+            FloatingAgentStepStatus = $"Готов • {ActiveStationShortName}";
+        }
         RelayCommand.RaiseCanExecuteChanged();
         _appendMainLog($"[Hub] Отключён Агент {GetShortStationName(previous)} -> Активирован Агент {GetShortStationName(nextStation)}.");
     }
@@ -843,6 +884,9 @@ public sealed partial class AiCopilotViewModel : ObservableObject
         try
         {
             var settings = _getSettings();
+            var stationShort = GetShortStationName(activeStation);
+            FloatingAgentStepStatus = $"Запрос • {stationShort}";
+
             if (!IsAgentLoopEnabled)
             {
                 var systemPrompt = _contextLoader.BuildCopilotSystemPrompt(
@@ -862,6 +906,7 @@ public sealed partial class AiCopilotViewModel : ObservableObject
                     Segments = [new CopilotSegment { Text = "Генерация ответа..." }]
                 };
                 Messages.Add(streamMsg);
+                FloatingAgentStepStatus = $"Генерация • {stationShort}";
 
                 var lastUiUpdate = DateTime.UtcNow;
                 var rawReply = await _localAiService.StreamCopilotChatAsync(
@@ -875,10 +920,11 @@ public sealed partial class AiCopilotViewModel : ObservableObject
                         lastUiUpdate = now;
                         var preview = LocalAiService.StripThinkBlocks(accumulated);
                         if (string.IsNullOrWhiteSpace(preview)) preview = "Модель размышляет...";
-                        Application.Current?.Dispatcher.InvokeAsync(() =>
+                        RunOnUiThread(() =>
                         {
                             streamMsg.RawText = preview;
                             streamMsg.Segments = [new CopilotSegment { Text = preview }];
+                            LatestAgentOutputText = preview;
                         });
                     },
                     _chatCts.Token,
@@ -888,6 +934,8 @@ public sealed partial class AiCopilotViewModel : ObservableObject
                 var reply = LocalAiService.StripThinkBlocks(rawReply);
                 streamMsg.RawText = reply;
                 streamMsg.Segments = ParseMessageSegments(reply, activeStation);
+                LatestAgentOutputText = reply;
+                FloatingAgentStepStatus = $"Готово • {stationShort}";
                 LastCopilotError = string.Empty;
                 SaveCopilotHistorySafe();
                 return;
@@ -899,6 +947,7 @@ public sealed partial class AiCopilotViewModel : ObservableObject
         catch (OperationCanceledException)
         {
             _appendMainLog("[Copilot] Генерация остановлена пользователем.");
+            FloatingAgentStepStatus = $"Остановлено • {GetShortStationName(SelectedContext)}";
             AddSystemNote("Генерация ответа остановлена пользователем.", SelectedContext);
             SaveCopilotHistorySafe();
         }
@@ -908,6 +957,7 @@ public sealed partial class AiCopilotViewModel : ObservableObject
             LastCopilotError = ex.ToString();
             _reportCliError(errMsg);
             _appendMainLog($"[Copilot ERR] {errMsg}");
+            FloatingAgentStepStatus = $"Ошибка • {GetShortStationName(SelectedContext)}";
             AddSystemNote(errMsg, SelectedContext);
         }
         finally
@@ -939,9 +989,14 @@ public sealed partial class AiCopilotViewModel : ObservableObject
         string? lastToolSignature = null;
         var consecutiveToolCount = 0;
 
+        var stationLabel = GetShortStationName(station);
+        var lastCompletedStep = 0;
+
         for (var step = 1; step <= maxIterations; step++)
         {
             ct.ThrowIfCancellationRequested();
+            lastCompletedStep = step;
+            FloatingAgentStepStatus = $"Шаг {step}/{maxIterations} • {stationLabel} (анализ...)";
 
             var systemPrompt = _contextLoader.BuildCopilotSystemPrompt(
                 station,
@@ -960,6 +1015,10 @@ public sealed partial class AiCopilotViewModel : ObservableObject
                 Segments = [new CopilotSegment { Text = $"[Шаг {step}/{maxIterations}] Анализ и подготовка..." }]
             };
             Messages.Add(assistantMsg);
+            if (string.IsNullOrWhiteSpace(LatestAgentOutputText))
+            {
+                LatestAgentOutputText = assistantMsg.RawText;
+            }
 
             var lastUiUpdate = DateTime.UtcNow;
             var rawReply = await _localAiService.StreamCopilotChatAsync(
@@ -971,12 +1030,20 @@ public sealed partial class AiCopilotViewModel : ObservableObject
                     var now = DateTime.UtcNow;
                     if ((now - lastUiUpdate).TotalMilliseconds < 75) return;
                     lastUiUpdate = now;
-                    var preview = LocalAiService.StripThinkBlocks(accumulated);
-                    if (string.IsNullOrWhiteSpace(preview)) preview = $"[Шаг {step}/{maxIterations}] Модель размышляет...";
-                    Application.Current?.Dispatcher.InvokeAsync(() =>
+                    var stripped = LocalAiService.StripThinkBlocks(accumulated);
+                    var hasContent = !string.IsNullOrWhiteSpace(stripped);
+                    var preview = hasContent ? stripped : $"[Шаг {step}/{maxIterations}] Модель размышляет...";
+                    RunOnUiThread(() =>
                     {
                         assistantMsg.RawText = preview;
                         assistantMsg.Segments = [new CopilotSegment { Text = preview }];
+                        FloatingAgentStepStatus = hasContent
+                            ? $"Шаг {step}/{maxIterations} • {stationLabel} (ответ ИИ...)"
+                            : $"Шаг {step}/{maxIterations} • {stationLabel} (размышляет...)";
+                        if (hasContent)
+                        {
+                            LatestAgentOutputText = stripped;
+                        }
                     });
                 },
                 ct,
@@ -1011,6 +1078,10 @@ public sealed partial class AiCopilotViewModel : ObservableObject
             assistantMsg.Segments = segments;
             conversation.Add(assistantMsg);
             LastCopilotError = string.Empty;
+            if (!string.IsNullOrWhiteSpace(reply))
+            {
+                LatestAgentOutputText = reply;
+            }
 
             if (toolReq is not null)
             {
@@ -1020,11 +1091,11 @@ public sealed partial class AiCopilotViewModel : ObservableObject
 
                 if (loopCheck.IsDuplicateLoop)
                 {
-                    var stationLabel = GetShortStationName(station);
                     if (loopCheck.ShouldBreakLoop)
                     {
+                        FloatingAgentStepStatus = $"Остановлено • {stationLabel} ({step}/{maxIterations})";
                         AddSystemNote($"[Агент {stationLabel} {step}/{maxIterations}] Цикл остановлен: повторный вызов '{toolReq.Tool}' с теми же параметрами.", station);
-                        break;
+                        return;
                     }
 
                     AddSystemNote($"[Агент {stationLabel} {step}/{maxIterations}] Предотвращён повтор вызова '{toolReq.Tool}'.", station);
@@ -1040,7 +1111,13 @@ public sealed partial class AiCopilotViewModel : ObservableObject
                 }
 
                 _pendingAgentQaCapture = null;
+                var msgCountBeforeTool = Messages.Count;
                 var (observation, shouldStopLoop) = await ExecuteAgentToolAsync(station, toolReq, step, maxIterations, settings, assistantMsg);
+                if (Messages.Count == msgCountBeforeTool && !string.IsNullOrWhiteSpace(observation))
+                {
+                    LatestAgentOutputText = TruncateForContext(observation, 1800);
+                }
+
                 if (shouldStopLoop)
                 {
                     _pendingAgentQaCapture = null;
@@ -1084,13 +1161,18 @@ public sealed partial class AiCopilotViewModel : ObservableObject
                 break;
             }
 
+            FloatingAgentStepStatus = $"Шаг {step}/{maxIterations} • {stationLabel} → выполнение кода";
             await ExecuteCodeBlockAsync(autoBlock);
+            if (!string.IsNullOrWhiteSpace(autoBlock.ExecutionOutput))
+            {
+                LatestAgentOutputText = autoBlock.ExecutionOutput;
+            }
             if (autoBlock.ExecutionSucceeded)
             {
                 break;
             }
 
-            var fixPrompt = $"[Агент {GetShortStationName(station)} Шаг {step}/{maxIterations}] Скрипт завершился с ошибкой:\n{autoBlock.ExecutionOutput}\nИсправь код и попробуй снова.";
+            var fixPrompt = $"[Агент {stationLabel} Шаг {step}/{maxIterations}] Скрипт завершился с ошибкой:\n{autoBlock.ExecutionOutput}\nИсправь код и попробуй снова.";
             conversation.Add(new CopilotChatMessage
             {
                 Role = "user",
@@ -1099,6 +1181,10 @@ public sealed partial class AiCopilotViewModel : ObservableObject
                 Segments = [new CopilotSegment { Text = fixPrompt }]
             });
         }
+
+        FloatingAgentStepStatus = lastCompletedStep > 0
+            ? $"Готово • {GetShortStationName(SelectedContext)} (шаг {lastCompletedStep}/{maxIterations})"
+            : $"Готово • {GetShortStationName(SelectedContext)}";
     }
 
     private static string GetDefaultCopilotHistoryPath()
@@ -1177,6 +1263,7 @@ public sealed partial class AiCopilotViewModel : ObservableObject
     {
         var toolLower = req.Tool.Trim().ToLowerInvariant();
         var stationLabel = GetShortStationName(station);
+        FloatingAgentStepStatus = $"Шаг {step}/{maxSteps} • {stationLabel} → {toolLower}";
 
         if (toolLower == "inspect_scene")
         {
@@ -1644,6 +1731,11 @@ public sealed partial class AiCopilotViewModel : ObservableObject
             _reportCliError(LastCopilotError);
             AddSystemNote($"[DAZ Agent {step}/{maxSteps}] Ошибка {toolLower}: {res.Error}", CopilotContext.DAZ);
             return ($"[ОШИБКА {toolLower}]: {res.Error}\nЛог: {res.Output}", false);
+        }
+
+        if (toolLower is "solve_bio_transition" or "solve_bio")
+        {
+            return await ExecuteSolveBioTransitionToolAsync(req.RawJson, station, settings, step, maxSteps);
         }
 
         if (toolLower is "pose_to_pose_animate" or "animate_pose_to_pose" or "pose_to_pose_animation")
@@ -2358,7 +2450,7 @@ public sealed partial class AiCopilotViewModel : ObservableObject
             cc.AppliedMorphsAndShapeKeys.Add(entry);
             if (cc.AppliedMorphsAndShapeKeys.Count > 15) cc.AppliedMorphsAndShapeKeys.RemoveAt(0);
         }
-        else if (t.Contains("pose") || t.Contains("anim") || t.Contains("keyframe"))
+        else if (t.Contains("pose") || t.Contains("anim") || t.Contains("keyframe") || t.Contains("bio_transition"))
         {
             cc.AnimationAndPoseNotes.Add(entry);
             if (cc.AnimationAndPoseNotes.Count > 15) cc.AnimationAndPoseNotes.RemoveAt(0);
@@ -2421,6 +2513,18 @@ public sealed partial class AiCopilotViewModel : ObservableObject
         }
     }
 
+    private static void RunOnUiThread(Action action)
+    {
+        var dispatcher = Application.Current?.Dispatcher;
+        if (dispatcher is null || dispatcher.CheckAccess())
+        {
+            action();
+            return;
+        }
+
+        dispatcher.InvokeAsync(action);
+    }
+
     private void AddSystemNote(string text, CopilotContext context)
     {
         Messages.Add(new CopilotChatMessage
@@ -2430,6 +2534,7 @@ public sealed partial class AiCopilotViewModel : ObservableObject
             RawText = text,
             Segments = [new CopilotSegment { Text = text }]
         });
+        LatestAgentOutputText = text;
     }
 
     private static string TruncateForContext(string value, int maxChars)
@@ -2666,6 +2771,272 @@ public sealed partial class AiCopilotViewModel : ObservableObject
         return (fullMessage, false);
     }
 
+    public async Task<(string Observation, bool StopLoop)> ExecuteAgentToolJsonAsync(
+        CopilotContext station,
+        string markdownOrJson,
+        AppSettings? settingsOverride = null,
+        int step = 1,
+        int maxSteps = 1)
+    {
+        var req = TryParseAgentToolRequest(markdownOrJson)
+            ?? ParseAgentToolJson(markdownOrJson.Trim());
+        if (req is null)
+        {
+            return ("[ОШИБКА]: Не удалось распознать JSON-интент agent_tool.", false);
+        }
+
+        var settings = settingsOverride ?? _getSettings();
+        var dummyAssistant = new CopilotChatMessage
+        {
+            Role = "assistant",
+            Context = station,
+            RawText = markdownOrJson,
+            Segments = ParseMessageSegments(markdownOrJson, station)
+        };
+
+        return await ExecuteAgentToolAsync(station, req, step, maxSteps, settings, dummyAssistant);
+    }
+
+    public async Task<(string Observation, bool StopLoop)> ExecuteSolveBioTransitionToolAsync(
+        string rawJson,
+        CopilotContext station,
+        AppSettings settings,
+        int step = 1,
+        int maxSteps = 1)
+    {
+        BioTransitionRequest? request;
+        Dictionary<string, object?> rawDict;
+        try
+        {
+            rawDict = JsonSerializer.Deserialize<Dictionary<string, object?>>(rawJson) ?? [];
+            request = JsonSerializer.Deserialize<BioTransitionRequest>(rawJson, BioSolverJsonOptions);
+        }
+        catch (Exception ex)
+        {
+            return ($"[ОШИБКА solve_bio_transition]: Некорректный JSON-контракт: {ex.Message}", false);
+        }
+
+        if (request is null)
+        {
+            return ("[ОШИБКА solve_bio_transition]: Пустой JSON-запрос solve_bio_transition.", false);
+        }
+
+        var effectiveStation = station;
+        var stationOverrideRaw = TryReadJsonString(rawDict, "station");
+        if (!string.IsNullOrWhiteSpace(stationOverrideRaw)
+            && TryParseTargetContext(stationOverrideRaw, out var parsedStation))
+        {
+            effectiveStation = parsedStation;
+        }
+
+        NodeType? targetNode = effectiveStation switch
+        {
+            CopilotContext.DAZ => NodeType.DAZ,
+            CopilotContext.Blender => NodeType.Blender,
+            CopilotContext.Max3ds => NodeType.Max3ds,
+            CopilotContext.Unreal => NodeType.Unreal,
+            CopilotContext.Unity => NodeType.Unity,
+            _ => null
+        };
+
+        var stationLabel = GetShortStationName(effectiveStation);
+        if (targetNode is null)
+        {
+            return ($"[ОШИБКА solve_bio_transition]: Солвер поддерживается только на 5 активных станциях (DAZ, Blender, 3ds Max, Unreal UE5, Unity). Текущая станция: {stationLabel}. Выберите станцию или передайте эстафету через `request_hub_handoff`.", false);
+        }
+
+        var mappingPath = ResolveBoneMappingPath(settings, TryReadJsonString(rawDict, "bone_mapping_path") ?? TryReadJsonString(rawDict, "boneMappingPath"));
+        if (string.IsNullOrWhiteSpace(mappingPath) || !File.Exists(mappingPath))
+        {
+            return ("[ОШИБКА solve_bio_transition]: Файл соответствия костей `bone_mapping.json` не найден.", false);
+        }
+
+        var targetArmature = TryReadJsonString(rawDict, "target")
+            ?? TryReadJsonString(rawDict, "armature")
+            ?? TryReadJsonString(rawDict, "armature_name")
+            ?? TryReadJsonString(rawDict, "armatureName");
+        var clearRange = TryReadJsonBool(rawDict, "clear_range")
+            ?? TryReadJsonBool(rawDict, "clearRange")
+            ?? true;
+        var skeletonHint = ResolveSolveBioSkeletonHint(rawDict, effectiveStation, _getActiveManifest());
+
+        if (settings.UnloadModelBeforeHeavy3DStep)
+        {
+            _appendMainLog($"[{stationLabel} Agent {step}/{maxSteps}] Проверка выгрузки VRAM перед solve_bio_transition...");
+            await _localAiService.UnloadVramModelAsync(settings, _appendMainLog, CancellationToken.None);
+        }
+
+        var headlessCtx = targetNode.Value == NodeType.Blender
+            ? BuildBlenderHeadlessContext(settings)
+            : null;
+
+        _appendMainLog($"[{stationLabel} Agent {step}/{maxSteps}] Захват иерархии позы (capture_scene_pose_hierarchy)...");
+        var captureRes = await _liveBridge.CaptureScenePoseHierarchyAsync(
+            targetNode.Value,
+            settings,
+            skeletonHint,
+            targetArmature,
+            CancellationToken.None,
+            headlessCtx);
+
+        if (!captureRes.Ok || captureRes.Hierarchy is null)
+        {
+            var errDetail = string.IsNullOrWhiteSpace(captureRes.Error) ? "Станция не вернула иерархию сцены." : captureRes.Error;
+            LastCopilotError = $"[{stationLabel} Agent/solve_bio_transition/capture] {errDetail}";
+            _reportCliError(LastCopilotError);
+            AddSystemNote($"[{stationLabel} Agent {step}/{maxSteps}] Ошибка захвата сцены для solve_bio_transition: {errDetail}", effectiveStation);
+            return ($"[ОШИБКА solve_bio_transition / capture_scene_pose_hierarchy]: {errDetail}", false);
+        }
+
+        BakedAnimationTrack bakedTrack;
+        try
+        {
+            var mappingDoc = _boneMappingService.LoadMapping(mappingPath);
+            if (!string.IsNullOrWhiteSpace(request.Archetype)
+                && (string.IsNullOrWhiteSpace(captureRes.Hierarchy.Archetype)
+                    || string.Equals(captureRes.Hierarchy.Archetype, "humanoid", StringComparison.OrdinalIgnoreCase)))
+            {
+                captureRes.Hierarchy.Archetype = request.Archetype;
+            }
+
+            bakedTrack = _animationSolver.SolveTransition(request, captureRes.Hierarchy, targetHierarchy: null, mappingDoc);
+            if (bakedTrack.Station != targetNode.Value)
+            {
+                bakedTrack = _animationSolver.ConvertTrackForStation(bakedTrack, targetNode.Value, mappingDoc, bakedTrack.SkeletonType);
+            }
+        }
+        catch (Exception ex)
+        {
+            LastCopilotError = $"[{stationLabel} Agent/solve_bio_transition/solve] {ex.Message}";
+            _reportCliError(LastCopilotError);
+            AddSystemNote($"[{stationLabel} Agent {step}/{maxSteps}] Ошибка расчёта solve_bio_transition: {ex.Message}", effectiveStation);
+            return ($"[ОШИБКА solve_bio_transition / solver]: {ex.Message}", false);
+        }
+
+        var resolvedTargetName = !string.IsNullOrWhiteSpace(targetArmature)
+            ? targetArmature
+            : captureRes.Hierarchy.ArmatureName;
+
+        _appendMainLog($"[{stationLabel} Agent {step}/{maxSteps}] Запекание {bakedTrack.Frames.Count} кадров ({bakedTrack.SolveTimeMs.ToString("F2", CultureInfo.InvariantCulture)} мс) в сцену...");
+        var applyRes = await _liveBridge.ApplyBakedAnimationAsync(
+            targetNode.Value,
+            bakedTrack,
+            settings,
+            resolvedTargetName,
+            clearRange,
+            CancellationToken.None,
+            headlessCtx);
+
+        if (!applyRes.Ok)
+        {
+            var applyErr = string.IsNullOrWhiteSpace(applyRes.Error) ? "Станция отклонила apply_baked_animation." : applyRes.Error;
+            LastCopilotError = $"[{stationLabel} Agent/solve_bio_transition/apply] {applyErr}";
+            _reportCliError(LastCopilotError);
+            AddSystemNote($"[{stationLabel} Agent {step}/{maxSteps}] Ошибка запекания solve_bio_transition: {applyErr}", effectiveStation);
+            return ($"[ОШИБКА solve_bio_transition / apply_baked_animation]: {applyErr}", false);
+        }
+
+        var frameCount = bakedTrack.Frames.Count;
+        var boneCount = bakedTrack.Frames.SelectMany(f => f.Bones.Keys).Distinct(StringComparer.OrdinalIgnoreCase).Count();
+        var socketCount = bakedTrack.Frames.SelectMany(f => f.Props.Keys).Distinct(StringComparer.OrdinalIgnoreCase).Count();
+        var morphCount = bakedTrack.Frames.SelectMany(f => f.Morphs.Keys).Distinct(StringComparer.OrdinalIgnoreCase).Count();
+        var calibratedCount = bakedTrack.CalibratedBoneLengthsCm.Count;
+        var solveMsText = bakedTrack.SolveTimeMs.ToString("F2", CultureInfo.InvariantCulture);
+
+        var summaryLine =
+            $"Станция={stationLabel} ({bakedTrack.SkeletonType}, scale={bakedTrack.UnitScaleFromCm.ToString("0.###", CultureInfo.InvariantCulture)}, {bakedTrack.RotationFormat}) | " +
+            $"Кадров={frameCount} ({bakedTrack.StartFrame}..{bakedTrack.EndFrame} @ {bakedTrack.Fps} FPS) | " +
+            $"Костей={boneCount} (откалибровано={calibratedCount}) | " +
+            $"Сокетов={socketCount} | Морфов/JCM={morphCount} | Расчёт={solveMsText} мс";
+
+        RecordCreativeToolSuccess(effectiveStation, "solve_bio_transition", summaryLine);
+        AddSystemNote($"[{stationLabel} Agent {step}/{maxSteps}] solve_bio_transition OK: {summaryLine}", effectiveStation);
+        YieldFocusIfEnabled();
+
+        var warnLine = bakedTrack.Warnings.Count > 0
+            ? $"\nПредупреждения солвера: {string.Join("; ", bakedTrack.Warnings)}"
+            : string.Empty;
+        var bridgeLine = string.IsNullOrWhiteSpace(applyRes.Output)
+            ? string.Empty
+            : $"\nОтвет моста: {applyRes.Output}";
+
+        return ($"[РЕЗУЛЬТАТ solve_bio_transition OK]: {summaryLine}{warnLine}{bridgeLine}", false);
+    }
+
+    private static string? ResolveBoneMappingPath(AppSettings settings, string? explicitPath = null)
+    {
+        if (!string.IsNullOrWhiteSpace(explicitPath) && File.Exists(explicitPath))
+        {
+            return explicitPath;
+        }
+        if (!string.IsNullOrWhiteSpace(settings.BoneMappingFilePath) && File.Exists(settings.BoneMappingFilePath))
+        {
+            return settings.BoneMappingFilePath;
+        }
+
+        var workspaceCandidate = Path.Combine(settings.WorkspaceRoot, "bone_mapping.json");
+        if (File.Exists(workspaceCandidate))
+        {
+            return workspaceCandidate;
+        }
+
+        var baseCandidate = Path.Combine(AppContext.BaseDirectory, "bone_mapping.json");
+        if (File.Exists(baseCandidate))
+        {
+            return baseCandidate;
+        }
+
+        var dir = new DirectoryInfo(AppContext.BaseDirectory);
+        while (dir is not null)
+        {
+            var candidate = Path.Combine(dir.FullName, "bone_mapping.json");
+            if (File.Exists(candidate))
+            {
+                return candidate;
+            }
+            dir = dir.Parent;
+        }
+
+        return null;
+    }
+
+    private static SkeletonType ResolveSolveBioSkeletonHint(
+        IReadOnlyDictionary<string, object?> rawDict,
+        CopilotContext station,
+        PipelineManifest? manifest)
+    {
+        var rawSkel = TryReadJsonString(rawDict, "skeleton")
+            ?? TryReadJsonString(rawDict, "skeleton_type")
+            ?? TryReadJsonString(rawDict, "skeletonType");
+        if (!string.IsNullOrWhiteSpace(rawSkel))
+        {
+            if (Enum.TryParse<SkeletonType>(rawSkel.Trim(), ignoreCase: true, out var parsedEnum)
+                && parsedEnum != SkeletonType.None)
+            {
+                return parsedEnum;
+            }
+            if (BoneMappingService.TryParseGenesisSkeleton(rawSkel, out var parsedGenesis))
+            {
+                return parsedGenesis;
+            }
+            var low = rawSkel.Trim().ToLowerInvariant();
+            if (low.Contains("ue5") || low.Contains("unreal") || low.Contains("mannequin")) return SkeletonType.Ue5Mannequin;
+            if (low.Contains("unity") || low.Contains("humanoid")) return SkeletonType.UnityHumanoid;
+            if (low.Contains("inzoi")) return SkeletonType.InzoiBase;
+        }
+
+        if (station == CopilotContext.Unreal) return SkeletonType.Ue5Mannequin;
+        if (station == CopilotContext.Unity) return SkeletonType.UnityHumanoid;
+
+        if (manifest is not null)
+        {
+            if (manifest.CurrentSkeleton != SkeletonType.None) return manifest.CurrentSkeleton;
+            if (manifest.TargetSkeleton != SkeletonType.None) return manifest.TargetSkeleton;
+        }
+
+        return SkeletonType.Genesis8Female;
+    }
+
     public static (GenerativeTextureRequest Request, Dictionary<string, object?> RawFields) ParseGenerativeTextureRequest(
         string rawJson,
         string defaultOutputDir,
@@ -2894,19 +3265,69 @@ public sealed partial class AiCopilotViewModel : ObservableObject
     private static AgentToolRequest? TryParseAgentToolRequest(string markdown)
     {
         var match = AgentToolFenceRegex().Match(markdown);
-        if (!match.Success)
+        if (match.Success)
+        {
+            return ParseAgentToolJson(match.Groups[1].Value.Trim());
+        }
+
+        foreach (Match codeMatch in CodeFenceRegex().Matches(markdown))
+        {
+            var lang = codeMatch.Groups[1].Value.Trim();
+            if (!string.IsNullOrWhiteSpace(lang)
+                && !lang.Equals("json", StringComparison.OrdinalIgnoreCase)
+                && !lang.Equals("json5", StringComparison.OrdinalIgnoreCase))
+            {
+                continue;
+            }
+
+            var candidate = ParseAgentToolJson(codeMatch.Groups[2].Value.Trim());
+            if (candidate is not null
+                && string.Equals(candidate.Tool, "solve_bio_transition", StringComparison.OrdinalIgnoreCase))
+            {
+                return candidate;
+            }
+        }
+
+        return null;
+    }
+
+    private static AgentToolRequest? ParseAgentToolJson(string jsonText)
+    {
+        if (string.IsNullOrWhiteSpace(jsonText))
         {
             return null;
         }
 
-        var jsonText = match.Groups[1].Value.Trim();
         try
         {
             using var doc = JsonDocument.Parse(jsonText);
             var root = doc.RootElement;
-            var tool = root.TryGetProperty("tool", out var tProp) ? tProp.GetString() ?? string.Empty : string.Empty;
-            var query = root.TryGetProperty("query", out var qProp) ? qProp.GetString() ?? string.Empty : string.Empty;
-            var code = root.TryGetProperty("code", out var cProp) ? cProp.GetString() ?? string.Empty : string.Empty;
+            if (root.ValueKind != JsonValueKind.Object)
+            {
+                return null;
+            }
+
+            var tool = root.TryGetProperty("tool", out var tProp) && tProp.ValueKind == JsonValueKind.String
+                ? tProp.GetString() ?? string.Empty
+                : string.Empty;
+
+            if (string.IsNullOrWhiteSpace(tool) && root.TryGetProperty("action", out var aProp) && aProp.ValueKind == JsonValueKind.String)
+            {
+                var action = aProp.GetString()?.Trim() ?? string.Empty;
+                if (string.Equals(action, "solve_bio_transition", StringComparison.OrdinalIgnoreCase)
+                    || string.Equals(action, "solve_bio", StringComparison.OrdinalIgnoreCase))
+                {
+                    tool = "solve_bio_transition";
+                }
+            }
+
+            var query = root.TryGetProperty("query", out var qProp) && qProp.ValueKind == JsonValueKind.String
+                ? qProp.GetString() ?? string.Empty
+                : string.Empty;
+            var code = root.TryGetProperty("code", out var cProp) && cProp.ValueKind == JsonValueKind.String
+                ? cProp.GetString() ?? string.Empty
+                : string.Empty;
+
             return string.IsNullOrWhiteSpace(tool) ? null : new AgentToolRequest(tool, query, code, jsonText);
         }
         catch

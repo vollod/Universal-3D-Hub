@@ -192,6 +192,7 @@ public sealed class ContextLoaderService
                 sb.AppendLine("     * Надеть с подгонкой и компенсацией высоты каблука: ```agent_tool\n{\"tool\":\"wardrobe_action\",\"subAction\":\"equip_and_fit\",\"path\":\"...\",\"target\":\"Genesis8Female\",\"replaceSameCategory\":true,\"compensateHeelHeight\":true}\n```");
                 sb.AppendLine("6) Поза и полная покадровая анимация (30 fps, `poses`/`frames`, `clearRange`, `interpolation`=`TCB`/`Linear`/`Constant`, `keepFeetOnFloor` для `Y=0`): ```agent_tool\n{\"tool\":\"pose_to_pose_animate\",\"target\":\"Genesis8Female\",\"fps\":30,\"interpolation\":\"TCB\",\"clearRange\":true,\"keepFeetOnFloor\":true,\"poses\":[{\"frame\":0,\"bones\":{\"lForearmBend\":[0,-15,0]}},{\"frame\":30,\"bones\":{\"lForearmBend\":[0,-55,0]}}]}\n``` (или простой `pose_and_keyframe`)");
                 sb.AppendLine("   - Смысловое позирование в сцене (ступ/диван/кровать/мостик без угадывания координат): сначала ```agent_tool\n{\"tool\":\"inspect_scene_spatial\"}\n``` (`world_bbox`, `seatTopYCm`, `contactZones`), затем ```agent_tool\n{\"tool\":\"fit_pose_to_surface\",\"mode\":\"sit_on_object\",\"targetObject\":\"Chair\"}\n``` (`sit_on_object` / `lie_on_object` / `bridge_on_floor` / `stand_on_surface`)");
+                sb.AppendLine("   - **Биомеханический C#-солвер (`solve_bio_transition`)** — для плавной анимации с калибровкой длин морфированных костей, удержанием стоп/рук (`ik_limbs`), волной позвоночника, авто-JCM, физикой груди/волос/одежды/украшений и жёсткими сокетами пропсов в руках выводи декларативный JSON (Hub сам посчитает кадры и запечёт их в DAZ с `Undo`): ```agent_tool\n{\"action\":\"solve_bio_transition\",\"archetype\":\"humanoid\",\"fps\":30,\"start_frame\":0,\"end_frame\":60,\"easing\":\"ease_in_out_back\",\"ik_limbs\":{\"floor_level\":0.0,\"locked_effectors\":[\"left_leg\",\"right_leg\"]},\"auto_jcm_morphs\":{\"enabled\":true,\"include_clothing_meshes\":true},\"procedural_physics\":{\"breathing\":{\"enabled\":true},\"clothing\":{\"enabled\":true,\"min_inward_angle_deg\":-5.0}},\"rigid_sockets\":[{\"prop_node\":\"Weapon_Right\",\"attach_bone\":\"rHand\",\"maintain_initial_offset\":true}]}\n```");
                 sb.AppendLine("7) Смена материалов Iray/PBR, цвета, прозрачности, карт текстур и пресетов `.duf` (`set_surface_material`, с Undo): фильтр `target`/`targetCategory`/`slotPattern`, параметры `preset`/`baseColor`/`roughness`/`metallic`/`cutoutOpacity`, карты `diffusePath`/`roughnessPath`/`normalPath`/`opacityPath`, `.duf` `presetPath` или `subAction:\"list_surfaces\"`: ```agent_tool\n{\"tool\":\"set_surface_material\",\"targetCategory\":\"clothing\",\"slotPattern\":\"*dress*\",\"preset\":\"silk\",\"baseColor\":\"#8B1E3F\",\"cutoutOpacity\":0.95}\n```");
                 sb.AppendLine("   - Локальная генерация бесшовных PBR-текстур через SD / Flux + валидация + опциональное применение на поверхности (`generate_pbr_texture`): ```agent_tool\n{\"tool\":\"generate_pbr_texture\",\"prompt\":\"seamless dark velvet gold embroidery fabric\",\"assetName\":\"Velvet_Dress\",\"materialHint\":\"silk\",\"width\":1024,\"height\":1024,\"seamless\":true,\"applyToTarget\":true,\"targetCategory\":\"clothing\"}\n```");
                 sb.AppendLine("8) Импорт .fbx / .bvh (Mixamo) / .obj: ```agent_tool\n{\"tool\":\"import_3d_file\",\"path\":\"D:/anim.bvh\"}\n```");
@@ -200,7 +201,7 @@ public sealed class ContextLoaderService
                 sb.AppendLine("11) Детерминированный JSON-рецепт (`pose_to_pose`, `fit_clothing`, `morph_by_condition`, `material_swap`, `convert_model` с авто-QA — предпочитай его произвольному коду!): ```agent_tool\n{\"tool\":\"run_recipe\",\"recipe\":\"pose_to_pose\",\"target\":\"Genesis8Female\",\"fps\":30,\"interpolation\":\"TCB\",\"clearRange\":true,\"keepFeetOnFloor\":true,\"poses\":[{\"frame\":0,\"bones\":{\"lForearmBend\":[0,-25,0]}},{\"frame\":30,\"bones\":{\"lForearmBend\":[0,-55,0]}}]}\n```");
                 sb.AppendLine("12) Произвольный ES5-код (только короткие бездиалоговые операции сцены/света/плагинов — БЕЗ dForce UI-диалогов!): ```agent_tool\n{\"tool\":\"exec_daz\",\"code\":\"...\"}\n```");
                 sb.AppendLine("13) Передать эстафету (Blender headless / Max3ds / ModKit / Unreal / Unity): ```agent_tool\n{\"tool\":\"request_hub_handoff\",\"to\":\"Blender\",\"reason\":\"...\"}\n```");
-                sb.AppendLine("Правила: DAZ Script UI-зависим (dForce и тяжёлые модальные диалоги зависают). Используй DAZ для поиска ассетов (`search_library`/`search_morphs`), загрузки `.duf`, базовых морфов, точечной настройки поверхностей (`set_surface_material`) и экспорта FBX; тяжёлую геометрию, посадку/симуляцию одежды, веса и QA передавай в Blender headless через `request_hub_handoff` -> `Blender`. Для типовых операций предпочитай `run_recipe` или структурированные инструменты.");
+                sb.AppendLine("Правила: DAZ Script UI-зависим (dForce и тяжёлые модальные диалоги зависают). Используй DAZ для поиска ассетов (`search_library`/`search_morphs`), загрузки `.duf`, базовых морфов, `solve_bio_transition`, точечной настройки поверхностей (`set_surface_material`) и экспорта FBX; тяжёлую геометрию, посадку/симуляцию одежды, веса и QA передавай в Blender headless через `request_hub_handoff` -> `Blender`. Для типовых операций предпочитай `solve_bio_transition`, `run_recipe` или структурированные инструменты.");
                 break;
 
             case CopilotContext.Blender:
@@ -215,6 +216,7 @@ public sealed class ContextLoaderService
                 sb.AppendLine("   - Поиск/аудит Shape Keys (`search_shape_keys` / `get_active_shape_keys`, поддерживаются `category`=`expressions`/`shapes`/`pose_controls` и `get_active_morphs`): ```agent_tool\n{\"tool\":\"blender_action\",\"action\":\"search_shape_keys\",\"query\":\"smile\",\"category\":\"expressions\"}\n```");
                 sb.AppendLine("   - Изменить/анимировать Shape Keys (подстроки/синонимы, `clampToLimits: true`, `resetOthers`, `frame`): ```agent_tool\n{\"tool\":\"blender_action\",\"action\":\"set_shape_keys\",\"target\":\"Mesh\",\"clampToLimits\":true,\"shapes\":{\"Smile\":1.0},\"frame\":15}\n```");
                 sb.AppendLine("   - Полная анимация от позы к позе с Slotted Actions (Blender 4.4–5.2), `AUTO_CLAMPED`, пиннингом рук `handContacts` и стоп `keepFeetOnFloor`/`footContacts`: ```agent_tool\n{\"tool\":\"pose_to_pose_animate\",\"target\":\"Armature\",\"fps\":30,\"interpolation\":\"BEZIER\",\"handleType\":\"AUTO_CLAMPED\",\"clearRange\":true,\"keepFeetOnFloor\":true,\"poses\":[{\"frame\":0,\"bones\":{\"spine_01\":[0,0,0]}},{\"frame\":30,\"bones\":{\"spine_01\":[15,0,0]}}]}\n``` (или точечные ключи `pose_bone_keyframe`)");
+                sb.AppendLine("   - **Биомеханический C#-солвер (`solve_bio_transition`)**: для Multi-Limb IK (`0/2/4/6–8` конечностей), волны хвоста/наги (`tail_wave`), махов крыльев (`wing_flap`), дыхания/физики груди/волос/одежды/украшений, авто-JCM (тело + одежда) и сокетов пропсов выводи декларативный JSON — Hub сам запечёт ключи в Slotted Action Blender: ```agent_tool\n{\"action\":\"solve_bio_transition\",\"archetype\":\"humanoid\",\"fps\":30,\"start_frame\":0,\"end_frame\":60,\"easing\":\"ease_in_out_back\",\"calibrate_morphed_bone_lengths\":true,\"ik_limbs\":{\"floor_level\":0.0,\"locked_effectors\":[\"left_leg\",\"right_leg\"]},\"auto_jcm_morphs\":{\"enabled\":true,\"include_clothing_meshes\":true},\"procedural_physics\":{\"breathing\":{\"enabled\":true},\"clothing\":{\"enabled\":true,\"min_inward_angle_deg\":-5.0}},\"rigid_sockets\":[{\"prop_node\":\"Weapon_Right\",\"attach_bone\":\"hand_r\",\"maintain_initial_offset\":true}]}\n```");
                 sb.AppendLine("   - IK и фиксация стоп на полу (против скольжения при смене позы/анимации): ```agent_tool\n{\"tool\":\"blender_action\",\"action\":\"apply_foot_ik_contacts\",\"feet\":\"both\",\"pinMode\":\"hybrid\",\"floorZ\":0.0,\"bakeToKeyframes\":true}\n```");
                 sb.AppendLine("   - Смысловое позирование в сцене (стул, диван, кровать, мостик без проваливания и левитации): сначала запроси `world_bbox` (`seatTopZ`) и `contactZones` через ```agent_tool\n{\"tool\":\"inspect_scene_spatial\"}\n```, затем примени ```agent_tool\n{\"tool\":\"fit_pose_to_surface\",\"mode\":\"sit_on_object\",\"targetObject\":\"Chair\"}\n``` (`mode`: `sit_on_object` / `lie_on_object` / `bridge_on_floor` / `stand_on_surface` с `BVHTree` анти-клиппингом и авто-`validate_scene_qa`)");
                 sb.AppendLine("   - Кросс-поколенческая посадка одежды (Shrinkwrap + перенос весов + Corrective Smooth, G8↔G9 без Auto-Fit): ```agent_tool\n{\"tool\":\"blender_action\",\"action\":\"fit_clothing_cross_gen\",\"bodyTarget\":\"Genesis9_Body\",\"itemName\":\"G8_Jacket\",\"shrinkwrap\":true,\"transferWeights\":true,\"correctiveSmooth\":true}\n``` (или через `run_recipe` `fit_clothing` с `\"crossGen\": true`)");
@@ -242,6 +244,7 @@ public sealed class ContextLoaderService
                 sb.AppendLine("   - Лимит Skin до 4 костей: ```agent_tool\n{\"tool\":\"max_action\",\"action\":\"set_skin_bone_limit\",\"limit\":4}\n```");
                 sb.AppendLine("   - Изменить Morpher каналы: ```agent_tool\n{\"tool\":\"max_action\",\"action\":\"set_morpher_channels\",\"channels\":{\"Smile\":85}}\n```");
                 sb.AppendLine("   - ResetXForm + Pivot(0,0,0) / Export FBX: action=`reset_xform_and_pivot` или `export_fbx`");
+                sb.AppendLine("   - **Биомеханический C#-солвер (`solve_bio_transition`)**: для процедурной анимации, Multi-Limb IK, физики и Morpher-ключей выводи JSON `solve_bio_transition` — Hub сам выполнит расчёт и запечёт ключи в 3ds Max внутри `pymxs.undo`/`animate`: ```agent_tool\n{\"action\":\"solve_bio_transition\",\"archetype\":\"humanoid\",\"fps\":30,\"start_frame\":0,\"end_frame\":60,\"easing\":\"ease_in_out_back\",\"ik_limbs\":{\"floor_level\":0.0,\"locked_effectors\":[\"left_leg\",\"right_leg\"]},\"auto_jcm_morphs\":{\"enabled\":true,\"include_clothing_meshes\":true},\"procedural_physics\":{\"breathing\":{\"enabled\":true},\"clothing\":{\"enabled\":true,\"min_inward_angle_deg\":-5.0}}}\n```");
                 sb.AppendLine("3) Произвольный pymxs-скрипт: ```agent_tool\n{\"tool\":\"exec_max\",\"code\":\"import pymxs\\nrt = pymxs.runtime\\n...\"}\n```");
                 sb.AppendLine("4) Запросить передачу эстафеты: ```agent_tool\n{\"tool\":\"request_hub_handoff\",\"to\":\"Unreal\",\"reason\":\"...\"}\n```");
                 break;
@@ -264,6 +267,7 @@ public sealed class ContextLoaderService
                 sb.AppendLine("   - Импорт FBX: ```agent_tool\n{\"tool\":\"ue5_action\",\"action\":\"import_fbx\",\"path\":\"D:/out.fbx\",\"destinationPath\":\"/Game/Imported/Characters\",\"skeletal\":true,\"importMorphs\":true}\n```");
                 sb.AppendLine("   - Импорт PBR текстур: ```agent_tool\n{\"tool\":\"ue5_action\",\"action\":\"import_textures_ue5\",\"texturesDir\":\"D:/tex\",\"destinationPath\":\"/Game/Imported/Textures\"}\n```");
                 sb.AppendLine("   - Создать MaterialInstance: ```agent_tool\n{\"tool\":\"ue5_action\",\"action\":\"create_material_instance\",\"name\":\"MI_Hero\",\"parentMaterial\":\"/Game/M_Base\",\"textures\":{\"BaseColor\":\"/Game/Imported/Textures/T_Hero_D\"}}\n```");
+                sb.AppendLine("   - **Биомеханический C#-солвер (`solve_bio_transition`)**: запекает плавный `AnimSequence`, кривые `MorphTarget` и пропсы в UE5 внутри `ScopedEditorTransaction`: ```agent_tool\n{\"action\":\"solve_bio_transition\",\"archetype\":\"humanoid\",\"fps\":30,\"start_frame\":0,\"end_frame\":60,\"easing\":\"ease_in_out_back\",\"ik_limbs\":{\"floor_level\":0.0,\"locked_effectors\":[\"left_leg\",\"right_leg\"]},\"auto_jcm_morphs\":{\"enabled\":true,\"include_clothing_meshes\":true},\"procedural_physics\":{\"breathing\":{\"enabled\":true},\"clothing\":{\"enabled\":true}}}\n```");
                 sb.AppendLine("4) Произвольный unreal Python-код: ```agent_tool\n{\"tool\":\"exec_ue5\",\"code\":\"import unreal\\n...\"}\n```");
                 sb.AppendLine("5) Передать эстафету: ```agent_tool\n{\"tool\":\"request_hub_handoff\",\"to\":\"Blender\",\"reason\":\"...\"}\n```");
                 break;
@@ -277,6 +281,7 @@ public sealed class ContextLoaderService
                 sb.AppendLine("   - Импорт FBX как Humanoid (scale 0.01): ```agent_tool\n{\"tool\":\"unity_action\",\"action\":\"import_fbx_humanoid\",\"path\":\"D:/out.fbx\",\"assetPath\":\"Assets/Imported/Character.fbx\",\"humanoid\":true,\"globalScale\":0.01}\n```");
                 sb.AppendLine("   - Настроить URP/HDRP материал: ```agent_tool\n{\"tool\":\"unity_action\",\"action\":\"setup_urp_hdrp_material\",\"materialPath\":\"Assets/Imported/M_Hero.mat\",\"albedoPath\":\"Assets/Imported/Textures/T_Hero_Albedo.png\"}\n```");
                 sb.AppendLine("   - Установить BlendShape: ```agent_tool\n{\"tool\":\"unity_action\",\"action\":\"set_blendshapes\",\"target\":\"Hero\",\"shape\":\"Smile\",\"weight\":85}\n```");
+                sb.AppendLine("   - **Биомеханический C#-солвер (`solve_bio_transition`)**: расчёт в C# и запекание `AnimationClip` (Y-Up, scale `0.01`) + BlendShapes в Unity с `Undo`: ```agent_tool\n{\"action\":\"solve_bio_transition\",\"archetype\":\"humanoid\",\"fps\":30,\"start_frame\":0,\"end_frame\":60,\"easing\":\"ease_in_out_back\",\"ik_limbs\":{\"floor_level\":0.0,\"locked_effectors\":[\"left_leg\",\"right_leg\"]},\"auto_jcm_morphs\":{\"enabled\":true,\"include_clothing_meshes\":true},\"procedural_physics\":{\"breathing\":{\"enabled\":true},\"clothing\":{\"enabled\":true}}}\n```");
                 sb.AppendLine("4) Передать эстафету: ```agent_tool\n{\"tool\":\"request_hub_handoff\",\"to\":\"Blender\",\"reason\":\"...\"}\n```");
                 break;
 
@@ -294,7 +299,7 @@ public sealed class ContextLoaderService
         string? latestUserPrompt)
     {
         var promptLower = (latestUserPrompt ?? string.Empty).ToLowerInvariant();
-        var wantsAnim = ContainsAny(promptLower, "аним", "ключ", "кадр", "bvh", "mixamo", "mocap", "таймлайн", "брейкдаун", "плавн", "fps", "anim", "frame", "pose_to_pose", "pose_to_pose_animate", "keepfeetonfloor", "handcontacts", "slotted", "bezier", "auto_clamped", "clearrange", "tcb");
+        var wantsAnim = ContainsAny(promptLower, "аним", "ключ", "кадр", "bvh", "mixamo", "mocap", "таймлайн", "брейкдаун", "плавн", "fps", "anim", "frame", "pose_to_pose", "pose_to_pose_animate", "keepfeetonfloor", "handcontacts", "slotted", "bezier", "auto_clamped", "clearrange", "tcb", "solve_bio_transition", "solve_bio", "bio_transition", "tail_wave", "wing_flap", "rigid_sockets", "auto_jcm", "breathing", "pectorals", "jewelry_pendulums", "дыхан", "физик", "маятник", "крыл", "хвост", "нага", "сокет", "jcm", "ik");
         var wantsPose = ContainsAny(promptLower, "поз", "зеркал", "pose", "mirror", "rest", "pose_to_pose", "handcontacts", "footcontacts", "стул", "диван", "кресл", "кроват", "мостик", "посад", "сяд", "сид", "ляг", "леж", "поверхност", "опор", "sit", "chair", "sofa", "couch", "bed", "lie", "bridge", "semantic_pose", "inspect_scene_spatial", "fit_pose_to_surface");
         var wantsMorph = ContainsAny(promptLower, "морф", "уш", "карлик", "гигант", "рост", "лиц", "эмоц", "клык", "вампир", "фигур", "пропорц", "атлет", "худе", "толст", "возраст", "мышеч", "shapekey", "shape key", "blendshape", "morph", "morph_by_condition", "ear", "dwarf", "scale", "face");
         var wantsMat = ContainsAny(promptLower, "материал", "шейдер", "текстур", "поверхност", "прозрач", "pbr", "node", "emission", "iray", "rough", "normal", "maskmap", "orm", "цвет", "перекрас", "золот", "серебр", "шелк", "шёлк", "джинс", "стекл", "дерев", "color", "tint", "silk", "leather", "gold", "silver", "denim", "wood", "glass", "surface", "cutout", "opacity", "material_texture_swap", "material_swap", "set_surface_material", "daz_material_swap", "generate_pbr_texture", "sd", "flux", "comfy", "a1111", "сгенерируй", "тайл");
@@ -304,13 +309,13 @@ public sealed class ContextLoaderService
         var wantsModeling = ContainsAny(promptLower, "модел", "пропс", "примитив", "экструд", "выдав", "ремень", "пояс", "кольц", "рог", "крыл", "мебел", "стул", "диван", "аксессуар", "украшен", "bmesh", "subsurf", "solidify", "bevel", "boolean", "mirror", "lattice", "primitive", "modeling", "sculpt", "prop");
 
         // Творческие скиллы подгружаем точечно по намерению пользователя (экономия токенов под 8 ГБ VRAM)
-        if (wantsAnim) AppendDocSection(sb, "skills/creative_animation_timeline.md", 3500);
+        if (wantsAnim) AppendDocSection(sb, "skills/creative_animation_timeline.md", 5600);
         if (wantsPose) AppendDocSection(sb, "skills/creative_posing_mirror.md", 3400);
         if (wantsMorph || ContainsAny(promptLower, "кентавр", "фея", "гарпия", "нага", "ламия", "гибрид", "крыль", "хвост", "centaur", "fairy", "harpy", "naga", "lamia", "hybrid", "transform_species_hybrid", "assemble_hybrid_creature"))
         {
             if (wantsMorph) AppendDocSection(sb, "skills/creative_morphs_shapekeys.md", 1900);
             if (ContainsAny(promptLower, "карлик", "гигант", "уш", "клык", "вампир", "рост", "dwarf", "ear", "кентавр", "фея", "гарпия", "нага", "ламия", "гибрид", "крыль", "хвост", "centaur", "fairy", "harpy", "naga", "lamia", "hybrid", "transform_species_hybrid", "assemble_hybrid_creature"))
-                AppendDocSection(sb, "skills/creative_proportions_fantasy.md", 5500);
+                AppendDocSection(sb, "skills/creative_proportions_fantasy.md", 7400);
         }
         if (wantsMat) AppendDocSection(sb, "skills/creative_materials_nodes.md", 2800);
         if (wantsLight) AppendDocSection(sb, "skills/creative_lighting_hdri.md", 1800);
@@ -321,11 +326,11 @@ public sealed class ContextLoaderService
         {
             var anySpecific = wantsAnim || wantsMorph || wantsClothing || wantsPose || wantsMat || wantsLight || wantsAudio;
             if (!anySpecific || wantsClothing)
-                AppendDocSection(sb, "skills/daz_cross_gen_clothing.md", 4800);
+                AppendDocSection(sb, "skills/daz_cross_gen_clothing.md", 7400);
             if (!anySpecific || wantsMorph)
                 AppendDocSection(sb, "skills/daz_morphs_and_faces.md", 2000);
             if (!anySpecific || wantsAnim)
-                AppendDocSection(sb, "skills/daz_animation_and_mocap.md", 2600);
+                AppendDocSection(sb, "skills/daz_animation_and_mocap.md", 4800);
 
             if (!isAgentLoopEnabled || ContainsAny(promptLower, "скрипт", "код", "dsa", "exec_daz"))
                 AppendDocSection(sb, "daz_agent_api_ref.txt", 2400);
@@ -336,7 +341,7 @@ public sealed class ContextLoaderService
         {
             AppendDocSection(sb, "skills/blender_modkit_rigging.md", 2200);
             if (wantsClothing)
-                AppendDocSection(sb, "skills/daz_cross_gen_clothing.md", 4800);
+                AppendDocSection(sb, "skills/daz_cross_gen_clothing.md", 7400);
             if (!wantsMat && !wantsAnim && !wantsMorph && !wantsPose && !wantsModeling)
                 AppendDocSection(sb, "skills/modkit_qa_and_textures.md", 1600);
             if (!isAgentLoopEnabled || ContainsAny(promptLower, "скрипт", "код", "bpy", "exec"))
@@ -363,14 +368,14 @@ public sealed class ContextLoaderService
 
         if (context == CopilotContext.Unreal)
         {
-            AppendDocSection(sb, "skills/ue5_rigging_and_materials.md", 2800);
+            AppendDocSection(sb, "skills/ue5_rigging_and_materials.md", 5200);
             AppendDocSection(sb, "skills/modkit_qa_and_textures.md", 1600);
             return;
         }
 
         if (context == CopilotContext.Unity)
         {
-            AppendDocSection(sb, "skills/unity_humanoid_and_urp.md", 2800);
+            AppendDocSection(sb, "skills/unity_humanoid_and_urp.md", 5600);
             AppendDocSection(sb, "bone_mapping_spec.md", 1400);
             return;
         }

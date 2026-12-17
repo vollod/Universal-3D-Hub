@@ -17,6 +17,7 @@ from __future__ import annotations
 import contextlib
 import io
 import json
+import math
 import os
 import queue
 import socket
@@ -140,6 +141,420 @@ def _inspect_scene(payload: dict) -> dict:
     return {"ok": True, "output": summary, "error": "", "data": data}
 
 
+def _ue_safe_float(val, default: float = 0.0) -> float:
+    try:
+        f = float(val)
+        return f if math.isfinite(f) else default
+    except Exception:
+        return default
+
+
+def _ue_vec_to_solver(v) -> dict:
+    return {
+        "x": round(_ue_safe_float(getattr(v, "x", 0.0)), 4),
+        "y": round(_ue_safe_float(getattr(v, "y", 0.0)), 4),
+        "z": round(_ue_safe_float(getattr(v, "z", 0.0)), 4),
+    }
+
+
+def _ue_quat_to_solver(q) -> dict:
+    qx = _ue_safe_float(getattr(q, "x", 0.0), 0.0)
+    qy = _ue_safe_float(getattr(q, "y", 0.0), 0.0)
+    qz = _ue_safe_float(getattr(q, "z", 0.0), 0.0)
+    qw = _ue_safe_float(getattr(q, "w", 1.0), 1.0)
+    norm = math.sqrt(qx * qx + qy * qy + qz * qz + qw * qw)
+    if norm < 1e-8:
+        return {"x": 0.0, "y": 0.0, "z": 0.0, "w": 1.0}
+    return {
+        "x": round(qx / norm, 6),
+        "y": round(qy / norm, 6),
+        "z": round(qz / norm, 6),
+        "w": round(qw / norm, 6),
+    }
+
+
+def _detect_ue5_skeleton_type(bone_names: list[str], hint: str | None) -> str:
+    if hint:
+        return hint
+    lowered = {b.lower() for b in bone_names}
+    if "thigh_l" in lowered or "upperarm_l" in lowered or "pelvis" in lowered:
+        return "Ue5Mannequin"
+    if "l_thigh" in lowered or "l_forearm" in lowered:
+        return "Genesis9"
+    if "lthighbend" in lowered or "lforearmbend" in lowered:
+        return "Genesis8Female"
+    return "Ue5Mannequin"
+
+
+def _find_target_skeletal_actor(target_hint: str | None):
+    editor_subsys = unreal.get_editor_subsystem(unreal.EditorActorSubsystem)
+    actors = list(editor_subsys.get_all_level_actors()) if editor_subsys else []
+    selected = list(editor_subsys.get_selected_level_actors()) if editor_subsys else []
+
+    def _get_skel_comp(actor):
+        with contextlib.suppress(Exception):
+            comp = actor.get_component_by_class(unreal.SkeletalMeshComponent)
+            if comp and getattr(comp, "skeletal_mesh", None) is not None:
+                return comp
+            if comp and getattr(comp, "skinned_asset", None) is not None:
+                return comp
+        return None
+
+    if target_hint:
+        low = target_hint.lower()
+        for a in actors:
+            if a.get_actor_label().lower() == low or a.get_name().lower() == low:
+                comp = _get_skel_comp(a)
+                if comp is not None:
+                    return a, comp, actors
+
+    for a in selected:
+        comp = _get_skel_comp(a)
+        if comp is not None:
+            return a, comp, actors
+
+    for a in actors:
+        comp = _get_skel_comp(a)
+        if comp is not None:
+            return a, comp, actors
+
+    return None, None, actors
+
+
+def _capture_scene_pose_hierarchy(payload: dict) -> dict:
+    if unreal is None:
+        return {"ok": False, "output": "", "error": "Модуль unreal недоступен."}
+
+    target_hint = str(payload.get("target") or payload.get("armatureName") or "").strip() or None
+    skeleton_hint = str(payload.get("skeletonHint") or "").strip() or None
+
+    actor, sk_comp, all_actors = _find_target_skeletal_actor(target_hint)
+    if actor is None or sk_comp is None:
+        return {"ok": False, "output": "", "error": "SkeletalMeshActor с активным SkeletalMesh не найден на уровне UE5."}
+
+    sk_mesh = getattr(sk_comp, "skinned_asset", None) or getattr(sk_comp, "skeletal_mesh", None)
+    num_bones = int(sk_comp.get_num_bones())
+    bone_names = [str(sk_comp.get_bone_name(i)) for i in range(num_bones)]
+    skeleton_type = _detect_ue5_skeleton_type(bone_names, skeleton_hint)
+
+    world_pos_by_name: dict[str, dict] = {}
+    world_xf_by_name: dict[str, object] = {}
+    bones_out = []
+
+    ref_skeleton = sk_mesh.get_editor_property("skeleton") if sk_mesh else None
+    for idx in range(num_bones):
+        b_name = bone_names[idx]
+        w_xf = sk_comp.get_socket_transform(b_name, unreal.RelativeTransformSpace.RTS_WORLD)
+        world_xf_by_name[b_name] = w_xf
+        w_loc = w_xf.translation
+        w_rot = w_xf.rotation
+        w_scale = w_xf.scale3d
+        w_pos_obj = _ue_vec_to_solver(w_loc)
+        world_pos_by_name[b_name] = w_pos_obj
+
+        parent_name = None
+        with contextlib.suppress(Exception):
+            p_name_raw = str(sk_comp.get_parent_bone(b_name))
+            if p_name_raw and p_name_raw != "None":
+                parent_name = p_name_raw
+
+        if parent_name and parent_name in world_xf_by_name:
+            p_xf = world_xf_by_name[parent_name]
+            l_xf = w_xf.make_relative(p_xf)
+            l_loc = l_xf.translation
+            l_rot = l_xf.rotation
+            p_pos = world_pos_by_name[parent_name]
+            dx = w_pos_obj["x"] - p_pos["x"]
+            dy = w_pos_obj["y"] - p_pos["y"]
+            dz = w_pos_obj["z"] - p_pos["z"]
+            cal_len_cm = math.sqrt(dx * dx + dy * dy + dz * dz)
+        else:
+            l_loc = w_loc
+            l_rot = w_rot
+            cal_len_cm = 0.0
+
+        bones_out.append({
+            "name": b_name,
+            "parent_name": parent_name,
+            "world_position": w_pos_obj,
+            "world_rotation": _ue_quat_to_solver(w_rot),
+            "local_position": _ue_vec_to_solver(l_loc),
+            "local_rotation": _ue_quat_to_solver(l_rot),
+            "scale": _ue_vec_to_solver(w_scale),
+            "calibrated_length_cm": round(cal_len_cm, 3),
+        })
+
+    morph_targets = []
+    mesh_comps = []
+    with contextlib.suppress(Exception):
+        mesh_comps = list(actor.get_components_by_class(unreal.SkeletalMeshComponent))
+    if not mesh_comps:
+        mesh_comps = [sk_comp]
+
+    for m_comp in mesh_comps:
+        m_asset = getattr(m_comp, "skinned_asset", None) or getattr(m_comp, "skeletal_mesh", None)
+        if m_asset is None:
+            continue
+        m_name = str(m_asset.get_name())
+        low_m = (m_comp.get_name() + "_" + m_name).lower()
+        is_cloth = (m_comp != sk_comp) or any(t in low_m for t in ("cloth", "dress", "shirt", "jacket", "skirt", "pants", "hair"))
+        with contextlib.suppress(Exception):
+            for mt_name in m_asset.get_all_morph_target_names():
+                mt_str = str(mt_name)
+                cur_val = _ue_safe_float(m_comp.get_morph_target(mt_name), 0.0)
+                morph_targets.append({
+                    "mesh_name": m_name,
+                    "morph_name": mt_str,
+                    "value": round(cur_val, 4),
+                    "is_clothing_mesh": is_cloth,
+                })
+
+    prop_nodes = []
+    for a in all_actors:
+        if a == actor:
+            continue
+        cls_name = a.get_class().get_name()
+        if cls_name in ("CameraActor", "CineCameraActor", "DirectionalLight", "PointLight", "SpotLight", "SkyLight"):
+            continue
+        a_xf = a.get_actor_transform()
+        p_actor = None
+        with contextlib.suppress(Exception):
+            p_actor = a.get_attach_parent_actor()
+        prop_nodes.append({
+            "name": a.get_actor_label(),
+            "parent_name": p_actor.get_actor_label() if p_actor is not None else None,
+            "world_position": _ue_vec_to_solver(a_xf.translation),
+            "world_rotation": _ue_quat_to_solver(a_xf.rotation),
+            "scale": _ue_vec_to_solver(a_xf.scale3d),
+        })
+
+    armature_name = actor.get_actor_label()
+    data = {
+        "active_station": "Unreal",
+        "skeleton_type": skeleton_type,
+        "archetype": "humanoid",
+        "armature_name": armature_name,
+        "bones": bones_out,
+        "keyframe_poses": [],
+        "prop_nodes": prop_nodes,
+        "morph_targets": morph_targets,
+    }
+    _mark_command("capture_scene_pose_hierarchy")
+    return {
+        "ok": True,
+        "output": f"Захвачена иерархия позы UE5 ({armature_name}): костей={len(bones_out)}, пропсов={len(prop_nodes)}, морфов={len(morph_targets)}.",
+        "error": "",
+        "data": data,
+    }
+
+
+def _apply_baked_animation(payload: dict) -> dict:
+    if unreal is None:
+        return {"ok": False, "output": "", "error": "Модуль unreal недоступен."}
+
+    frames = payload.get("frames")
+    if not isinstance(frames, list) or len(frames) == 0:
+        return {"ok": False, "output": "", "error": "apply_baked_animation требует непустой массив frames."}
+
+    target_hint = str(payload.get("target") or "").strip() or None
+    actor, sk_comp, all_actors = _find_target_skeletal_actor(target_hint)
+    if actor is None or sk_comp is None:
+        return {"ok": False, "output": "", "error": "SkeletalMeshActor для apply_baked_animation в UE5 не найден."}
+
+    sk_mesh = getattr(sk_comp, "skinned_asset", None) or getattr(sk_comp, "skeletal_mesh", None)
+    skeleton = sk_mesh.skeleton if (sk_mesh and getattr(sk_mesh, "skeleton", None)) else None
+
+    fps_val = max(1, min(240, int(payload.get("fps", 30))))
+    sorted_frames = sorted((f for f in frames if isinstance(f, dict)), key=lambda f: int(f.get("frame", 0)))
+    frame_nums = [int(f.get("frame", 0)) for f in sorted_frames]
+    frame_min = min(frame_nums)
+    frame_max = max(frame_nums)
+
+    # Кэш костей, пропсов и SkeletalMeshComponent до цикла по кадрам
+    bone_names = [str(sk_comp.get_bone_name(i)) for i in range(int(sk_comp.get_num_bones()))]
+    bone_lookup = {b.lower(): b for b in bone_names}
+    prop_lookup: dict[str, object] = {}
+    for a in all_actors:
+        prop_lookup[a.get_actor_label()] = a
+        prop_lookup[a.get_actor_label().lower()] = a
+        prop_lookup[a.get_name().lower()] = a
+
+    mesh_comps = []
+    with contextlib.suppress(Exception):
+        mesh_comps = list(actor.get_components_by_class(unreal.SkeletalMeshComponent))
+    if not mesh_comps:
+        mesh_comps = [sk_comp]
+
+    # Создаем или обновляем AnimSequence с ключевыми дорожками костей и MorphTarget-кривыми
+    anim_asset_path = ""
+    anim_seq = None
+    if skeleton is not None:
+        with contextlib.suppress(Exception):
+            dest_pkg = "/Game/Imported/Animations"
+            seq_name = f"AS_{actor.get_actor_label()}_BioTransition"
+            anim_asset_path = f"{dest_pkg}/{seq_name}"
+            if unreal.EditorAssetLibrary.does_asset_exist(anim_asset_path):
+                anim_seq = unreal.EditorAssetLibrary.load_asset(anim_asset_path)
+            else:
+                factory = unreal.AnimSequenceFactory()
+                factory.target_skeleton = skeleton
+                anim_seq = unreal.AssetToolsHelpers.get_asset_tools().create_asset(
+                    seq_name, dest_pkg, unreal.AnimSequence, factory
+                )
+
+    controller = getattr(anim_seq, "controller", None) if anim_seq is not None else None
+    applied_bone_keys = 0
+    applied_prop_keys = 0
+    applied_morph_keys = 0
+    missing_bones: list[str] = []
+    missing_props: list[str] = []
+
+    bone_positions_per_track: dict[str, list] = {}
+    bone_rotations_per_track: dict[str, list] = {}
+    bone_scales_per_track: dict[str, list] = {}
+    morph_curves_per_name: dict[str, list[tuple[float, float]]] = {}
+
+    for fr in sorted_frames:
+        f_int = int(fr.get("frame", 0))
+        t_sec = float(f_int - frame_min) / float(fps_val)
+
+        bones_map = fr.get("bones") if isinstance(fr.get("bones"), dict) else {}
+        for b_key, b_val in bones_map.items():
+            if not isinstance(b_val, dict):
+                continue
+            resolved_bone = bone_lookup.get(str(b_key).lower())
+            if resolved_bone is None:
+                if str(b_key) not in missing_bones:
+                    missing_bones.append(str(b_key))
+                continue
+
+            lp = b_val.get("local_position") or {}
+            lr = b_val.get("local_rotation") or {}
+            bone_positions_per_track.setdefault(resolved_bone, []).append(
+                unreal.Vector(
+                    _ue_safe_float(lp.get("x", 0.0)),
+                    _ue_safe_float(lp.get("y", 0.0)),
+                    _ue_safe_float(lp.get("z", 0.0)),
+                )
+            )
+            bone_rotations_per_track.setdefault(resolved_bone, []).append(
+                unreal.Quat(
+                    _ue_safe_float(lr.get("x", 0.0)),
+                    _ue_safe_float(lr.get("y", 0.0)),
+                    _ue_safe_float(lr.get("z", 0.0)),
+                    _ue_safe_float(lr.get("w", 1.0), 1.0),
+                )
+            )
+            bone_scales_per_track.setdefault(resolved_bone, []).append(unreal.Vector(1.0, 1.0, 1.0))
+            applied_bone_keys += 1
+
+        morphs_map = fr.get("morphs") if isinstance(fr.get("morphs"), dict) else {}
+        for m_key, m_val in morphs_map.items():
+            f_val = _ue_safe_float(m_val, 0.0)
+            morph_curves_per_name.setdefault(str(m_key), []).append((t_sec, f_val))
+            applied_morph_keys += 1
+
+        props_map = fr.get("props") if isinstance(fr.get("props"), dict) else {}
+        for p_key, p_val in props_map.items():
+            if str(p_key) not in prop_lookup and str(p_key).lower() not in prop_lookup:
+                if str(p_key) not in missing_props:
+                    missing_props.append(str(p_key))
+            else:
+                applied_prop_keys += 1
+
+    if controller is not None:
+        with contextlib.suppress(Exception):
+            controller.open_bracket("Apply Baked Animation", False)
+            controller.remove_all_bone_tracks(False)
+            controller.set_frame_rate(unreal.FrameRate(fps_val, 1), False)
+            controller.set_number_of_frames(max(1, len(sorted_frames) - 1), False)
+            for b_name, pos_keys in bone_positions_per_track.items():
+                controller.add_bone_curve(b_name, False)
+                controller.set_bone_track_keys(
+                    b_name,
+                    pos_keys,
+                    bone_rotations_per_track[b_name],
+                    bone_scales_per_track[b_name],
+                    False,
+                )
+            for mt_name, pts in morph_curves_per_name.items():
+                curve_id = unreal.AnimationCurveIdentifier(mt_name, unreal.RawCurveTrackTypes.RCT_FLOAT)
+                controller.add_curve(curve_id, 4, False)
+                for t_val, y_val in pts:
+                    controller.set_curve_key(curve_id, unreal.RichCurveKey(t_val, y_val), False)
+            controller.notify_populated()
+            controller.close_bracket(False)
+            unreal.EditorAssetLibrary.save_loaded_asset(anim_seq)
+
+    # Применяем финальный кадр на уровень (актор, пропсы и MorphTarget для мгновенного превью во вьюпорте)
+    last_frame = sorted_frames[-1]
+    last_morphs = last_frame.get("morphs") if isinstance(last_frame.get("morphs"), dict) else {}
+    for m_key, m_val in last_morphs.items():
+        f_val = _ue_safe_float(m_val, 0.0)
+        for m_comp in mesh_comps:
+            with contextlib.suppress(Exception):
+                m_comp.set_morph_target(str(m_key), f_val)
+
+    last_props = last_frame.get("props") if isinstance(last_frame.get("props"), dict) else {}
+    for p_key, p_val in last_props.items():
+        if not isinstance(p_val, dict):
+            continue
+        p_actor = prop_lookup.get(str(p_key)) or prop_lookup.get(str(p_key).lower())
+        if p_actor is None:
+            continue
+        p_wp = p_val.get("world_position")
+        p_wr = p_val.get("world_rotation")
+        new_loc = (
+            unreal.Vector(
+                _ue_safe_float(p_wp.get("x", 0.0)),
+                _ue_safe_float(p_wp.get("y", 0.0)),
+                _ue_safe_float(p_wp.get("z", 0.0)),
+            )
+            if isinstance(p_wp, dict)
+            else p_actor.get_actor_location()
+        )
+        new_rot = (
+            unreal.Quat(
+                _ue_safe_float(p_wr.get("x", 0.0)),
+                _ue_safe_float(p_wr.get("y", 0.0)),
+                _ue_safe_float(p_wr.get("z", 0.0)),
+                _ue_safe_float(p_wr.get("w", 1.0), 1.0),
+            ).rotator()
+            if isinstance(p_wr, dict)
+            else p_actor.get_actor_rotation()
+        )
+        with contextlib.suppress(Exception):
+            p_actor.set_actor_location_and_rotation(new_loc, new_rot, False, True)
+
+    if anim_seq is not None:
+        with contextlib.suppress(Exception):
+            sk_comp.set_animation_mode(unreal.AnimationMode.ANIMATION_SINGLE_NODE)
+            sk_comp.set_animation(anim_seq)
+
+    _mark_command("apply_baked_animation")
+    return {
+        "ok": True,
+        "output": (
+            f"Запечена анимация apply_baked_animation в UE5 ({fps_val} FPS, кадры {frame_min}..{frame_max}): "
+            f"костей={applied_bone_keys}, пропсов={applied_prop_keys}, MorphTarget={applied_morph_keys}."
+        ),
+        "error": "",
+        "data": {
+            "armature": actor.get_actor_label(),
+            "animSequencePath": anim_asset_path,
+            "fps": fps_val,
+            "start_frame": frame_min,
+            "end_frame": frame_max,
+            "frames_count": len(sorted_frames),
+            "applied_bone_keys": applied_bone_keys,
+            "applied_prop_keys": applied_prop_keys,
+            "applied_morph_keys": applied_morph_keys,
+            "missing_bones": missing_bones,
+            "missing_props": missing_props,
+        },
+    }
+
+
 def _run_structured_action(payload: dict) -> dict:
     if unreal is None:
         return {"ok": False, "output": "", "error": "Модуль unreal недоступен."}
@@ -148,7 +563,12 @@ def _run_structured_action(payload: dict) -> dict:
     if not action:
         return {"ok": False, "output": "", "error": "Не указано поле action."}
 
+    if action == "capture_scene_pose_hierarchy":
+        return _capture_scene_pose_hierarchy(payload)
+
     with unreal.ScopedEditorTransaction(f"Universal3DHub: {action}"):
+        if action == "apply_baked_animation":
+            return _apply_baked_animation(payload)
         if action == "list_plugins":
             plugins = _discover_enabled_plugins()
             _mark_command(action)

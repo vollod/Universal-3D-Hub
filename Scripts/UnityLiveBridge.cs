@@ -13,6 +13,7 @@
 using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
+using System.Globalization;
 using System.IO;
 using System.Net;
 using System.Net.Sockets;
@@ -458,7 +459,569 @@ namespace Universal3DHub.UnityBridge
                 return BuildResponse(true, $"BlendShape '{shapeName}' = {weight} на {go.name}", "");
             }
 
+            if (action == "capture_scene_pose_hierarchy")
+            {
+                return CaptureScenePoseHierarchy(dict);
+            }
+
+            if (action == "apply_baked_animation")
+            {
+                return ApplyBakedAnimation(dict);
+            }
+
             return BuildResponse(false, "", $"Неизвестное действие Unity: {action}");
+        }
+
+        private static GameObject ResolveTargetRigRoot(string targetName)
+        {
+            if (!string.IsNullOrWhiteSpace(targetName))
+            {
+                var found = GameObject.Find(targetName);
+                if (found != null) return found;
+            }
+
+            if (Selection.activeGameObject != null)
+            {
+                var selAnim = Selection.activeGameObject.GetComponentInParent<Animator>() ?? Selection.activeGameObject.GetComponentInChildren<Animator>();
+                if (selAnim != null) return selAnim.gameObject;
+                return Selection.activeGameObject;
+            }
+
+            var roots = UnityEngine.SceneManagement.SceneManager.GetActiveScene().GetRootGameObjects();
+            foreach (var r in roots)
+            {
+                var anim = r.GetComponentInChildren<Animator>(true);
+                if (anim != null) return anim.gameObject;
+            }
+            return roots.Length > 0 ? roots[0] : null;
+        }
+
+        private static List<Transform> CollectOrderedSkeletonBones(GameObject root)
+        {
+            var set = new HashSet<Transform>();
+            foreach (var smr in root.GetComponentsInChildren<SkinnedMeshRenderer>(true))
+            {
+                if (smr.bones == null) continue;
+                foreach (var b in smr.bones)
+                {
+                    if (b != null) set.Add(b);
+                }
+            }
+
+            if (set.Count == 0)
+            {
+                foreach (var t in root.GetComponentsInChildren<Transform>(true))
+                {
+                    if (t == root.transform) continue;
+                    if (t.GetComponent<Camera>() != null || t.GetComponent<Light>() != null) continue;
+                    if (t.GetComponent<SkinnedMeshRenderer>() == null && t.GetComponent<MeshRenderer>() == null)
+                    {
+                        set.Add(t);
+                    }
+                }
+            }
+
+            var ordered = new List<Transform>();
+            var visited = new HashSet<Transform>();
+            void Visit(Transform tr)
+            {
+                if (tr == null || visited.Contains(tr)) return;
+                if (tr.parent != null && set.Contains(tr.parent))
+                {
+                    Visit(tr.parent);
+                }
+                visited.Add(tr);
+                ordered.Add(tr);
+            }
+
+            foreach (var b in set)
+            {
+                Visit(b);
+            }
+            return ordered;
+        }
+
+        private static string DetectUnitySkeletonType(GameObject root, List<Transform> bones, string hint)
+        {
+            if (!string.IsNullOrWhiteSpace(hint)) return hint;
+            var anim = root.GetComponentInChildren<Animator>(true);
+            if (anim != null && anim.avatar != null && anim.avatar.isHuman) return "UnityHumanoid";
+            foreach (var b in bones)
+            {
+                var low = b.name.ToLowerInvariant();
+                if (low == "lthighbend" || low == "lforearmbend") return "Genesis8Female";
+                if (low == "l_thigh" || low == "l_forearm") return "Genesis9";
+            }
+            return "UnityHumanoid";
+        }
+
+        private static string CaptureScenePoseHierarchy(Dictionary<string, object> dict)
+        {
+            var targetHint = GetStr(dict, "target", GetStr(dict, "armatureName", ""));
+            var skeletonHint = GetStr(dict, "skeletonHint", "");
+            var root = ResolveTargetRigRoot(targetHint);
+            if (root == null)
+            {
+                return BuildResponse(false, "", "Персонаж/Animator для capture_scene_pose_hierarchy в сцене Unity не найден.");
+            }
+
+            var orderedBones = CollectOrderedSkeletonBones(root);
+            var boneSet = new HashSet<Transform>(orderedBones);
+            var skeletonType = DetectUnitySkeletonType(root, orderedBones, skeletonHint);
+
+            var bonesJson = new StringBuilder("[");
+            for (var i = 0; i < orderedBones.Count; i++)
+            {
+                var b = orderedBones[i];
+                var parent = (b.parent != null && boneSet.Contains(b.parent)) ? b.parent : null;
+                var wPos = b.position;
+                var wRot = b.rotation;
+                var lPos = b.localPosition;
+                var lRot = b.localRotation;
+                var calLenCm = parent != null ? Vector3.Distance(wPos, parent.position) * 100f : 0f;
+
+                if (i > 0) bonesJson.Append(',');
+                bonesJson.Append('{')
+                    .Append("\"name\":").Append(JsonEscape(b.name)).Append(',')
+                    .Append("\"parent_name\":").Append(parent != null ? JsonEscape(parent.name) : "null").Append(',')
+                    .Append("\"world_position\":").Append(JsonVec3(wPos)).Append(',')
+                    .Append("\"world_rotation\":").Append(JsonQuat(wRot)).Append(',')
+                    .Append("\"local_position\":").Append(JsonVec3(lPos)).Append(',')
+                    .Append("\"local_rotation\":").Append(JsonQuat(lRot)).Append(',')
+                    .Append("\"scale\":").Append(JsonVec3(b.localScale)).Append(',')
+                    .Append("\"calibrated_length_cm\":").Append(F3(calLenCm))
+                    .Append('}');
+            }
+            bonesJson.Append(']');
+
+            var morphsJson = new StringBuilder("[");
+            var morphCount = 0;
+            var smrs = root.GetComponentsInChildren<SkinnedMeshRenderer>(true);
+            string bodyMeshName = null;
+            int maxVerts = -1;
+            foreach (var smr in smrs)
+            {
+                if (smr.sharedMesh == null) continue;
+                var low = smr.gameObject.name.ToLowerInvariant();
+                if (!low.Contains("cloth") && !low.Contains("dress") && !low.Contains("shirt") && !low.Contains("jacket") && !low.Contains("hair"))
+                {
+                    if (smr.sharedMesh.vertexCount > maxVerts)
+                    {
+                        maxVerts = smr.sharedMesh.vertexCount;
+                        bodyMeshName = smr.gameObject.name;
+                    }
+                }
+            }
+
+            foreach (var smr in smrs)
+            {
+                if (smr.sharedMesh == null) continue;
+                var bsCount = smr.sharedMesh.blendShapeCount;
+                var isCloth = smr.gameObject.name != bodyMeshName;
+                for (var bi = 0; bi < bsCount; bi++)
+                {
+                    var bsName = smr.sharedMesh.GetBlendShapeName(bi);
+                    var bsVal = smr.GetBlendShapeWeight(bi) / 100f;
+                    if (morphCount > 0) morphsJson.Append(',');
+                    morphsJson.Append('{')
+                        .Append("\"mesh_name\":").Append(JsonEscape(smr.gameObject.name)).Append(',')
+                        .Append("\"morph_name\":").Append(JsonEscape(bsName)).Append(',')
+                        .Append("\"value\":").Append(F4(bsVal)).Append(',')
+                        .Append("\"is_clothing_mesh\":").Append(isCloth ? "true" : "false")
+                        .Append('}');
+                    morphCount++;
+                }
+            }
+            morphsJson.Append(']');
+
+            var propsJson = new StringBuilder("[");
+            var propCount = 0;
+            var sceneRoots = UnityEngine.SceneManagement.SceneManager.GetActiveScene().GetRootGameObjects();
+            foreach (var sr in sceneRoots)
+            {
+                foreach (var tr in sr.GetComponentsInChildren<Transform>(true))
+                {
+                    if (tr == root.transform || boneSet.Contains(tr)) continue;
+                    if (tr.GetComponent<Camera>() != null || tr.GetComponent<Light>() != null) continue;
+                    if (tr.GetComponent<SkinnedMeshRenderer>() != null) continue;
+                    if (tr.GetComponent<MeshRenderer>() == null && tr.parent == null) continue;
+
+                    if (propCount > 0) propsJson.Append(',');
+                    propsJson.Append('{')
+                        .Append("\"name\":").Append(JsonEscape(tr.name)).Append(',')
+                        .Append("\"parent_name\":").Append(tr.parent != null ? JsonEscape(tr.parent.name) : "null").Append(',')
+                        .Append("\"world_position\":").Append(JsonVec3(tr.position)).Append(',')
+                        .Append("\"world_rotation\":").Append(JsonQuat(tr.rotation)).Append(',')
+                        .Append("\"scale\":").Append(JsonVec3(tr.localScale))
+                        .Append('}');
+                    propCount++;
+                }
+            }
+            propsJson.Append(']');
+
+            var dataJson = "{"
+                + "\"active_station\":\"Unity\","
+                + "\"skeleton_type\":" + JsonEscape(skeletonType) + ","
+                + "\"archetype\":\"humanoid\","
+                + "\"armature_name\":" + JsonEscape(root.name) + ","
+                + "\"bones\":" + bonesJson + ","
+                + "\"keyframe_poses\":[],"
+                + "\"prop_nodes\":" + propsJson + ","
+                + "\"morph_targets\":" + morphsJson
+                + "}";
+
+            var summary = $"Захвачена иерархия позы Unity ({root.name}): костей={orderedBones.Count}, пропсов={propCount}, BlendShapes={morphCount}.";
+            return BuildResponse(true, summary, "", dataJson);
+        }
+
+        private sealed class BoneCurveSet
+        {
+            public string RelativePath;
+            public AnimationCurve RotX = new AnimationCurve();
+            public AnimationCurve RotY = new AnimationCurve();
+            public AnimationCurve RotZ = new AnimationCurve();
+            public AnimationCurve RotW = new AnimationCurve();
+            public AnimationCurve PosX;
+            public AnimationCurve PosY;
+            public AnimationCurve PosZ;
+        }
+
+        private sealed class PropCurveSet
+        {
+            public string RelativePath;
+            public Transform Target;
+            public AnimationCurve PosX = new AnimationCurve();
+            public AnimationCurve PosY = new AnimationCurve();
+            public AnimationCurve PosZ = new AnimationCurve();
+            public AnimationCurve RotX = new AnimationCurve();
+            public AnimationCurve RotY = new AnimationCurve();
+            public AnimationCurve RotZ = new AnimationCurve();
+            public AnimationCurve RotW = new AnimationCurve();
+        }
+
+        private sealed class BlendShapeTarget
+        {
+            public SkinnedMeshRenderer Renderer;
+            public string RelativePath;
+            public string BlendShapeName;
+            public int Index;
+            public AnimationCurve Curve = new AnimationCurve();
+        }
+
+        private static string ApplyBakedAnimation(Dictionary<string, object> dict)
+        {
+            if (!dict.TryGetValue("frames", out var framesObj) || !(framesObj is List<object> rawFrames) || rawFrames.Count == 0)
+            {
+                return BuildResponse(false, "", "apply_baked_animation требует непустой массив frames.");
+            }
+
+            var targetHint = GetStr(dict, "target", "");
+            var root = ResolveTargetRigRoot(targetHint);
+            if (root == null)
+            {
+                return BuildResponse(false, "", "Целевой Animator/GameObject для apply_baked_animation в Unity не найден.");
+            }
+
+            var fps = Mathf.Clamp((int)Math.Round(GetFloat(dict, "fps", 30f)), 1, 240);
+            var orderedBones = CollectOrderedSkeletonBones(root);
+
+            // Предварительное кэширование Transform костей, пропсов и BlendShapes до цикла по кадрам
+            var boneCache = new Dictionary<string, Transform>(StringComparer.OrdinalIgnoreCase);
+            foreach (var b in orderedBones)
+            {
+                if (!boneCache.ContainsKey(b.name)) boneCache[b.name] = b;
+            }
+            foreach (var t in root.GetComponentsInChildren<Transform>(true))
+            {
+                if (!boneCache.ContainsKey(t.name)) boneCache[t.name] = t;
+            }
+
+            var propCache = new Dictionary<string, Transform>(StringComparer.OrdinalIgnoreCase);
+            foreach (var sr in UnityEngine.SceneManagement.SceneManager.GetActiveScene().GetRootGameObjects())
+            {
+                foreach (var t in sr.GetComponentsInChildren<Transform>(true))
+                {
+                    if (!propCache.ContainsKey(t.name)) propCache[t.name] = t;
+                }
+            }
+
+            var blendShapeCache = new Dictionary<string, List<BlendShapeTarget>>(StringComparer.OrdinalIgnoreCase);
+            foreach (var smr in root.GetComponentsInChildren<SkinnedMeshRenderer>(true))
+            {
+                if (smr.sharedMesh == null) continue;
+                var relPath = AnimationUtility.CalculateTransformPath(smr.transform, root.transform);
+                var bsCount = smr.sharedMesh.blendShapeCount;
+                for (var i = 0; i < bsCount; i++)
+                {
+                    var bsName = smr.sharedMesh.GetBlendShapeName(i);
+                    if (!blendShapeCache.TryGetValue(bsName, out var list))
+                    {
+                        list = new List<BlendShapeTarget>();
+                        blendShapeCache[bsName] = list;
+                    }
+                    list.Add(new BlendShapeTarget
+                    {
+                        Renderer = smr,
+                        RelativePath = relPath,
+                        BlendShapeName = bsName,
+                        Index = i
+                    });
+                }
+            }
+
+            var sortedFrames = new List<Dictionary<string, object>>();
+            foreach (var item in rawFrames)
+            {
+                if (item is Dictionary<string, object> fDict) sortedFrames.Add(fDict);
+            }
+            sortedFrames.Sort((a, b) => GetFloat(a, "frame", 0f).CompareTo(GetFloat(b, "frame", 0f)));
+
+            var startFrame = (int)Math.Round(GetFloat(sortedFrames[0], "frame", 0f));
+            var endFrame = (int)Math.Round(GetFloat(sortedFrames[sortedFrames.Count - 1], "frame", 0f));
+
+            var boneCurves = new Dictionary<string, BoneCurveSet>(StringComparer.OrdinalIgnoreCase);
+            var propCurves = new Dictionary<string, PropCurveSet>(StringComparer.OrdinalIgnoreCase);
+            var usedBlendShapes = new HashSet<BlendShapeTarget>();
+            var missingBones = new List<string>();
+            var missingProps = new List<string>();
+
+            var undoGroup = Undo.GetCurrentGroup();
+            Undo.SetCurrentGroupName("AI Bio Animation");
+
+            var appliedBoneKeys = 0;
+            var appliedPropKeys = 0;
+            var appliedMorphKeys = 0;
+
+            foreach (var fr in sortedFrames)
+            {
+                var fNum = GetFloat(fr, "frame", 0f);
+                var tSec = (fNum - startFrame) / fps;
+
+                if (fr.TryGetValue("bones", out var bonesObj) && bonesObj is Dictionary<string, object> bonesMap)
+                {
+                    foreach (var kv in bonesMap)
+                    {
+                        if (!(kv.Value is Dictionary<string, object> bData)) continue;
+                        if (!boneCache.TryGetValue(kv.Key, out var bTr))
+                        {
+                            if (!missingBones.Contains(kv.Key)) missingBones.Add(kv.Key);
+                            continue;
+                        }
+
+                        var isRoot = bTr.parent == null || bTr.parent == root.transform
+                            || kv.Key.Equals("hips", StringComparison.OrdinalIgnoreCase)
+                            || kv.Key.Equals("pelvis", StringComparison.OrdinalIgnoreCase)
+                            || kv.Key.Equals("hip", StringComparison.OrdinalIgnoreCase);
+
+                        Quaternion lRot = bTr.localRotation;
+                        if (TryReadQuat(bData, "local_rotation", out var parsedLr))
+                        {
+                            lRot = parsedLr;
+                        }
+                        else if (TryReadQuat(bData, "world_rotation", out var parsedWr))
+                        {
+                            lRot = bTr.parent != null ? Quaternion.Inverse(bTr.parent.rotation) * parsedWr : parsedWr;
+                        }
+
+                        if (!boneCurves.TryGetValue(bTr.name, out var bc))
+                        {
+                            bc = new BoneCurveSet
+                            {
+                                RelativePath = AnimationUtility.CalculateTransformPath(bTr, root.transform)
+                            };
+                            if (isRoot)
+                            {
+                                bc.PosX = new AnimationCurve();
+                                bc.PosY = new AnimationCurve();
+                                bc.PosZ = new AnimationCurve();
+                            }
+                            boneCurves[bTr.name] = bc;
+                        }
+
+                        bc.RotX.AddKey(tSec, lRot.x);
+                        bc.RotY.AddKey(tSec, lRot.y);
+                        bc.RotZ.AddKey(tSec, lRot.z);
+                        bc.RotW.AddKey(tSec, lRot.w);
+
+                        Vector3? targetLocalPos = null;
+                        if (isRoot && TryReadVec3(bData, "world_position", out var wPos))
+                        {
+                            targetLocalPos = bTr.parent != null ? bTr.parent.InverseTransformPoint(wPos) : wPos;
+                        }
+                        else if (isRoot && TryReadVec3(bData, "local_position", out var lPos))
+                        {
+                            targetLocalPos = lPos;
+                        }
+
+                        if (targetLocalPos.HasValue && bc.PosX != null)
+                        {
+                            bc.PosX.AddKey(tSec, targetLocalPos.Value.x);
+                            bc.PosY.AddKey(tSec, targetLocalPos.Value.y);
+                            bc.PosZ.AddKey(tSec, targetLocalPos.Value.z);
+                        }
+
+                        Undo.RecordObject(bTr, "AI Bio Animation Bone");
+                        bTr.localRotation = lRot;
+                        if (targetLocalPos.HasValue) bTr.localPosition = targetLocalPos.Value;
+                        appliedBoneKeys++;
+                    }
+                }
+
+                if (fr.TryGetValue("props", out var propsObj) && propsObj is Dictionary<string, object> propsMap)
+                {
+                    foreach (var kv in propsMap)
+                    {
+                        if (!(kv.Value is Dictionary<string, object> pData)) continue;
+                        if (!propCache.TryGetValue(kv.Key, out var pTr))
+                        {
+                            if (!missingProps.Contains(kv.Key)) missingProps.Add(kv.Key);
+                            continue;
+                        }
+
+                        Undo.RecordObject(pTr, "AI Bio Animation Prop");
+                        if (TryReadVec3(pData, "world_position", out var pWp)) pTr.position = pWp;
+                        if (TryReadQuat(pData, "world_rotation", out var pWr)) pTr.rotation = pWr;
+
+                        if (pTr.IsChildOf(root.transform))
+                        {
+                            if (!propCurves.TryGetValue(pTr.name, out var pc))
+                            {
+                                pc = new PropCurveSet
+                                {
+                                    RelativePath = AnimationUtility.CalculateTransformPath(pTr, root.transform),
+                                    Target = pTr
+                                };
+                                propCurves[pTr.name] = pc;
+                            }
+                            pc.PosX.AddKey(tSec, pTr.localPosition.x);
+                            pc.PosY.AddKey(tSec, pTr.localPosition.y);
+                            pc.PosZ.AddKey(tSec, pTr.localPosition.z);
+                            pc.RotX.AddKey(tSec, pTr.localRotation.x);
+                            pc.RotY.AddKey(tSec, pTr.localRotation.y);
+                            pc.RotZ.AddKey(tSec, pTr.localRotation.z);
+                            pc.RotW.AddKey(tSec, pTr.localRotation.w);
+                        }
+                        appliedPropKeys++;
+                    }
+                }
+
+                if (fr.TryGetValue("morphs", out var morphsObj) && morphsObj is Dictionary<string, object> morphsMap)
+                {
+                    foreach (var kv in morphsMap)
+                    {
+                        if (!blendShapeCache.TryGetValue(kv.Key, out var targets)) continue;
+                        var raw = Convert.ToSingle(kv.Value, CultureInfo.InvariantCulture);
+                        var weight = Mathf.Abs(raw) <= 1.0001f ? raw * 100f : raw;
+                        foreach (var tgt in targets)
+                        {
+                            tgt.Curve.AddKey(tSec, weight);
+                            usedBlendShapes.Add(tgt);
+                            Undo.RecordObject(tgt.Renderer, "AI Bio Animation BlendShape");
+                            tgt.Renderer.SetBlendShapeWeight(tgt.Index, weight);
+                            appliedMorphKeys++;
+                        }
+                    }
+                }
+            }
+
+            var animDir = "Assets/Imported/Animations";
+            Directory.CreateDirectory(Path.GetFullPath(animDir));
+            var clipPath = $"{animDir}/{root.name}_BioTransition.anim";
+            var clip = AssetDatabase.LoadAssetAtPath<AnimationClip>(clipPath);
+            if (clip == null)
+            {
+                clip = new AnimationClip { frameRate = fps };
+                AssetDatabase.CreateAsset(clip, clipPath);
+                Undo.RegisterCreatedObjectUndo(clip, "AI Bio Animation Clip");
+            }
+            else
+            {
+                Undo.RecordObject(clip, "AI Bio Animation Clip");
+                clip.ClearCurves();
+                clip.frameRate = fps;
+            }
+
+            foreach (var bc in boneCurves.Values)
+            {
+                clip.SetCurve(bc.RelativePath, typeof(Transform), "localRotation.x", bc.RotX);
+                clip.SetCurve(bc.RelativePath, typeof(Transform), "localRotation.y", bc.RotY);
+                clip.SetCurve(bc.RelativePath, typeof(Transform), "localRotation.z", bc.RotZ);
+                clip.SetCurve(bc.RelativePath, typeof(Transform), "localRotation.w", bc.RotW);
+                if (bc.PosX != null)
+                {
+                    clip.SetCurve(bc.RelativePath, typeof(Transform), "localPosition.x", bc.PosX);
+                    clip.SetCurve(bc.RelativePath, typeof(Transform), "localPosition.y", bc.PosY);
+                    clip.SetCurve(bc.RelativePath, typeof(Transform), "localPosition.z", bc.PosZ);
+                }
+            }
+
+            foreach (var pc in propCurves.Values)
+            {
+                clip.SetCurve(pc.RelativePath, typeof(Transform), "localPosition.x", pc.PosX);
+                clip.SetCurve(pc.RelativePath, typeof(Transform), "localPosition.y", pc.PosY);
+                clip.SetCurve(pc.RelativePath, typeof(Transform), "localPosition.z", pc.PosZ);
+                clip.SetCurve(pc.RelativePath, typeof(Transform), "localRotation.x", pc.RotX);
+                clip.SetCurve(pc.RelativePath, typeof(Transform), "localRotation.y", pc.RotY);
+                clip.SetCurve(pc.RelativePath, typeof(Transform), "localRotation.z", pc.RotZ);
+                clip.SetCurve(pc.RelativePath, typeof(Transform), "localRotation.w", pc.RotW);
+            }
+
+            foreach (var tgt in usedBlendShapes)
+            {
+                clip.SetCurve(tgt.RelativePath, typeof(SkinnedMeshRenderer), "blendShape." + tgt.BlendShapeName, tgt.Curve);
+            }
+
+            clip.EnsureQuaternionContinuity();
+            EditorUtility.SetDirty(clip);
+            AssetDatabase.SaveAssets();
+            Undo.CollapseUndoOperations(undoGroup);
+
+            var dataJson = "{"
+                + "\"armature\":" + JsonEscape(root.name) + ","
+                + "\"clipPath\":" + JsonEscape(clipPath) + ","
+                + "\"fps\":" + fps.ToString(CultureInfo.InvariantCulture) + ","
+                + "\"start_frame\":" + startFrame.ToString(CultureInfo.InvariantCulture) + ","
+                + "\"end_frame\":" + endFrame.ToString(CultureInfo.InvariantCulture) + ","
+                + "\"frames_count\":" + sortedFrames.Count.ToString(CultureInfo.InvariantCulture) + ","
+                + "\"applied_bone_keys\":" + appliedBoneKeys.ToString(CultureInfo.InvariantCulture) + ","
+                + "\"applied_prop_keys\":" + appliedPropKeys.ToString(CultureInfo.InvariantCulture) + ","
+                + "\"applied_morph_keys\":" + appliedMorphKeys.ToString(CultureInfo.InvariantCulture) + ","
+                + "\"missing_bones\":" + JsonStringArray(missingBones) + ","
+                + "\"missing_props\":" + JsonStringArray(missingProps)
+                + "}";
+
+            var summary = $"Запечена анимация apply_baked_animation в Unity ({fps} FPS, {clipPath}): костей={appliedBoneKeys}, пропсов={appliedPropKeys}, BlendShapes={appliedMorphKeys}.";
+            return BuildResponse(true, summary, "", dataJson);
+        }
+
+        private static bool TryReadVec3(Dictionary<string, object> parent, string key, out Vector3 vec)
+        {
+            vec = Vector3.zero;
+            if (!parent.TryGetValue(key, out var raw) || !(raw is Dictionary<string, object> d)) return false;
+            vec = new Vector3(GetFloat(d, "x", 0f), GetFloat(d, "y", 0f), GetFloat(d, "z", 0f));
+            return true;
+        }
+
+        private static bool TryReadQuat(Dictionary<string, object> parent, string key, out Quaternion quat)
+        {
+            quat = Quaternion.identity;
+            if (!parent.TryGetValue(key, out var raw) || !(raw is Dictionary<string, object> d)) return false;
+            var q = new Quaternion(GetFloat(d, "x", 0f), GetFloat(d, "y", 0f), GetFloat(d, "z", 0f), GetFloat(d, "w", 1f));
+            quat = (q.x * q.x + q.y * q.y + q.z * q.z + q.w * q.w) > 1e-8f ? Quaternion.Normalize(q) : Quaternion.identity;
+            return true;
+        }
+
+        private static string F3(float v) => (float.IsNaN(v) || float.IsInfinity(v) ? 0f : v).ToString("0.###", CultureInfo.InvariantCulture);
+        private static string F4(float v) => (float.IsNaN(v) || float.IsInfinity(v) ? 0f : v).ToString("0.####", CultureInfo.InvariantCulture);
+        private static string F6(float v) => (float.IsNaN(v) || float.IsInfinity(v) ? 0f : v).ToString("0.######", CultureInfo.InvariantCulture);
+
+        private static string JsonVec3(Vector3 v) =>
+            "{\"x\":" + F4(v.x) + ",\"y\":" + F4(v.y) + ",\"z\":" + F4(v.z) + "}";
+
+        private static string JsonQuat(Quaternion q)
+        {
+            var n = (q.x * q.x + q.y * q.y + q.z * q.z + q.w * q.w) > 1e-8f ? Quaternion.Normalize(q) : Quaternion.identity;
+            return "{\"x\":" + F6(n.x) + ",\"y\":" + F6(n.y) + ",\"z\":" + F6(n.z) + ",\"w\":" + F6(n.w) + "}";
         }
 
         private static Texture2D FindUnityTextureBySuffix(string folder, string suffix)

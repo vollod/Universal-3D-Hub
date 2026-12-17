@@ -50,3 +50,34 @@
   2. Сливает и переименовывает вертекс-группы и кости через `bone_mapping.json` (с очисткой `.001+` и нормализацией весов);
   3. При `fitClothing: true` (или `bodyTarget`) подгоняет одежду через `Shrinkwrap + DataTransfer + CorrectiveSmooth` и при указании `exportPath` экспортирует Y-Up FBX обратно в DAZ Studio (`export_daz_fbx`).
 
+## 6. Авто-JCM и процедурная физика одежды/украшений при анимации (`solve_bio_transition`)
+После посадки одежды и креплений для запекания анимации с авто-морфами складок (`auto_jcm_morphs.include_clothing_meshes: true`), вторичной физикой юбок/плащей (`min_inward_angle_deg: -5.0` против прохождения сквозь ноги) и маятником серёг/подвесок (`jewelry_pendulums`) используй `solve_bio_transition`:
+```agent_tool
+{
+  "action": "solve_bio_transition",
+  "archetype": "humanoid",
+  "fps": 30,
+  "start_frame": 0,
+  "end_frame": 60,
+  "easing": "ease_in_out_back",
+  "calibrate_morphed_bone_lengths": true,
+  "spine_follow_through": { "enabled": true, "delay_frames_per_joint": 2.5 },
+  "ik_limbs": { "floor_level": 0.0, "locked_effectors": ["left_leg", "right_leg"] },
+  "procedural_anatomy": {
+    "tail_wave": { "enabled": false, "frequency_hz": 1.2, "amplitude_deg": 15.0, "keep_above_floor": true },
+    "wing_flap": { "enabled": false, "frequency_hz": 1.5, "amplitude_deg": 35.0, "feather_phase_delay": 0.12 }
+  },
+  "auto_jcm_morphs": { "enabled": true, "include_clothing_meshes": true, "strength_multiplier": 1.0 },
+  "procedural_physics": {
+    "breathing": { "enabled": true, "rate_hz": 0.25, "amplitude": 0.8 },
+    "pectorals": { "enabled": true, "stiffness": 140.0, "damping": 9.0 },
+    "hair": { "enabled": true, "stiffness": 95.0, "damping": 6.5, "chain_delay": 0.08 },
+    "clothing": { "enabled": true, "stiffness": 110.0, "damping": 7.5, "chain_delay": 0.1, "min_inward_angle_deg": -5.0 },
+    "jewelry_pendulums": { "enabled": true, "gravity": 9.81, "damping": 0.92 }
+  },
+  "rigid_sockets": [
+    { "prop_node": "Weapon_Right", "attach_bone": "rHand", "maintain_initial_offset": true }
+  ]
+}
+```
+

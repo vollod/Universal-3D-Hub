@@ -53,3 +53,34 @@
   mat.SetTexture("_MetallicGlossMap", AssetDatabase.LoadAssetAtPath<Texture2D>("Assets/Imported/T_Asset_MaskMap.png"));
   AssetDatabase.CreateAsset(mat, "Assets/Imported/M_Asset.mat");
   ```
+
+## 4. Процедурная анимация в Unity (`solve_bio_transition`)
+Для автоматического расчёта и запекания `AnimationClip` (левосторонняя `Y-Up`, масштаб `0.01f`, `Undo`), кривых `SkinnedMeshRenderer` BlendShapes (дыхание, JCM тела и одежды) и жёстких сокетов оружия/украшений в Unity вызывай `solve_bio_transition`:
+```agent_tool
+{
+  "action": "solve_bio_transition",
+  "archetype": "humanoid",
+  "fps": 30,
+  "start_frame": 0,
+  "end_frame": 60,
+  "easing": "ease_in_out_back",
+  "calibrate_morphed_bone_lengths": true,
+  "spine_follow_through": { "enabled": true, "delay_frames_per_joint": 2.5 },
+  "ik_limbs": { "floor_level": 0.0, "locked_effectors": ["left_leg", "right_leg"] },
+  "procedural_anatomy": {
+    "tail_wave": { "enabled": false, "frequency_hz": 1.2, "amplitude_deg": 15.0, "keep_above_floor": true },
+    "wing_flap": { "enabled": false, "frequency_hz": 1.5, "amplitude_deg": 35.0, "feather_phase_delay": 0.12 }
+  },
+  "auto_jcm_morphs": { "enabled": true, "include_clothing_meshes": true, "strength_multiplier": 1.0 },
+  "procedural_physics": {
+    "breathing": { "enabled": true, "rate_hz": 0.25, "amplitude": 0.8 },
+    "pectorals": { "enabled": true, "stiffness": 140.0, "damping": 9.0 },
+    "hair": { "enabled": true, "stiffness": 95.0, "damping": 6.5, "chain_delay": 0.08 },
+    "clothing": { "enabled": true, "stiffness": 110.0, "damping": 7.5, "chain_delay": 0.1, "min_inward_angle_deg": -5.0 },
+    "jewelry_pendulums": { "enabled": true, "gravity": 9.81, "damping": 0.92 }
+  },
+  "rigid_sockets": [
+    { "prop_node": "Weapon_Right", "attach_bone": "RightHand", "maintain_initial_offset": true }
+  ]
+}
+```

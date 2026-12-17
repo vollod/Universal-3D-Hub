@@ -17,7 +17,7 @@ public sealed class AppSettings
     public double? FloatingCommandLeft { get; set; }
     public double? FloatingCommandTop { get; set; }
     public double FloatingCommandWidth { get; set; } = 420;
-    public double FloatingCommandHeight { get; set; } = 195;
+    public double FloatingCommandHeight { get; set; } = 310;
 
     // Рабочие директории
     public string WorkspaceRoot { get; set; } = @"D:\Ai_Box\3D_Hub_Workspace";

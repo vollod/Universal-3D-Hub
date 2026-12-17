@@ -1,5 +1,6 @@
 using System.ComponentModel;
 using System.Windows;
+using System.Windows.Controls;
 using System.Windows.Input;
 using Universal3DHub.Models;
 using Universal3DHub.Services;
@@ -23,6 +24,7 @@ public partial class FloatingCommandWindow : Window
         DataContext = copilotViewModel;
 
         RestoreBoundsSafe();
+        Loaded += (_, _) => AgentOutputTextBox.ScrollToEnd();
     }
 
     protected override void OnSourceInitialized(EventArgs e)
@@ -56,12 +58,17 @@ public partial class FloatingCommandWindow : Window
         Close();
     }
 
+    private void OnAgentOutputTextChanged(object sender, TextChangedEventArgs e)
+    {
+        AgentOutputTextBox.ScrollToEnd();
+    }
+
     private void RestoreBoundsSafe()
     {
         var w = _settings.FloatingCommandWidth;
         var h = _settings.FloatingCommandHeight;
         Width = w >= MinWidth ? w : 420;
-        Height = h >= MinHeight ? h : 195;
+        Height = h >= MinHeight ? h : 310;
 
         var vLeft = SystemParameters.VirtualScreenLeft;
         var vTop = SystemParameters.VirtualScreenTop;

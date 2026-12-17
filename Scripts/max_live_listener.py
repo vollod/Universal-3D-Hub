@@ -1,4 +1,4 @@
-"""
+r"""
 Universal 3D Hub — Live Command Listener for Autodesk 3ds Max 2024+ (Этап 4+)
 
 Запуск в уже открытом 3ds Max:
@@ -7,13 +7,14 @@ Universal 3D Hub — Live Command Listener for Autodesk 3ds Max 2024+ (Этап 
 
 Возможности:
   - Слушает TCP JSON-команды на 127.0.0.1:17347.
-  - Поддерживает ping, inspect_scene, атомарные action и произвольный exec в главном Qt-потоке.
-  - Автоматически оборачивает выполнение в pymxs.undo(True, "Universal3DHub AI").
+  - Поддерживает ping, inspect_scene, атомарные action (включая capture_scene_pose_hierarchy и apply_baked_animation) и произвольный exec в главном Qt-потоке.
+  - Автоматически оборачивает выполнение в pymxs.undo(True, "AI Bio Animation").
 """
 
 import contextlib
 import io
 import json
+import math
 import os
 import queue
 import socket
@@ -156,10 +157,495 @@ def _resolve_target_nodes(target_name: str | None) -> list:
     return sel if sel else list(rt.objects)
 
 
+def _max_to_cm_factor() -> float:
+    scale = 1.0
+    unit_type = "Centimeters"
+    with contextlib.suppress(Exception):
+        scale = float(rt.units.SystemScale)
+        unit_type = str(rt.units.SystemType)
+    table = {
+        "Millimeters": 0.1,
+        "Centimeters": 1.0,
+        "Meters": 100.0,
+        "Kilometers": 100000.0,
+        "Inches": 2.54,
+        "Feet": 30.48,
+        "Miles": 160934.4,
+    }
+    for key, factor in table.items():
+        if key.lower() in unit_type.lower():
+            return factor * scale
+    return scale
+
+
+def _safe_float(val, default: float = 0.0) -> float:
+    try:
+        f = float(val)
+        return f if math.isfinite(f) else default
+    except Exception:
+        return default
+
+
+def _max_vec_to_solver(pt, factor_cm: float) -> dict:
+    return {
+        "x": round(_safe_float(getattr(pt, "x", 0.0)) * factor_cm, 4),
+        "y": round(_safe_float(getattr(pt, "y", 0.0)) * factor_cm, 4),
+        "z": round(_safe_float(getattr(pt, "z", 0.0)) * factor_cm, 4),
+    }
+
+
+def _max_quat_to_solver(q) -> dict:
+    qx = _safe_float(getattr(q, "x", 0.0), 0.0)
+    qy = _safe_float(getattr(q, "y", 0.0), 0.0)
+    qz = _safe_float(getattr(q, "z", 0.0), 0.0)
+    qw = _safe_float(getattr(q, "w", 1.0), 1.0)
+    norm = math.sqrt(qx * qx + qy * qy + qz * qz + qw * qw)
+    if norm < 1e-8:
+        return {"x": 0.0, "y": 0.0, "z": 0.0, "w": 1.0}
+    return {
+        "x": round(qx / norm, 6),
+        "y": round(qy / norm, 6),
+        "z": round(qz / norm, 6),
+        "w": round(qw / norm, 6),
+    }
+
+
+def _detect_max_skeleton_type(bone_names: list[str], hint: str | None) -> str:
+    if hint:
+        return hint
+    lowered = {b.lower() for b in bone_names}
+    if "thigh_l" in lowered and "calf_l" in lowered:
+        return "Ue5Mannequin"
+    if "hips" in lowered and ("leftupperleg" in lowered or "leftfoot" in lowered):
+        return "UnityHumanoid"
+    if "l_thigh" in lowered or "l_forearm" in lowered:
+        return "Genesis9"
+    if "lthighbend" in lowered or "lforearmbend" in lowered:
+        return "Genesis8Female"
+    return "Genesis8Female"
+
+
+def _collect_max_skeleton_and_meshes(target_hint: str | None):
+    all_objects = list(rt.objects)
+    skin_bone_names: list[str] = []
+    skinned_meshes = []
+
+    for obj in all_objects:
+        with contextlib.suppress(Exception):
+            for m in obj.modifiers:
+                if str(rt.classOf(m)) == "Skin":
+                    skinned_meshes.append(obj)
+                    b_count = int(rt.skinOps.GetNumberBones(m))
+                    for b_idx in range(1, b_count + 1):
+                        b_name = str(rt.skinOps.GetBoneName(m, b_idx, 1))
+                        if b_name and b_name not in skin_bone_names:
+                            skin_bone_names.append(b_name)
+
+    bone_set: dict[str, object] = {}
+    for b_name in skin_bone_names:
+        node = rt.getNodeByName(b_name)
+        if node is not None:
+            bone_set[str(node.name)] = node
+
+    if not bone_set:
+        root_hint = rt.getNodeByName(target_hint) if target_hint else None
+        candidates = [root_hint] if root_hint is not None else all_objects
+        for obj in candidates:
+            cls = ""
+            with contextlib.suppress(Exception):
+                cls = str(rt.classOf(obj))
+            if cls in ("BoneGeometry", "Biped_Object") or (root_hint is not None and obj.parent == root_hint):
+                bone_set[str(obj.name)] = obj
+
+    ordered_bones: list = []
+    visited: set[str] = set()
+
+    def _visit(node) -> None:
+        n_name = str(node.name)
+        if n_name in visited:
+            return
+        parent = getattr(node, "parent", None)
+        if parent is not None and str(parent.name) in bone_set:
+            _visit(parent)
+        visited.add(n_name)
+        ordered_bones.append(node)
+
+    for node in bone_set.values():
+        _visit(node)
+
+    return ordered_bones, skinned_meshes, all_objects
+
+
+def _capture_scene_pose_hierarchy(payload: dict) -> dict:
+    target_hint = str(payload.get("target") or payload.get("armatureName") or "").strip() or None
+    skeleton_hint = str(payload.get("skeletonHint") or "").strip() or None
+
+    ordered_bones, skinned_meshes, all_objects = _collect_max_skeleton_and_meshes(target_hint)
+    if not ordered_bones:
+        return {"ok": False, "output": "", "error": "Скелет/кости для capture_scene_pose_hierarchy в 3ds Max не найдены."}
+
+    factor_cm = _max_to_cm_factor()
+    bone_names = [str(b.name) for b in ordered_bones]
+    bone_name_set = set(bone_names)
+    skeleton_type = _detect_max_skeleton_type(bone_names, skeleton_hint)
+
+    world_pos_by_name = {}
+    bones_out = []
+    for node in ordered_bones:
+        b_name = str(node.name)
+        parent = getattr(node, "parent", None)
+        parent_name = str(parent.name) if (parent is not None and str(parent.name) in bone_name_set) else None
+
+        tm = node.transform
+        w_pos = tm.pos
+        w_rot = tm.rotationPart
+        w_pos_obj = _max_vec_to_solver(w_pos, factor_cm)
+        world_pos_by_name[b_name] = w_pos_obj
+
+        if parent_name and parent is not None:
+            local_tm = tm * rt.inverse(parent.transform)
+            l_pos = local_tm.pos
+            l_rot = local_tm.rotationPart
+            p_pos = world_pos_by_name[parent_name]
+            dx = w_pos_obj["x"] - p_pos["x"]
+            dy = w_pos_obj["y"] - p_pos["y"]
+            dz = w_pos_obj["z"] - p_pos["z"]
+            cal_len_cm = math.sqrt(dx * dx + dy * dy + dz * dz)
+        else:
+            l_pos = w_pos
+            l_rot = w_rot
+            cal_len_cm = 0.0
+
+        s_val = getattr(node, "scale", rt.Point3(1.0, 1.0, 1.0))
+        bones_out.append({
+            "name": b_name,
+            "parent_name": parent_name,
+            "world_position": w_pos_obj,
+            "world_rotation": _max_quat_to_solver(w_rot),
+            "local_position": _max_vec_to_solver(l_pos, factor_cm),
+            "local_rotation": _max_quat_to_solver(l_rot),
+            "scale": {
+                "x": round(_safe_float(getattr(s_val, "x", 1.0), 1.0), 4),
+                "y": round(_safe_float(getattr(s_val, "y", 1.0), 1.0), 4),
+                "z": round(_safe_float(getattr(s_val, "z", 1.0), 1.0), 4),
+            },
+            "calibrated_length_cm": round(cal_len_cm, 3),
+        })
+
+    frame_set: set[int] = set()
+    for node in ordered_bones:
+        with contextlib.suppress(Exception):
+            rot_ctrl = node.rotation.controller
+            for k in list(rot_ctrl.keys):
+                frame_set.add(int(round(float(k.time.frame))))
+    sampled_frames = sorted(frame_set)[:24]
+    keyframe_poses = []
+    for f_int in sampled_frames:
+        pose_bones = {}
+        with pymxs.attime(rt.Time(f_int)):
+            for node in ordered_bones:
+                b_name = str(node.name)
+                parent = getattr(node, "parent", None)
+                if parent is not None and str(parent.name) in bone_name_set:
+                    ltm = node.transform * rt.inverse(parent.transform)
+                else:
+                    ltm = node.transform
+                pose_bones[b_name] = {
+                    "local_position": _max_vec_to_solver(ltm.pos, factor_cm),
+                    "local_rotation": _max_quat_to_solver(ltm.rotationPart),
+                }
+        keyframe_poses.append({"frame": f_int, "bones": pose_bones})
+
+    skinned_names = {str(o.name) for o in skinned_meshes}
+    body_mesh_name = None
+    max_verts = -1
+    for m_obj in all_objects:
+        with contextlib.suppress(Exception):
+            if rt.superClassOf(m_obj) != rt.GeometryClass:
+                continue
+            v_cnt = int(rt.getNumVerts(m_obj.mesh))
+            low = str(m_obj.name).lower()
+            if not any(t in low for t in ("cloth", "dress", "shirt", "jacket", "skirt", "pants", "shoes", "hair")):
+                if v_cnt > max_verts:
+                    max_verts = v_cnt
+                    body_mesh_name = str(m_obj.name)
+
+    morph_targets = []
+    for obj in all_objects:
+        obj_name = str(obj.name)
+        is_cloth = obj_name != body_mesh_name and any(
+            t in obj_name.lower() for t in ("cloth", "dress", "shirt", "jacket", "skirt", "pants", "shoes", "hair")
+        )
+        with contextlib.suppress(Exception):
+            for m in obj.modifiers:
+                if str(rt.classOf(m)) != "Morpher":
+                    continue
+                for ch_idx in range(1, 101):
+                    if not rt.WM3_MC_HasData(m, ch_idx):
+                        continue
+                    ch_name = str(rt.WM3_MC_GetName(m, ch_idx))
+                    if not ch_name:
+                        continue
+                    ch_val = _safe_float(rt.WM3_MC_GetValue(m, ch_idx), 0.0) / 100.0
+                    morph_targets.append({
+                        "mesh_name": obj_name,
+                        "morph_name": ch_name,
+                        "value": round(ch_val, 4),
+                        "is_clothing_mesh": is_cloth,
+                    })
+
+    prop_nodes = []
+    for obj in all_objects:
+        o_name = str(obj.name)
+        if o_name in bone_name_set or o_name in skinned_names:
+            continue
+        with contextlib.suppress(Exception):
+            sc = str(rt.superClassOf(obj))
+            if sc in ("camera", "light"):
+                continue
+        parent = getattr(obj, "parent", None)
+        tm = obj.transform
+        s_val = getattr(obj, "scale", rt.Point3(1.0, 1.0, 1.0))
+        prop_nodes.append({
+            "name": o_name,
+            "parent_name": str(parent.name) if parent is not None else None,
+            "world_position": _max_vec_to_solver(tm.pos, factor_cm),
+            "world_rotation": _max_quat_to_solver(tm.rotationPart),
+            "scale": {
+                "x": round(_safe_float(getattr(s_val, "x", 1.0), 1.0), 4),
+                "y": round(_safe_float(getattr(s_val, "y", 1.0), 1.0), 4),
+                "z": round(_safe_float(getattr(s_val, "z", 1.0), 1.0), 4),
+            },
+        })
+
+    armature_name = target_hint or (str(ordered_bones[0].name) if ordered_bones else "MaxSkeleton")
+    data = {
+        "active_station": "Max3ds",
+        "skeleton_type": skeleton_type,
+        "archetype": "humanoid",
+        "armature_name": armature_name,
+        "bones": bones_out,
+        "keyframe_poses": keyframe_poses,
+        "prop_nodes": prop_nodes,
+        "morph_targets": morph_targets,
+    }
+    return {
+        "ok": True,
+        "output": f"Захвачена иерархия позы 3ds Max ({armature_name}): костей={len(bones_out)}, пропсов={len(prop_nodes)}, морфов={len(morph_targets)}.",
+        "error": "",
+        "data": data,
+    }
+
+
+def _apply_baked_animation(payload: dict) -> dict:
+    frames = payload.get("frames")
+    if not isinstance(frames, list) or len(frames) == 0:
+        return {"ok": False, "output": "", "error": "apply_baked_animation требует непустой массив frames."}
+
+    target_hint = str(payload.get("target") or "").strip() or None
+    ordered_bones, _, all_objects = _collect_max_skeleton_and_meshes(target_hint)
+
+    fps_val = max(1, min(240, int(payload.get("fps", 30))))
+    factor_cm = _max_to_cm_factor()
+    cm_to_max = 1.0 / factor_cm if factor_cm > 1e-6 else 1.0
+    clear_range = bool(payload.get("clear_range", True))
+
+    sorted_frames = sorted((f for f in frames if isinstance(f, dict)), key=lambda f: int(f.get("frame", 0)))
+    frame_nums = [int(f.get("frame", 0)) for f in sorted_frames]
+    frame_min = min(frame_nums)
+    frame_max = max(frame_nums)
+
+    # Предварительное кэширование словарей костей, пропсов и каналов Morpher до цикла по кадрам
+    bone_cache: dict[str, object] = {}
+    for b in ordered_bones:
+        b_name = str(b.name)
+        bone_cache[b_name] = b
+        bone_cache[b_name.lower()] = b
+
+    prop_cache: dict[str, object] = {}
+    morph_cache: dict[str, list[tuple]] = {}
+    for obj in all_objects:
+        o_name = str(obj.name)
+        prop_cache[o_name] = obj
+        prop_cache[o_name.lower()] = obj
+        with contextlib.suppress(Exception):
+            for m in obj.modifiers:
+                if str(rt.classOf(m)) != "Morpher":
+                    continue
+                for ch_idx in range(1, 101):
+                    if not rt.WM3_MC_HasData(m, ch_idx):
+                        continue
+                    ch_name = str(rt.WM3_MC_GetName(m, ch_idx))
+                    if not ch_name:
+                        continue
+                    morph_cache.setdefault(ch_name, []).append((m, ch_idx))
+                    morph_cache.setdefault(ch_name.lower(), []).append((m, ch_idx))
+
+    applied_bone_keys = 0
+    applied_prop_keys = 0
+    applied_morph_keys = 0
+    missing_bones: list[str] = []
+    missing_props: list[str] = []
+
+    with pymxs.undo(True, "AI Bio Animation"):
+        with contextlib.suppress(Exception):
+            rt.frameRate = fps_val
+            cur_start = int(rt.animationRange.start.frame) if hasattr(rt.animationRange.start, "frame") else 0
+            cur_end = int(rt.animationRange.end.frame) if hasattr(rt.animationRange.end, "frame") else 100
+            if frame_min < cur_start or frame_max > cur_end:
+                rt.animationRange = rt.interval(min(cur_start, frame_min), max(cur_end, frame_max))
+
+        if clear_range:
+            for b in ordered_bones:
+                for ctrl_prop in ("position", "rotation"):
+                    with contextlib.suppress(Exception):
+                        ctrl = getattr(b, ctrl_prop).controller
+                        for k_idx in range(ctrl.keys.count, 0, -1):
+                            k_f = float(ctrl.keys[k_idx - 1].time.frame)
+                            if frame_min <= k_f <= frame_max:
+                                rt.deleteKey(ctrl, k_idx)
+
+        with pymxs.animate(True):
+            for fr in sorted_frames:
+                f_int = int(fr.get("frame", 0))
+                with pymxs.attime(rt.Time(f_int)):
+                    bones_map = fr.get("bones") if isinstance(fr.get("bones"), dict) else {}
+                    for b_key, b_val in bones_map.items():
+                        if not isinstance(b_val, dict):
+                            continue
+                        b_node = bone_cache.get(str(b_key)) or bone_cache.get(str(b_key).lower())
+                        if b_node is None:
+                            b_node = rt.getNodeByName(str(b_key))
+                        if b_node is None:
+                            if str(b_key) not in missing_bones:
+                                missing_bones.append(str(b_key))
+                            continue
+
+                        parent = getattr(b_node, "parent", None)
+                        is_root = parent is None or str(b_node.name).lower() in ("hip", "hips", "pelvis", "root")
+                        wr = b_val.get("world_rotation")
+                        lr = b_val.get("local_rotation")
+                        wp = b_val.get("world_position")
+
+                        cur_tm = b_node.transform
+                        target_pos = (
+                            rt.Point3(
+                                _safe_float(wp.get("x", 0.0)) * cm_to_max,
+                                _safe_float(wp.get("y", 0.0)) * cm_to_max,
+                                _safe_float(wp.get("z", 0.0)) * cm_to_max,
+                            )
+                            if (is_root and isinstance(wp, dict))
+                            else cur_tm.pos
+                        )
+
+                        if isinstance(wr, dict):
+                            q = rt.Quat(
+                                _safe_float(wr.get("x", 0.0)),
+                                _safe_float(wr.get("y", 0.0)),
+                                _safe_float(wr.get("z", 0.0)),
+                                _safe_float(wr.get("w", 1.0), 1.0),
+                            )
+                            rot_mat = q.toMatrix()
+                            rot_mat.pos = target_pos
+                            b_node.transform = rot_mat
+                            applied_bone_keys += 1
+                        elif isinstance(lr, dict):
+                            lq = rt.Quat(
+                                _safe_float(lr.get("x", 0.0)),
+                                _safe_float(lr.get("y", 0.0)),
+                                _safe_float(lr.get("z", 0.0)),
+                                _safe_float(lr.get("w", 1.0), 1.0),
+                            )
+                            rot_mat = lq.toMatrix()
+                            if parent is not None:
+                                rot_mat = rot_mat * parent.transform
+                            if not (is_root and isinstance(wp, dict)):
+                                rot_mat.pos = cur_tm.pos
+                            else:
+                                rot_mat.pos = target_pos
+                            b_node.transform = rot_mat
+                            applied_bone_keys += 1
+
+                    props_map = fr.get("props") if isinstance(fr.get("props"), dict) else {}
+                    for p_key, p_val in props_map.items():
+                        if not isinstance(p_val, dict):
+                            continue
+                        p_node = prop_cache.get(str(p_key)) or prop_cache.get(str(p_key).lower()) or rt.getNodeByName(str(p_key))
+                        if p_node is None:
+                            if str(p_key) not in missing_props:
+                                missing_props.append(str(p_key))
+                            continue
+                        p_tm = p_node.transform
+                        p_wp = p_val.get("world_position")
+                        p_wr = p_val.get("world_rotation")
+                        new_pos = (
+                            rt.Point3(
+                                _safe_float(p_wp.get("x", 0.0)) * cm_to_max,
+                                _safe_float(p_wp.get("y", 0.0)) * cm_to_max,
+                                _safe_float(p_wp.get("z", 0.0)) * cm_to_max,
+                            )
+                            if isinstance(p_wp, dict)
+                            else p_tm.pos
+                        )
+                        if isinstance(p_wr, dict):
+                            pq = rt.Quat(
+                                _safe_float(p_wr.get("x", 0.0)),
+                                _safe_float(p_wr.get("y", 0.0)),
+                                _safe_float(p_wr.get("z", 0.0)),
+                                _safe_float(p_wr.get("w", 1.0), 1.0),
+                            )
+                            p_mat = pq.toMatrix()
+                            p_mat.pos = new_pos
+                            p_node.transform = p_mat
+                        elif isinstance(p_wp, dict):
+                            p_node.pos = new_pos
+                        applied_prop_keys += 1
+
+                    morphs_map = fr.get("morphs") if isinstance(fr.get("morphs"), dict) else {}
+                    for m_key, m_val in morphs_map.items():
+                        targets = morph_cache.get(str(m_key)) or morph_cache.get(str(m_key).lower())
+                        if not targets:
+                            continue
+                        raw_v = _safe_float(m_val, 0.0)
+                        pct_v = raw_v * 100.0 if abs(raw_v) <= 1.0001 else raw_v
+                        for mod_obj, ch_idx in targets:
+                            with contextlib.suppress(Exception):
+                                rt.WM3_MC_SetValue(mod_obj, ch_idx, pct_v)
+                                applied_morph_keys += 1
+
+        rt.redrawViews()
+
+    return {
+        "ok": True,
+        "output": (
+            f"Запечена анимация apply_baked_animation в 3ds Max ({fps_val} FPS, кадры {frame_min}..{frame_max}): "
+            f"костей={applied_bone_keys}, пропсов={applied_prop_keys}, морфов={applied_morph_keys}."
+        ),
+        "error": "",
+        "data": {
+            "fps": fps_val,
+            "start_frame": frame_min,
+            "end_frame": frame_max,
+            "frames_count": len(sorted_frames),
+            "applied_bone_keys": applied_bone_keys,
+            "applied_prop_keys": applied_prop_keys,
+            "applied_morph_keys": applied_morph_keys,
+            "missing_bones": missing_bones,
+            "missing_props": missing_props,
+        },
+    }
+
+
 def _run_structured_action(payload: dict) -> dict:
     action = str(payload.get("action", "")).strip().lower()
     if not action:
         return {"ok": False, "output": "", "error": "Не указано поле action."}
+
+    if action == "capture_scene_pose_hierarchy":
+        return _capture_scene_pose_hierarchy(payload)
+
+    if action == "apply_baked_animation":
+        return _apply_baked_animation(payload)
 
     with pymxs.undo(True, f"Universal3DHub: {action}"):
         if action == "set_skin_bone_limit":

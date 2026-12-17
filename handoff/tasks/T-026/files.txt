@@ -1,0 +1,9 @@
+Universal3DHub/Universal3DHub.Tests/AnimationSolverServiceTests.cs
+Universal3DHub/Universal3DHub.Tests/LiveBridgeAnimationContractTests.cs
+Universal3DHub/Universal3DHub.Tests/ContextLoaderAndCopilotTests.cs
+Universal3DHub/Universal3DHub/Services/AnimationSolverService.cs
+Universal3DHub/Universal3DHub/Models/AnimationSolverModels.cs
+Universal3DHub/Universal3DHub/Services/LiveBridgeService.cs
+PROMT.md
+handoff/ROADMAP.md
+handoff/KNOWN-ISSUES.md

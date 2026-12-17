@@ -22,3 +22,34 @@
 
 ## 4. Игровые движки (UE5 / inZOI ModKit / Unity)
 * **Root Motion:** анимируй корневую кость `root` (UE5/inZOI) или `Hips` (Unity), а не объект арматуры.
+
+## 5. Биомеханический C#-солвер (`solve_bio_transition` для всех 5 станций)
+Для переходов, требующих калибровки длин морфированных костей, Multi-Limb IK (`0/2/4/6–8` конечностей), волны позвоночника, хвостов/крыльев, авто-JCM (тело и одежда), пружинной физики (`breathing`, `pectorals`, `hair`, `clothing`, `jewelry_pendulums`) и жёстких сокетов пропсов выдавай **один компактный JSON-контракт** (вычисления идут в C# `AnimationSolverService`, а затем запекаются с `Undo` в активную станцию DAZ / Blender / 3ds Max / UE5 / Unity):
+```agent_tool
+{
+  "action": "solve_bio_transition",
+  "archetype": "humanoid",
+  "fps": 30,
+  "start_frame": 0,
+  "end_frame": 60,
+  "easing": "ease_in_out_back",
+  "calibrate_morphed_bone_lengths": true,
+  "spine_follow_through": { "enabled": true, "delay_frames_per_joint": 2.5 },
+  "ik_limbs": { "floor_level": 0.0, "locked_effectors": ["left_leg", "right_leg"] },
+  "procedural_anatomy": {
+    "tail_wave": { "enabled": false, "frequency_hz": 1.2, "amplitude_deg": 15.0, "keep_above_floor": true },
+    "wing_flap": { "enabled": false, "frequency_hz": 1.5, "amplitude_deg": 35.0, "feather_phase_delay": 0.12 }
+  },
+  "auto_jcm_morphs": { "enabled": true, "include_clothing_meshes": true, "strength_multiplier": 1.0 },
+  "procedural_physics": {
+    "breathing": { "enabled": true, "rate_hz": 0.25, "amplitude": 0.8 },
+    "pectorals": { "enabled": true, "stiffness": 140.0, "damping": 9.0 },
+    "hair": { "enabled": true, "stiffness": 95.0, "damping": 6.5, "chain_delay": 0.08 },
+    "clothing": { "enabled": true, "stiffness": 110.0, "damping": 7.5, "chain_delay": 0.1, "min_inward_angle_deg": -5.0 },
+    "jewelry_pendulums": { "enabled": true, "gravity": 9.81, "damping": 0.92 }
+  },
+  "rigid_sockets": [
+    { "prop_node": "Weapon_Right", "attach_bone": "rHand", "maintain_initial_offset": true }
+  ]
+}
+```
