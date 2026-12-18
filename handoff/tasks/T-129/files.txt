@@ -1,0 +1,3 @@
+Universal3DHub/Universal3DHub/ViewModels/AiCopilotViewModel.cs
+Universal3DHub/Universal3DHub/Views/AiCopilotView.xaml
+Universal3DHub/Universal3DHub/Views/AiCopilotView.xaml.cs

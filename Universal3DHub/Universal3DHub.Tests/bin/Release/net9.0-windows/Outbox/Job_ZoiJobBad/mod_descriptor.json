@@ -1,0 +1,46 @@
+﻿{
+  "schemaVersion": "1.0",
+  "modId": "hub_badscaleavatar",
+  "displayName": "BadScaleAvatar",
+  "cleanAssetName": "BadScaleAvatar",
+  "assetType": "Character",
+  "targetSkeleton": "InzoiBase",
+  "version": "1.0.0",
+  "createdUtc": "2026-12-18T17:27:51.7552110Z",
+  "entryFbx": "BadScaleAvatar.fbx",
+  "texturesDir": "Textures",
+  "qaReportFile": "modkit_qa_report.json",
+  "coordinateSystem": {
+    "upAxis": "\u002BZ",
+    "forwardAxis": "\u002BX",
+    "unitScaleCm": 1,
+    "normalFormat": "DirectX"
+  },
+  "zoiSpec": {
+    "heightCm": 210,
+    "expectedMinHeightCm": 165,
+    "expectedMaxHeightCm": 175,
+    "heightWithinRange": false,
+    "upperArmDownDeg": -10,
+    "elbowForwardBendDeg": null,
+    "thighOutwardSplayDeg": null,
+    "aPoseWithinTolerance": false,
+    "aPoseDeviationsDeg": {
+      "upperArmDownDeg": 39.97
+    },
+    "heelOffsetCm": 0,
+    "minZCm": null,
+    "groundedAtZero": null,
+    "postureVerified": false
+  },
+  "materialSlots": [],
+  "textureMaps": [],
+  "ucxCollisionMeshes": [],
+  "qaPassed": false,
+  "tags": [
+    "Character",
+    "InzoiBase",
+    "UE5",
+    "inZOI"
+  ]
+}

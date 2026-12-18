@@ -972,6 +972,21 @@ def _run_structured_action(payload: dict) -> dict:
             _mark_command(fn_name)
         return res
 
+    if action in ("reconstruct_and_clean_mesh", "i23d_reconstruct_and_clean"):
+        if _modeling_ops is None:
+            if _SCRIPT_DIR and _SCRIPT_DIR not in sys.path:
+                sys.path.insert(0, _SCRIPT_DIR)
+            import blender_ops_modeling as _modeling_ops
+        res = _modeling_ops.reconstruct_and_clean_mesh(
+            payload,
+            render_fn=_render_qa_views,
+            qa_fn=_validate_scene_qa,
+            fit_clothing_fn=_fit_clothing_layers,
+        )
+        if res.get("ok"):
+            _mark_command("reconstruct_and_clean_mesh")
+        return res
+
     if action in ("assemble_hybrid_creature", "assemble_hybrid", "transform_species_hybrid"):
         global _hybrid_ops
         if _hybrid_ops is None:

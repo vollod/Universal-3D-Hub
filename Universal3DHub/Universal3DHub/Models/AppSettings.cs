@@ -65,6 +65,32 @@ public sealed class AppSettings
     public int LocalSdDefaultSize { get; set; } = 1024;
     public int LocalSdSteps { get; set; } = 20;
     public bool UnloadAiBeforeSdGeneration { get; set; } = true;
+
+    // Генерация 3D по фото/скриншоту (Фаза 3: локальные бэкенды ComfyUI :8188 / GradioPinokio; облачные выключены по умолчанию)
+    public const int DefaultI23dTimeoutSeconds = 1800;
+    public const int MinI23dTimeoutSeconds = 60;
+    public const int MaxI23dTimeoutSecondsLimit = 1800;
+    public const int DefaultI23dSeedCount = 3;
+    public const int MinI23dSeedCount = 1;
+    public const int MaxI23dSeedCountLimit = 8;
+
+    public string I23dBackend { get; set; } = "auto";
+    public string I23dComfyUiBaseUrl { get; set; } = "http://127.0.0.1:8188";
+    public string I23dComfyUiWorkflowPath { get; set; } = string.Empty;
+    public string I23dGradioPinokioBaseUrl { get; set; } = "http://127.0.0.1:7861";
+    public string I23dPythonExePath { get; set; } = "python";
+    public string I23dWorkerScriptPath { get; set; } = string.Empty;
+    public bool I23dLowVramMode { get; set; } = true;
+    public bool I23dCpuOffload { get; set; } = true;
+    public bool UnloadAiBeforeI23dGeneration { get; set; } = true;
+    public bool EnableCloudI23d { get; set; } = false;
+    public string CloudI23dBaseUrl { get; set; } = string.Empty;
+    public int I23dTimeoutSeconds { get; set; } = DefaultI23dTimeoutSeconds;
+    public int I23dDefaultSeedCount { get; set; } = DefaultI23dSeedCount;
+    public I23dQualityLevel I23dDefaultQuality { get; set; } = I23dQualityLevel.Draft;
+    public ImageTo3dMode I23dDefaultMode { get; set; } = ImageTo3dMode.FullMeshAndPbr;
+    public bool I23dDirectImportTo3dsMax { get; set; } = false;
+
     public const int DefaultMaxCopilotAgentSteps = 14;
     public const int MinCopilotAgentSteps = 5;
     public const int MaxCopilotAgentStepsLimit = 30;
@@ -224,11 +250,27 @@ public sealed class AppSettings
             : Math.Clamp(steps, 1, 80);
     }
 
+    public static int NormalizeI23dTimeoutSeconds(int seconds)
+    {
+        return seconds <= 0
+            ? DefaultI23dTimeoutSeconds
+            : Math.Clamp(seconds, MinI23dTimeoutSeconds, MaxI23dTimeoutSecondsLimit);
+    }
+
+    public static int NormalizeI23dSeedCount(int count)
+    {
+        return count <= 0
+            ? DefaultI23dSeedCount
+            : Math.Clamp(count, MinI23dSeedCount, MaxI23dSeedCountLimit);
+    }
+
     public void NormalizeCopilotSettings()
     {
         MaxCopilotAgentSteps = NormalizeCopilotAgentSteps(MaxCopilotAgentSteps);
         LocalSdDefaultSize = NormalizeSdResolution(LocalSdDefaultSize);
         LocalSdSteps = NormalizeSdSteps(LocalSdSteps);
+        I23dTimeoutSeconds = NormalizeI23dTimeoutSeconds(I23dTimeoutSeconds);
+        I23dDefaultSeedCount = NormalizeI23dSeedCount(I23dDefaultSeedCount);
     }
 
     public AppSettings Clone()

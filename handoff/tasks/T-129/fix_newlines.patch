@@ -1,0 +1,46 @@
+diff --git a/Universal3DHub/Universal3DHub/ViewModels/AiCopilotViewModel.cs b/Universal3DHub/Universal3DHub/ViewModels/AiCopilotViewModel.cs
+index aeb7bad..96551b5 100644
+--- a/Universal3DHub/Universal3DHub/ViewModels/AiCopilotViewModel.cs
++++ b/Universal3DHub/Universal3DHub/ViewModels/AiCopilotViewModel.cs
+@@ -3672,11 +3672,7 @@ public sealed partial class AiCopilotViewModel : ObservableObject
+ 
+             PendingI23dSpecPath = result.SpecPath;
+             PendingI23dSummary = $"{Path.GetFileName(result.SpecPath)} • {request.Mode} • {request.Quality} • seeds={request.Seeds.Count}";
+-            AddSystemNote($"[План Image-to-3D — awaiting_confirmation]
+-{result.Summary}
+-
+-Спека: {result.SpecPath}
+-Нажмите «Подтвердить и запустить» выше поля ввода или «Отмена».", SelectedContext);
++            AddSystemNote($"[План Image-to-3D — awaiting_confirmation]\n{result.Summary}\n\nСпека: {result.SpecPath}\nНажмите «Подтвердить и запустить» выше поля ввода или «Отмена».", SelectedContext);
+         }
+         catch (Exception ex)
+         {
+@@ -3727,14 +3723,9 @@ public sealed partial class AiCopilotViewModel : ObservableObject
+             PendingI23dSpecPath = string.Empty;
+             PendingI23dSummary = string.Empty;
+             var warnBlock = result.Warnings.Count > 0
+-                ? "
+-Предупреждения:
+-- " + string.Join("
+-- ", result.Warnings)
++                ? "\nПредупреждения:\n- " + string.Join("\n- ", result.Warnings)
+                 : string.Empty;
+-            var note = $"[Image-to-3D готово ({result.BackendUsed})]
+-{result.Summary}
+-Меш: {result.SelectedMeshPath}{warnBlock}";
++            var note = $"[Image-to-3D готово ({result.BackendUsed})]\n{result.Summary}\nМеш: {result.SelectedMeshPath}{warnBlock}";
+             RecordCreativeToolSuccess(SelectedContext, "generate_object_from_image", note);
+             AddSystemNote(note, SelectedContext);
+         }
+@@ -3897,10 +3888,7 @@ public sealed partial class AiCopilotViewModel : ObservableObject
+ 
+         PendingI23dSpecPath = planRes.SpecPath;
+         PendingI23dSummary = $"{Path.GetFileName(planRes.SpecPath)} • {mode} • {quality} • seeds={seeds.Count}";
+-        var planMsg = $"[ПЛАН generate_object_from_image (awaiting_confirmation)]:
+-{planRes.Summary}
+-Спека: {planRes.SpecPath}
+-Ожидается подтверждение пользователя (кнопка «Подтвердить и запустить» выше поля ввода).";
++        var planMsg = $"[ПЛАН generate_object_from_image (awaiting_confirmation)]:\n{planRes.Summary}\nСпека: {planRes.SpecPath}\nОжидается подтверждение пользователя (кнопка «Подтвердить и запустить» выше поля ввода).";
+         AddSystemNote($"[{stationLabel} Agent {step}/{maxSteps}] {planMsg}", station);
+         return (planMsg, true);
+     }

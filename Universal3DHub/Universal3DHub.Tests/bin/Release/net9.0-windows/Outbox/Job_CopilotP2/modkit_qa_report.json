@@ -1,0 +1,77 @@
+﻿{
+  "assetName": "Phase2Dress",
+  "cleanAssetName": "Phase2Dress",
+  "assetType": "Clothing",
+  "generatedUtc": "2026-12-18T17:27:51.6727169Z",
+  "packageDir": "C:\\Users\\volll\\AppData\\Local\\Temp\\U3DH_Phase2Tests_207f86e530684107a33d354ee409c4d6\\copilot_modkit_out\\Phase2Dress",
+  "stagedFbxPath": "C:\\Users\\volll\\AppData\\Local\\Temp\\U3DH_Phase2Tests_207f86e530684107a33d354ee409c4d6\\copilot_modkit_out\\Phase2Dress\\Phase2Dress.fbx",
+  "texturesDir": "C:\\Users\\volll\\AppData\\Local\\Temp\\U3DH_Phase2Tests_207f86e530684107a33d354ee409c4d6\\copilot_modkit_out\\Phase2Dress\\Textures",
+  "reportPath": "C:\\Users\\volll\\AppData\\Local\\Temp\\U3DH_Phase2Tests_207f86e530684107a33d354ee409c4d6\\copilot_modkit_out\\Phase2Dress\\modkit_qa_report.json",
+  "passed": true,
+  "errorCount": 0,
+  "warningCount": 2,
+  "checks": {
+    "skeletonTarget": "InzoiBase",
+    "hasRootBone": true,
+    "rootAtOrigin": true,
+    "maxBoneInfluences": 4,
+    "weightsNormalized": true,
+    "unmappedBoneCount": 0,
+    "hasUv1": true,
+    "hasUcxCollision": false,
+    "ucxMeshNames": [],
+    "hasDiffuseD": true,
+    "hasDirectXNormalN": true,
+    "hasOrm": false,
+    "hasMaskM": false,
+    "normalFormat": "DirectX",
+    "directXNormalsVerified": true,
+    "convertedDiffuseCount": 1,
+    "convertedNormalCount": 1,
+    "packedOrmCount": 0,
+    "nonPowerOfTwoTextures": [
+      "Dress_BaseColor.png(8x8)",
+      "Dress_Normal_GL.png(8x8)"
+    ],
+    "materialSlotCount": 1,
+    "invalidMaterialSlots": [],
+    "usedBlenderHeadless": false,
+    "zoiPosture": {
+      "heightCm": 169,
+      "expectedMinHeightCm": 165,
+      "expectedMaxHeightCm": 175,
+      "heightWithinRange": true,
+      "upperArmDownDeg": null,
+      "elbowForwardBendDeg": null,
+      "thighOutwardSplayDeg": null,
+      "aPoseWithinTolerance": null,
+      "aPoseDeviationsDeg": {},
+      "heelOffsetCm": 0,
+      "minZCm": null,
+      "groundedAtZero": null,
+      "postureVerified": true
+    }
+  },
+  "copiedTextures": [
+    "Dress_BaseColor.png",
+    "Dress_Normal_GL.png",
+    "T_Phase2Dress_Dress_D.png",
+    "T_Phase2Dress_Dress_Normal_GL_N.png"
+  ],
+  "issues": [
+    {
+      "code": "missing_orm",
+      "severity": "warning",
+      "category": "textures",
+      "detail": "\u041E\u0442\u0441\u0443\u0442\u0441\u0442\u0432\u0443\u0435\u0442 \u0443\u043F\u0430\u043A\u043E\u0432\u0430\u043D\u043D\u0430\u044F \u043A\u0430\u0440\u0442\u0430 _ORM (R=AO, G=Roughness, B=Metallic)."
+    },
+    {
+      "code": "non_pot_textures",
+      "severity": "warning",
+      "category": "textures",
+      "detail": "\u0422\u0435\u043A\u0441\u0442\u0443\u0440\u044B \u043D\u0435 \u0441\u043E\u043E\u0442\u0432\u0435\u0442\u0441\u0442\u0432\u0443\u044E\u0442 \u0441\u0442\u0435\u043F\u0435\u043D\u0438 \u0434\u0432\u043E\u0439\u043A\u0438 512..4096: Dress_BaseColor.png(8x8), Dress_Normal_GL.png(8x8)"
+    }
+  ],
+  "summary": "inZOI ModKit \u043F\u0430\u043A\u0435\u0442 \u0433\u043E\u0442\u043E\u0432 [Phase2Dress]: FBX=Phase2Dress.fbx, DirectX _N=True, _ORM=False, UCX=0, \u043E\u0448\u0438\u0431\u043E\u043A=0 (\u043F\u0440\u0435\u0434\u0443\u043F\u0440\u0435\u0436\u0434\u0435\u043D\u0438\u0439=2).",
+  "modDescriptorPath": "C:\\Users\\volll\\AppData\\Local\\Temp\\U3DH_Phase2Tests_207f86e530684107a33d354ee409c4d6\\copilot_modkit_out\\Phase2Dress\\mod_descriptor.json"
+}

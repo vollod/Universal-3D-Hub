@@ -1,0 +1,659 @@
+diff --git a/Scripts/max_live_listener.py b/Scripts/max_live_listener.py
+index 2aefb49..038f1f7 100644
+--- a/Scripts/max_live_listener.py
++++ b/Scripts/max_live_listener.py
+@@ -7,7 +7,7 @@ Universal 3D Hub — Live Command Listener for Autodesk 3ds Max 2024+ (Этап
+ 
+ Возможности:
+   - Слушает TCP JSON-команды на 127.0.0.1:17347.
+-  - Поддерживает ping, inspect_scene, атомарные action (включая capture_scene_pose_hierarchy, apply_baked_animation, apply_materials_spec, extract_materials_spec, validate_scene_qa, optimize_mesh_prooptimizer, align_pivot_origin, add_edit_poly и capture_qa_views) и произвольный exec в главном Qt-потоке.
++  - Поддерживает ping, inspect_scene, атомарные action (включая capture_scene_pose_hierarchy, apply_baked_animation, apply_materials_spec, extract_materials_spec, validate_scene_qa, optimize_mesh_prooptimizer, align_pivot_origin, add_edit_poly, import_reconstructed_asset и capture_qa_views) и произвольный exec в главном Qt-потоке.
+   - Автоматически оборачивает мутирующие операции в pymxs.undo(True, "AI Bio Animation" / "Universal3DHub: ...").
+ """
+ 
+@@ -669,6 +669,9 @@ def _run_structured_action(payload: dict) -> dict:
+         if action in ("add_edit_poly", "edit_poly"):
+             return _add_edit_poly_modifier(payload)
+ 
++        if action in ("import_reconstructed_asset", "i23d_import_reconstructed_asset"):
++            return _import_reconstructed_asset(payload)
++
+         if action == "set_skin_bone_limit":
+             limit = int(payload.get("limit", 4))
+             nodes = _resolve_target_nodes(payload.get("target"))
+@@ -2324,6 +2327,635 @@ def _add_edit_poly_modifier(payload: dict) -> dict:
+     }
+ 
+ 
++def _load_json_dict(path: str) -> tuple[dict, str]:
++    if not path:
++        return {}, ""
++    if not os.path.exists(path):
++        return {}, f"JSON-файл не найден: {path}"
++    try:
++        with open(path, "r", encoding="utf-8") as fh:
++            data = json.load(fh)
++        if not isinstance(data, dict):
++            return {}, f"Ожидался JSON-объект в файле: {path}"
++        return data, ""
++    except Exception as exc:
++        return {}, f"Ошибка чтения JSON ({path}): {exc}"
++
++
++def _node_unique_key(obj) -> str:
++    try:
++        return f"h:{int(rt.getHandleByAnim(obj))}"
++    except Exception:
++        return f"n:{_get_mxs_attr(obj, 'name', id(obj))}"
++
++
++def _normalize_i23d_token(val: object, default: str = "") -> str:
++    raw = str(val or default).strip().lower()
++    return raw.replace("_", "").replace("-", "").replace(" ", "")
++
++
++def _extract_active_spec_components(spec_data: dict) -> set[str]:
++    active: set[str] = set()
++    comps = spec_data.get("components")
++    if not isinstance(comps, list):
++        return active
++    for entry in comps:
++        if not isinstance(entry, dict):
++            continue
++        if entry.get("enabled", True):
++            part = _normalize_i23d_token(entry.get("part"))
++            if part:
++                active.add(part)
++    return active
++
++
++def _configure_silent_max_importer(ext: str) -> None:
++    if ext == ".fbx":
++        with contextlib.suppress(Exception):
++            rt.FBXImporterSetParam("ScaleFactor", 1.0)
++        with contextlib.suppress(Exception):
++            rt.FBXImporterSetParam("ConvertUnit", "cm")
++        with contextlib.suppress(Exception):
++            rt.FBXImporterSetParam("UpAxis", "Z")
++        with contextlib.suppress(Exception):
++            rt.FBXImporterSetParam("Mode", rt.name("create"))
++        with contextlib.suppress(Exception):
++            rt.FBXImporterSetParam("Skin", True)
++        with contextlib.suppress(Exception):
++            rt.FBXImporterSetParam("SmoothingGroups", True)
++    elif ext == ".obj":
++        obj_settings = (
++            ("Import", "SingleMesh", "0"),
++            ("Import", "AsEditablePoly", "1"),
++            ("Import", "FlipZyAxis", "0"),
++            ("Import", "CenterPivots", "0"),
++            ("Import", "TextureCoords", "1"),
++            ("Import", "Normals", "1"),
++            ("Import", "ImportMaterials", "1"),
++        )
++        for section, key, val in obj_settings:
++            with contextlib.suppress(Exception):
++                rt.ObjImp.setIniSetting(section, key, val)
++
++
++def _node_has_modifier_class(obj, class_name: str) -> bool:
++    target = class_name.lower()
++    with contextlib.suppress(Exception):
++        for m in obj.modifiers:
++            if str(rt.classOf(m)).lower() == target:
++                return True
++    return False
++
++
++def _find_node_modifier_by_class(obj, class_name: str):
++    target = class_name.lower()
++    with contextlib.suppress(Exception):
++        for m in obj.modifiers:
++            if str(rt.classOf(m)).lower() == target:
++                return m
++    return None
++
++
++def _build_reconstructed_physical_material(
++    asset_name: str,
++    mode_token: str,
++    active_parts: set[str],
++    payload: dict,
++    report_data: dict,
++    base_dirs: list[str],
++    warnings: list[str],
++):
++    safe_name = re.sub(r"[^A-Za-z0-9_\-]+", "_", asset_name).strip("_") or "ReconstructedAsset"
++    mat_name = str(payload.get("materialName") or f"M_{safe_name}").strip() or f"M_{safe_name}"
++    phys_mat = rt.PhysicalMaterial()
++    _set_mxs_attr(phys_mat, "name", mat_name)
++
++    base_color = _parse_rgba_to_floats(payload.get("baseColor"), (0.72, 0.72, 0.72, 1.0))
++    metallic = max(0.0, min(1.0, _safe_float(payload.get("metallic", 0.0), 0.0)))
++    roughness = max(0.0, min(1.0, _safe_float(payload.get("roughness", 0.55), 0.55)))
++    ior_val = max(1.0, _safe_float(payload.get("ior", 1.5), 1.5))
++
++    is_gray_only = mode_token == "meshonlygray"
++    is_vertex_color_mode = mode_token == "meshwithvertexcolor"
++    has_texture_part = (
++        mode_token in ("fullmeshandpbr", "textureonlyfromimage")
++        or ("texture" in active_parts)
++        or bool(payload.get("textures"))
++        or bool(payload.get("texturesDir"))
++    )
++    use_vertex_color = bool(payload.get("useVertexColor", is_vertex_color_mode or ("colors" in active_parts and not has_texture_part)))
++
++    if is_gray_only:
++        base_color = [0.65, 0.65, 0.65, 1.0]
++        roughness = 0.65
++        metallic = 0.0
++
++    _set_mxs_attr(phys_mat, "Base_Color", _floats_to_max_color(base_color))
++    _set_mxs_attr(phys_mat, "Roughness", roughness)
++    _set_mxs_attr(phys_mat, "roughness_inv", False)
++    _set_mxs_attr(phys_mat, "metalness", metallic)
++    _set_mxs_attr(phys_mat, "IOR", ior_val)
++
++    applied_maps: dict[str, str] = {}
++
++    if not is_gray_only:
++        explicit_tex = payload.get("textures") if isinstance(payload.get("textures"), dict) else {}
++        report_tex = report_data.get("generatedTextures") if isinstance(report_data.get("generatedTextures"), dict) else {}
++        merged_tex: dict[str, str] = {}
++        for src_dict in (report_tex, explicit_tex):
++            for k, v in src_dict.items():
++                if v:
++                    merged_tex[str(k).strip().lower()] = str(v)
++
++        discovered_files: list[str] = []
++        seen_files: set[str] = set()
++        for d in base_dirs:
++            for fpath in _find_max_texture_files(d):
++                norm_f = os.path.normcase(os.path.abspath(fpath))
++                if norm_f not in seen_files:
++                    seen_files.add(norm_f)
++                    discovered_files.append(fpath)
++
++        def _pick_tex(keys: tuple[str, ...], suffixes: tuple[str, ...]) -> str:
++            for k in keys:
++                cand = _resolve_tex_candidate_path(merged_tex.get(k), base_dirs)
++                if cand:
++                    return cand
++            return _match_max_texture_for_material(discovered_files, safe_name, suffixes) if discovered_files else ""
++
++        source_normal_fmt = str(payload.get("normalFormat") or "DirectX").strip().lower()
++        if "invertNormalY" in payload:
++            flip_normal_green = bool(payload.get("invertNormalY"))
++        else:
++            flip_normal_green = source_normal_fmt == "opengl"
++
++        diffuse_path = _pick_tex(("diffuse", "albedo", "basecolor", "color"), ("_d", "_albedo", "_basecolor", "_diffuse", "_color")) if has_texture_part else ""
++        normal_path = _pick_tex(("normal", "normalmap", "nm"), ("_n", "_normal", "_nm", "_nrm")) if has_texture_part else ""
++        orm_path = _pick_tex(("orm", "maskmap", "packed", "mra"), ("_orm", "_mra", "_maskmap")) if has_texture_part else ""
++        rough_path = _pick_tex(("roughness", "rough"), ("_r", "_roughness", "_rough")) if has_texture_part else ""
++        metal_path = _pick_tex(("metallic", "metalness", "metal"), ("_m", "_metallic", "_metalness", "_metal")) if has_texture_part else ""
++        opacity_path = _pick_tex(("opacity", "alpha", "cutout"), ("_opacity", "_alpha", "_cutout")) if has_texture_part else ""
++        emission_path = _pick_tex(("emission", "emissive"), ("_e", "_emissive", "_emission")) if has_texture_part else ""
++
++        explicit_diffuse = bool(explicit_tex.get("diffuse") or explicit_tex.get("albedo") or explicit_tex.get("baseColor"))
++        bind_vertex_color = use_vertex_color and (not diffuse_path or (is_vertex_color_mode and not explicit_diffuse))
++
++        if bind_vertex_color:
++            vc_bound = False
++            with contextlib.suppress(Exception):
++                vc_map = rt.Vertex_Color()
++                _set_mxs_attr(vc_map, "map", 0)
++                if _set_mxs_attr(phys_mat, "base_color_map", vc_map):
++                    applied_maps["baseColor"] = "Vertex_Color(channel=0)"
++                    vc_bound = True
++            if not vc_bound:
++                warnings.append("Не удалось создать/подключить карту Vertex_Color к base_color_map.")
++        elif diffuse_path:
++            bmp_d = _create_max_bitmap_tex(diffuse_path, is_data=False)
++            if bmp_d is not None and _set_mxs_attr(phys_mat, "base_color_map", bmp_d):
++                applied_maps["diffuse"] = diffuse_path
++
++        if normal_path:
++            bmp_n = _create_max_bitmap_tex(normal_path, is_data=True)
++            if bmp_n is not None:
++                nb = _wrap_normal_bump(bmp_n, mult=1.0, flip_green=flip_normal_green)
++                if _set_mxs_attr(phys_mat, "bump_map", nb):
++                    _set_mxs_attr(phys_mat, "bump_map_amt", 1.0)
++                    applied_maps["normal"] = normal_path
++
++        if orm_path:
++            bmp_orm = _create_max_bitmap_tex(orm_path, is_data=True)
++            if bmp_orm is not None:
++                if not rough_path:
++                    r_node = _wrap_orm_channel(bmp_orm, 1, "Roughness_G")
++                    if _set_mxs_attr(phys_mat, "roughness_map", r_node):
++                        applied_maps["orm"] = orm_path
++                        applied_maps["roughness"] = orm_path
++                if not metal_path:
++                    m_node = _wrap_orm_channel(bmp_orm, 2, "Metallic_B")
++                    if _set_mxs_attr(phys_mat, "metalness_map", m_node):
++                        applied_maps["orm"] = orm_path
++                        applied_maps["metallic"] = orm_path
++
++        if rough_path:
++            bmp_r = _create_max_bitmap_tex(rough_path, is_data=True)
++            if bmp_r is not None and _set_mxs_attr(phys_mat, "roughness_map", bmp_r):
++                applied_maps["roughness"] = rough_path
++
++        if metal_path:
++            bmp_m = _create_max_bitmap_tex(metal_path, is_data=True)
++            if bmp_m is not None and _set_mxs_attr(phys_mat, "metalness_map", bmp_m):
++                applied_maps["metallic"] = metal_path
++
++        if opacity_path:
++            bmp_o = _create_max_bitmap_tex(opacity_path, is_data=True)
++            if bmp_o is not None and _set_mxs_attr(phys_mat, "cutout_map", bmp_o):
++                applied_maps["opacity"] = opacity_path
++
++        if emission_path:
++            bmp_e = _create_max_bitmap_tex(emission_path, is_data=False)
++            if bmp_e is not None and _set_mxs_attr(phys_mat, "emit_color_map", bmp_e):
++                _set_mxs_attr(phys_mat, "emission", max(0.0, _safe_float(payload.get("emissionStrength", 1.0), 1.0)))
++                applied_maps["emission"] = emission_path
++
++    return phys_mat, {
++        "name": mat_name,
++        "type": "PhysicalMaterial",
++        "mode": mode_token or "fullmeshandpbr",
++        "appliedMaps": applied_maps,
++    }
++
++
++def _import_reconstructed_asset(payload: dict) -> dict:
++    """Импорт реконструированного image-to-3D ассета (.fbx/.obj) в 3ds Max внутри pymxs.undo."""
++    warnings: list[str] = []
++    spec_path = str(payload.get("specPath") or "").strip()
++    report_path = str(payload.get("reportPath") or "").strip()
++
++    spec_data, spec_err = _load_json_dict(spec_path)
++    if spec_err:
++        return {"ok": False, "output": "", "error": f"import_reconstructed_asset: {spec_err}"}
++
++    report_data, report_err = _load_json_dict(report_path)
++    if report_err:
++        warnings.append(report_err)
++
++    raw_mode = payload.get("mode") or spec_data.get("mode") or "FullMeshAndPbr"
++    raw_kind = payload.get("assetKind") or spec_data.get("assetKind") or "StaticProp"
++    mode_token = _normalize_i23d_token(raw_mode, "fullmeshandpbr")
++    kind_token = _normalize_i23d_token(raw_kind, "staticprop")
++    active_parts = _extract_active_spec_components(spec_data)
++
++    asset_name = str(
++        payload.get("assetName")
++        or spec_data.get("assetName")
++        or ""
++    ).strip()
++
++    mesh_path = str(
++        payload.get("meshPath")
++        or payload.get("path")
++        or report_data.get("selectedMeshPath")
++        or ""
++    ).strip()
++
++    target_nodes: list = []
++    texture_only_mode = mode_token == "textureonlyfromimage" and not mesh_path
++
++    with contextlib.suppress(Exception):
++        rt.units.SystemType = rt.name("Centimeters")
++
++    prev_sel: list = []
++    with contextlib.suppress(Exception):
++        prev_sel = list(rt.selection)
++    prev_panel = None
++    with contextlib.suppress(Exception):
++        prev_panel = rt.maxCommandPanelMode
++
++    imported_nodes: list = []
++    reset_applied: list[str] = []
++    pivot_aligned: list[dict] = []
++    pro_opt_results: list[dict] = []
++    modifiers_applied: list[dict] = []
++    skin_limits_updated: list[str] = []
++    mat_info: dict = {}
++
++    try:
++        if texture_only_mode:
++            target_nodes = [o for o in _resolve_target_nodes(payload.get("target")) if _is_geometry_node(o)]
++            if not target_nodes:
++                return {
++                    "ok": False,
++                    "output": "",
++                    "error": "import_reconstructed_asset (TextureOnlyFromImage): не указан meshPath и не найдены целевые Geometry-узлы в сцене.",
++                }
++            if not asset_name:
++                asset_name = str(_get_mxs_attr(target_nodes[0], "name", "ReconstructedAsset"))
++        else:
++            if not mesh_path:
++                return {"ok": False, "output": "", "error": "import_reconstructed_asset: не указан путь к мешу (meshPath / path / reportPath.selectedMeshPath)."}
++            if not os.path.exists(mesh_path):
++                return {"ok": False, "output": "", "error": f"import_reconstructed_asset: файл меша не найден: {mesh_path}"}
++
++            ext = os.path.splitext(mesh_path)[1].lower()
++            if ext not in (".fbx", ".obj"):
++                return {
++                    "ok": False,
++                    "output": "",
++                    "error": f"import_reconstructed_asset: прямой импорт в 3ds Max поддерживает .fbx/.obj (получено: {ext or 'без расширения'}). Для .glb/.gltf сначала выполните reconstruct_and_clean_mesh в Blender.",
++                }
++
++            if not asset_name:
++                asset_name = os.path.splitext(os.path.basename(mesh_path))[0] or "ReconstructedAsset"
++
++            before_keys = {_node_unique_key(o) for o in list(rt.objects)}
++            _configure_silent_max_importer(ext)
++            import_ok = rt.importFile(mesh_path, rt.name("noPrompt"))
++            if import_ok is False:
++                return {"ok": False, "output": "", "error": f"3ds Max rt.importFile вернул False для: {mesh_path}"}
++
++            for obj in list(rt.objects):
++                if _node_unique_key(obj) not in before_keys and _is_geometry_node(obj):
++                    imported_nodes.append(obj)
++
++            if not imported_nodes:
++                return {
++                    "ok": False,
++                    "output": "",
++                    "error": f"Импорт завершился без новых Geometry-узлов: {mesh_path}",
++                }
++            target_nodes = imported_nodes
++
++            if bool(payload.get("renameNode", False)) and len(target_nodes) == 1:
++                with contextlib.suppress(Exception):
++                    target_nodes[0].name = asset_name
++
++        # 1. ResetXForm + выравнивание Pivot в (0, 0, floorZ) (без коллапса Skin!)
++        do_reset_xform = bool(payload.get("resetXForm", not texture_only_mode))
++        do_align_pivot = bool(payload.get("alignPivot", not texture_only_mode))
++        move_to_origin = bool(payload.get("moveToOrigin", True))
++        floor_z = _safe_float(payload.get("floorZ", 0.0), 0.0)
++
++        for obj in target_nodes:
++            obj_name = str(_get_mxs_attr(obj, "name", "Object"))
++            has_skin = _node_has_skin_modifier(obj)
++
++            if do_reset_xform:
++                if has_skin:
++                    warnings.append(f"ResetXForm пропущен для '{obj_name}' (присутствует модификатор Skin).")
++                else:
++                    with contextlib.suppress(Exception):
++                        rt.ResetXForm(obj)
++                        rt.collapseStack(obj)
++                        reset_applied.append(obj_name)
++
++            if do_align_pivot:
++                anchor = rt.Point3(0.0, 0.0, floor_z)
++                with contextlib.suppress(Exception):
++                    bmin = obj.min
++                    bmax = obj.max
++                    cx = (float(bmin.x) + float(bmax.x)) * 0.5
++                    cy = (float(bmin.y) + float(bmax.y)) * 0.5
++                    min_z = float(bmin.z)
++                    if move_to_origin:
++                        delta = rt.Point3(-cx, -cy, floor_z - min_z)
++                        cur_pos = obj.pos
++                        obj.pos = rt.Point3(
++                            float(cur_pos.x) + float(delta.x),
++                            float(cur_pos.y) + float(delta.y),
++                            float(cur_pos.z) + float(delta.z),
++                        )
++                        anchor = rt.Point3(0.0, 0.0, floor_z)
++                    else:
++                        anchor = rt.Point3(cx, cy, min_z)
++                with contextlib.suppress(Exception):
++                    obj.pivot = anchor
++                pivot_aligned.append({
++                    "name": obj_name,
++                    "pivot": [
++                        round(_safe_float(anchor.x), 4),
++                        round(_safe_float(anchor.y), 4),
++                        round(_safe_float(anchor.z), 4),
++                    ],
++                    "movedToOrigin": move_to_origin,
++                })
++
++        # 2. Опциональный ProOptimizer с сохранением UV/текстур
++        enable_pro_opt = bool(payload.get("enableProOptimizer", False))
++        if enable_pro_opt:
++            if "ratio" in payload and "vertexPercent" not in payload and "percent" not in payload:
++                r_val = _safe_float(payload.get("ratio"), 0.5)
++                pct = r_val * 100.0 if 0.0 < r_val <= 1.0 else r_val
++            else:
++                pct = _safe_float(payload.get("vertexPercent", payload.get("percent", 50.0)), 50.0)
++            pct = max(1.0, min(100.0, pct))
++            target_v_count = payload.get("vertexCount")
++            keep_uv = bool(payload.get("keepTextures", payload.get("keepUV", True)))
++            keep_normals = bool(payload.get("keepNormals", True))
++            keep_vc = bool(payload.get("keepVertexColors", mode_token == "meshwithvertexcolor"))
++            symmetry = bool(payload.get("symmetry", False))
++
++            for obj in target_nodes:
++                obj_name = str(_get_mxs_attr(obj, "name", "Object"))
++                before_v = 0
++                before_f = 0
++                with contextlib.suppress(Exception):
++                    before_v = int(rt.getNumVerts(obj.mesh))
++                    before_f = int(rt.getNumFaces(obj.mesh))
++
++                opt_mod = rt.ProOptimizer()
++                _set_mxs_attr(opt_mod, "name", "Hub_ProOptimizer")
++                _set_mxs_attr(opt_mod, "VertexPercent", pct)
++                if target_v_count is not None:
++                    _set_mxs_attr(opt_mod, "VertexCount", max(4, int(target_v_count)))
++                _set_mxs_attr(opt_mod, "KeepTextures", keep_uv)
++                _set_mxs_attr(opt_mod, "KeepUV", keep_uv)
++                _set_mxs_attr(opt_mod, "KeepNormals", keep_normals)
++                _set_mxs_attr(opt_mod, "KeepVC", keep_vc)
++                _set_mxs_attr(opt_mod, "KeepMaterialBoundaries", True)
++                _set_mxs_attr(opt_mod, "MergePoints", True)
++                _set_mxs_attr(opt_mod, "Symmetry", symmetry)
++
++                skin_idx = _find_skin_modifier_index(obj)
++                if skin_idx is not None:
++                    with contextlib.suppress(Exception):
++                        rt.addModifier(obj, opt_mod, before=skin_idx)
++                else:
++                    rt.addModifier(obj, opt_mod)
++
++                with contextlib.suppress(Exception):
++                    rt.maxCommandPanelMode = rt.name("modify")
++                    rt.select(obj)
++                    rt.modPanel.setCurrentObject(opt_mod)
++                _set_mxs_attr(opt_mod, "Calculate", True)
++
++                after_v = before_v
++                after_f = before_f
++                with contextlib.suppress(Exception):
++                    after_v = int(rt.getNumVerts(obj.mesh))
++                    after_f = int(rt.getNumFaces(obj.mesh))
++
++                pro_opt_results.append({
++                    "name": obj_name,
++                    "beforeVerts": before_v,
++                    "afterVerts": after_v,
++                    "beforeFaces": before_f,
++                    "afterFaces": after_f,
++                    "vertexPercent": round(pct, 2),
++                    "keepTextures": keep_uv,
++                })
++
++        # 3. PhysicalMaterial по активным компонентам спеки (texture / colors / Vertex Color)
++        apply_material = bool(payload.get("applyMaterial", True))
++        if apply_material:
++            base_dirs: list[str] = []
++            for d in (
++                str(payload.get("texturesDir") or "").strip(),
++                os.path.dirname(os.path.abspath(mesh_path)) if mesh_path else "",
++                os.path.join(os.path.dirname(os.path.abspath(mesh_path)), "Textures") if mesh_path else "",
++                os.path.dirname(os.path.abspath(report_path)) if report_path else "",
++                os.path.join(os.path.dirname(os.path.abspath(report_path)), "Textures") if report_path else "",
++                os.path.dirname(os.path.abspath(spec_path)) if spec_path else "",
++                os.path.join(os.path.dirname(os.path.abspath(spec_path)), "Textures") if spec_path else "",
++            ):
++                if d and os.path.isdir(d) and d not in base_dirs:
++                    base_dirs.append(d)
++
++            phys_mat, mat_info = _build_reconstructed_physical_material(
++                asset_name=asset_name,
++                mode_token=mode_token,
++                active_parts=active_parts,
++                payload=payload,
++                report_data=report_data,
++                base_dirs=base_dirs,
++                warnings=warnings,
++            )
++            assigned_to: list[str] = []
++            for obj in target_nodes:
++                with contextlib.suppress(Exception):
++                    obj.material = phys_mat
++                    assigned_to.append(str(_get_mxs_attr(obj, "name", "Object")))
++            mat_info["assignedTo"] = assigned_to
++
++        # 4. Модификаторы Skin Wrap / Cloth / Edit_Poly и лимит костей Skin = 4 (Docs/skills/max_cloth_and_skin.md)
++        skin_bone_limit = max(1, min(8, int(payload.get("skinBoneLimit", 4))))
++        skin_wrap_target_name = str(
++            payload.get("skinWrapTarget")
++            or payload.get("wrapTarget")
++            or payload.get("baseBody")
++            or ""
++        ).strip()
++        enable_skin_wrap = bool(
++            payload.get("enableSkinWrap", kind_token == "clothing" and bool(skin_wrap_target_name))
++        )
++        enable_cloth = bool(payload.get("enableCloth", kind_token == "clothsimmesh"))
++        collision_body_name = str(payload.get("collisionBody") or "").strip()
++        add_edit_poly = bool(payload.get("addEditPoly", False))
++
++        wrap_body_node = None
++        if enable_skin_wrap:
++            if not skin_wrap_target_name:
++                warnings.append("Skin Wrap запрошен, но не указано имя целевого тела (skinWrapTarget).")
++            else:
++                candidates = [o for o in _resolve_target_nodes(skin_wrap_target_name) if _is_geometry_node(o)]
++                if candidates:
++                    wrap_body_node = candidates[0]
++                else:
++                    warnings.append(f"Целевой меш для Skin Wrap не найден в сцене: {skin_wrap_target_name}")
++
++        collision_node = None
++        if enable_cloth and collision_body_name:
++            col_candidates = [o for o in _resolve_target_nodes(collision_body_name) if _is_geometry_node(o)]
++            if col_candidates:
++                collision_node = col_candidates[0]
++            else:
++                warnings.append(f"Меш коллизий для Cloth не найден в сцене: {collision_body_name}")
++
++        for obj in target_nodes:
++            obj_name = str(_get_mxs_attr(obj, "name", "Object"))
++
++            if add_edit_poly and not _node_has_skin_modifier(obj):
++                with contextlib.suppress(Exception):
++                    ep = rt.Edit_Poly()
++                    _set_mxs_attr(ep, "name", "Hub_Edit_Poly")
++                    rt.addModifier(obj, ep)
++                    modifiers_applied.append({"node": obj_name, "modifier": "Edit_Poly"})
++
++            if wrap_body_node is not None and obj != wrap_body_node and not _node_has_skin_modifier(obj) and not _node_has_modifier_class(obj, "Skin_Wrap"):
++                try:
++                    sw = rt.Skin_Wrap()
++                    _set_mxs_attr(sw, "name", "Hub_Skin_Wrap")
++                    _set_mxs_attr(sw, "engine", int(payload.get("skinWrapEngine", 1)))
++                    _set_mxs_attr(sw, "falloff", _safe_float(payload.get("skinWrapFalloff", 0.001), 0.001))
++                    rt.addModifier(obj, sw)
++                    bound_ok = False
++                    with contextlib.suppress(Exception):
++                        rt.maxCommandPanelMode = rt.name("modify")
++                        rt.select(obj)
++                        rt.modPanel.setCurrentObject(sw)
++                    with contextlib.suppress(Exception):
++                        rt.append(sw.meshList, wrap_body_node)
++                        bound_ok = True
++                    modifiers_applied.append({
++                        "node": obj_name,
++                        "modifier": "Skin_Wrap",
++                        "target": str(_get_mxs_attr(wrap_body_node, "name", skin_wrap_target_name)),
++                        "targetBound": bound_ok,
++                    })
++                    if not bound_ok:
++                        warnings.append(f"Skin_Wrap добавлен на '{obj_name}', но цель '{skin_wrap_target_name}' требует ручной привязки.")
++                except Exception as exc:
++                    warnings.append(f"Не удалось добавить Skin_Wrap на '{obj_name}': {exc}")
++
++            if enable_cloth and not _node_has_modifier_class(obj, "Cloth"):
++                try:
++                    cloth_mod = rt.Cloth()
++                    _set_mxs_attr(cloth_mod, "name", "Hub_Cloth")
++                    rt.addModifier(obj, cloth_mod)
++                    col_bound = False
++                    if collision_node is not None and obj != collision_node:
++                        with contextlib.suppress(Exception):
++                            rt.maxCommandPanelMode = rt.name("modify")
++                            rt.select(obj)
++                            rt.modPanel.setCurrentObject(cloth_mod)
++                            cloth_mod.addNode(collision_node)
++                            cloth_mod.setObjectType(collision_node, 1, True)
++                            col_bound = True
++                        if not col_bound:
++                            warnings.append(f"Cloth добавлен на '{obj_name}', но коллизия '{collision_body_name}' требует настройки в Object Properties.")
++                    modifiers_applied.append({
++                        "node": obj_name,
++                        "modifier": "Cloth",
++                        "collisionBody": collision_body_name if collision_node is not None else "",
++                        "collisionBound": col_bound,
++                    })
++                except Exception as exc:
++                    warnings.append(f"Не удалось добавить Cloth на '{obj_name}': {exc}")
++
++            skin_mod = _find_node_modifier_by_class(obj, "Skin")
++            if skin_mod is not None:
++                with contextlib.suppress(Exception):
++                    skin_mod.bone_Limit = skin_bone_limit
++                    skin_limits_updated.append(obj_name)
++
++    finally:
++        with contextlib.suppress(Exception):
++            if prev_panel is not None:
++                rt.maxCommandPanelMode = prev_panel
++        with contextlib.suppress(Exception):
++            if prev_sel:
++                rt.select(prev_sel)
++            else:
++                rt.clearSelection()
++        with contextlib.suppress(Exception):
++            rt.redrawViews()
++
++    node_names = [str(_get_mxs_attr(o, "name", "Object")) for o in target_nodes]
++    warn_suffix = f" Предупреждений: {len(warnings)}." if warnings else ""
++    summary_prefix = "Материалы обновлены" if texture_only_mode else "Ассет импортирован"
++    return {
++        "ok": True,
++        "output": f"{summary_prefix} ({asset_name}): {', '.join(node_names)}.{warn_suffix}",
++        "error": "",
++        "data": {
++            "assetName": asset_name,
++            "meshPath": mesh_path,
++            "mode": str(raw_mode),
++            "assetKind": str(raw_kind),
++            "specPath": spec_path,
++            "reportPath": report_path,
++            "importedNodes": node_names,
++            "resetXFormApplied": reset_applied,
++            "pivotAligned": pivot_aligned,
++            "proOptimizerApplied": pro_opt_results,
++            "materialAssigned": mat_info,
++            "modifiersApplied": modifiers_applied,
++            "skinBoneLimitsUpdated": skin_limits_updated,
++            "warnings": warnings,
++        },
++    }
++
++
+ def _execute_max_command(payload: dict) -> dict:
+     cmd = str(payload.get("cmd", "ping")).strip().lower()
+     if cmd == "ping":

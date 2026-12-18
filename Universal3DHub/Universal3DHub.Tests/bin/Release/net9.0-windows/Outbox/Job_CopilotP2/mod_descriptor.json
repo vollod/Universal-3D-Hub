@@ -1,0 +1,54 @@
+﻿{
+  "schemaVersion": "1.0",
+  "modId": "hub_phase2dress",
+  "displayName": "Phase2Dress",
+  "cleanAssetName": "Phase2Dress",
+  "assetType": "Clothing",
+  "targetSkeleton": "InzoiBase",
+  "version": "1.2.3",
+  "createdUtc": "2026-12-18T17:27:51.6723129Z",
+  "entryFbx": "Phase2Dress.fbx",
+  "texturesDir": "Textures",
+  "qaReportFile": "modkit_qa_report.json",
+  "coordinateSystem": {
+    "upAxis": "\u002BZ",
+    "forwardAxis": "\u002BX",
+    "unitScaleCm": 1,
+    "normalFormat": "DirectX"
+  },
+  "zoiSpec": {
+    "heightCm": 169,
+    "expectedMinHeightCm": 165,
+    "expectedMaxHeightCm": 175,
+    "heightWithinRange": true,
+    "upperArmDownDeg": null,
+    "elbowForwardBendDeg": null,
+    "thighOutwardSplayDeg": null,
+    "aPoseWithinTolerance": null,
+    "aPoseDeviationsDeg": {},
+    "heelOffsetCm": 0,
+    "minZCm": null,
+    "groundedAtZero": null,
+    "postureVerified": true
+  },
+  "materialSlots": [
+    "MI_Dress"
+  ],
+  "textureMaps": [
+    {
+      "materialSlot": "MI_Dress",
+      "diffuse": null,
+      "normal": null,
+      "orm": null,
+      "mask": null
+    }
+  ],
+  "ucxCollisionMeshes": [],
+  "qaPassed": true,
+  "tags": [
+    "Clothing",
+    "InzoiBase",
+    "UE5",
+    "inZOI"
+  ]
+}

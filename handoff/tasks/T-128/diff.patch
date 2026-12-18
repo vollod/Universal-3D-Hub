@@ -1,0 +1,540 @@
+diff --git a/README.md b/README.md
+index c143fdf..57dbf88 100644
+--- a/README.md
++++ b/README.md
+@@ -155,3 +155,13 @@ dotnet test Universal3DHub.sln -c Release
+ При сборке рядом с `Universal3DHub.exe` автоматически копируются `bone_mapping.json`, `Scripts\` (11 файлов) и `Docs\` (20 документов / 16 скиллов). Для проверки веб-инспектора и синтаксиса скриптов в репозитории также настроен `.github/workflows/ci.yml`.
+ 
+ > **Подробная пошаговая инструкция** по настройке каждого редактора, 1-клик установке мостов, работе с «Превью и текстурами», «Пакетной очередью», `materials_spec.json`, тестами `Universal3DHub.Tests` и инструментами Копилота приведена в **[`USER_GUIDE.md`](USER_GUIDE.md)**.
++
++---
++
++## Лицензии стороннего ПО и ответственность
++
++- Код **Universal 3D Hub** распространяется под лицензией MIT, однако лицензия репозитория **не распространяется** на стороннее ПО, драйверы, модели, плагины и контент.
++- **Ассеты DAZ Studio** (`.duf`, морфы, симуляции dForce, купленная одежда и персонажи) в репозиторий не включаются и подчиняются лицензиям DAZ 3D / авторов контента.
++- **Студенческие / некоммерческие лицензии** (например, образовательные лицензии Autodesk 3ds Max) **не допускаются** для создания коммерческих ассетов.
++- **Сгенерированные 3D-объекты по фото/скриншотам** являются статическими пропсами (без рига, морфов и весов Genesis); брендированные или защищённые авторским правом объекты, восстановленные по чужим фотографиям, **не предназначены для распространения**.
++- Перед использованием локальных или облачных image-to-3D бэкендов (ComfyUI, Gradio/Pinokio и др.) проверяйте лицензию выбранной модели. **Пользователь самостоятельно несёт полную ответственность** за соблюдение EULA стороннего ПО и авторских прав на исходные изображения.
+diff --git a/Scripts/daz_live_exec.dsa b/Scripts/daz_live_exec.dsa
+index 977bfb3..8459821 100644
+--- a/Scripts/daz_live_exec.dsa
++++ b/Scripts/daz_live_exec.dsa
+@@ -19,6 +19,7 @@
+ //     * "preflight_export" — предэкспортная подготовка (скрытие ресниц/бровей/геошеллов, SubD=0, заморозка dForce в beginUndo/acceptUndo)
+ //     * "extract_materials_spec" — экспорт поверхностей Iray (Base Color, Roughness, Metallic, Normal, Cutout Opacity и пути карт) в формат materials_spec.json
+ //     * "export_fbx" — экспорт сцены/фигуры в FBX Binary через DzFbxExporter (без камер/света, с морфами, в beginUndo/acceptUndo)
++//     * "import_static_prop" / "import_reconstructed_prop" — импорт статического пропса (.fbx/.obj) как объекта сцены (+Y up, cm, pivot 0,0,0, Iray Base Color, beginUndo/acceptUndo)
+ // - Записывает результат (id, ok, output, error, data) в daz_result.json
+ // - В интерактивном режиме открывает окно "Live Watch" с DzTimer (пульс daz_heartbeat.txt).
+ 
+@@ -2139,6 +2140,212 @@
+         return { path: sPath, status: nStatus };
+     }
+ 
++
++    function dazNodeExistsInListEs5(aList, oTarget) {
++        if (!aList || !oTarget) return false;
++        for (var i = 0; i < aList.length; i++) {
++            if (aList[i] === oTarget) {
++                return true;
++            }
++        }
++        return false;
++    }
++
++    function setDazControlFloatSafeEs5(oCtrl, nVal) {
++        if (!oCtrl || typeof oCtrl.setValue !== "function") return false;
++        try {
++            oCtrl.setValue(nVal);
++            return true;
++        } catch (errCtrl) {
++            return false;
++        }
++    }
++
++    function runImportStaticPropAction(oPayload, hubPrint) {
++        var sPath = String(oPayload.path || oPayload.meshPath || "").trim();
++        if (!sPath || !(new DzFileInfo(sPath)).exists()) {
++            throw new Error("Файл пропса не найден: " + sPath);
++        }
++
++        var sLower = sPath.toLowerCase();
++        var bIsFbx = sLower.indexOf(".fbx") === sLower.length - 4 && sLower.length >= 4;
++        var bIsObj = sLower.indexOf(".obj") === sLower.length - 4 && sLower.length >= 4;
++        if (!bIsFbx && !bIsObj) {
++            throw new Error("DAZ import_static_prop поддерживает только .fbx/.obj (получено: " + sPath + "). Для .glb/.gltf сначала выполните reconstruct_and_clean_mesh в Blender.");
++        }
++
++        var oImportMgr = App.getImportMgr();
++        if (!oImportMgr) {
++            throw new Error("ImportMgr недоступен.");
++        }
++
++        var oImporter = (typeof oImportMgr.findImporter === "function") ? oImportMgr.findImporter(sPath) : null;
++        if (!oImporter && bIsFbx && typeof oImportMgr.findImporterByClassName === "function") {
++            oImporter = oImportMgr.findImporterByClassName("DzFbxImporter");
++        }
++        if (!oImporter && bIsObj && typeof oImportMgr.findImporterByClassName === "function") {
++            oImporter = oImportMgr.findImporterByClassName("DzObjImporter");
++        }
++        if (!oImporter) {
++            throw new Error("Не найден импортер DAZ для файла: " + sPath);
++        }
++
++        var aBefore = (typeof Scene.getNodeList === "function") ? Scene.getNodeList() : [];
++        var oSettings = new DzFileIOSettings();
++        if (oPayload.silent !== false) {
++            oSettings.setIntValue("RunSilent", 1);
++        }
++        if (bIsFbx) {
++            try { oSettings.setBoolValue("doTake", false); } catch (eFbx1) {}
++            try { oSettings.setBoolValue("doMorphs", false); } catch (eFbx2) {}
++        } else if (bIsObj) {
++            try { oSettings.setStringValue("LatAxis", "X"); } catch (eObj1) {}
++            try { oSettings.setStringValue("VertAxis", "Y"); } catch (eObj2) {}
++            try { oSettings.setStringValue("DepthAxis", "Z"); } catch (eObj3) {}
++            if (typeof oPayload.scale === "number" && !isNaN(oPayload.scale) && oPayload.scale > 0) {
++                try { oSettings.setFloatValue("Scale", oPayload.scale); } catch (eObj4) {}
++            }
++        }
++
++        var nStatus = oImporter.readFile(sPath, oSettings);
++        oImporter.deleteLater();
++        if (nStatus !== 0) {
++            throw new Error("Импортер DAZ вернул код ошибки " + nStatus + " для " + sPath);
++        }
++
++        var aAfter = (typeof Scene.getNodeList === "function") ? Scene.getNodeList() : [];
++        var aImported = [];
++        for (var i = 0; i < aAfter.length; i++) {
++            var oCand = aAfter[i];
++            if (!oCand || dazNodeExistsInListEs5(aBefore, oCand)) continue;
++            if (typeof oCand.inherits === "function" && oCand.inherits("DzBone")) continue;
++            aImported.push(oCand);
++        }
++        if (aImported.length === 0) {
++            throw new Error("Импорт завершился без новых узлов сцены: " + sPath);
++        }
++
++        var sAssetName = String(oPayload.assetName || "").trim();
++        var bRename = oPayload.renameNode === true;
++        var bAlignPivot = oPayload.alignPivot !== false;
++        var bMoveOrigin = oPayload.moveToOrigin !== false;
++        var nFloorY = (typeof oPayload.floorY === "number" && !isNaN(oPayload.floorY)) ? oPayload.floorY : 0;
++
++        var aWarnings = [];
++        var aNodeNames = [];
++        var aAppliedSurfaces = [];
++
++        if (bRename && sAssetName && aImported.length === 1 && typeof aImported[0].setName === "function") {
++            try {
++                aImported[0].setName(sAssetName);
++                if (typeof aImported[0].setLabel === "function") {
++                    aImported[0].setLabel(sAssetName);
++                }
++            } catch (eRen) {}
++        }
++
++        var sDiffuse = String(oPayload.diffuseMap || oPayload.baseColorMap || "").trim();
++        var sNormal = String(oPayload.normalMap || "").trim();
++        var sRough = String(oPayload.roughnessMap || "").trim();
++        var sMetal = String(oPayload.metallicMap || "").trim();
++        var oBaseColor = null;
++        if (oPayload.baseColor !== undefined && oPayload.baseColor !== null) {
++            oBaseColor = parseColorRgba255(oPayload.baseColor);
++        }
++
++        for (var n = 0; n < aImported.length; n++) {
++            var oNode = aImported[n];
++            var sNodeName = String(oNode.getLabel ? (oNode.getLabel() || oNode.getName()) : oNode.getName());
++            aNodeNames.push(sNodeName);
++
++            if (bAlignPivot) {
++                var oBox = computeNodeWorldBBoxCm(oNode);
++                if (oBox && bMoveOrigin) {
++                    var nDx = -Number(oBox.center[0] || 0);
++                    var nDy = nFloorY - Number(oBox.bottomYCm || 0);
++                    var nDz = -Number(oBox.center[2] || 0);
++                    var oXc = (typeof oNode.getXPosControl === "function") ? oNode.getXPosControl() : null;
++                    var oYc = (typeof oNode.getYPosControl === "function") ? oNode.getYPosControl() : null;
++                    var oZc = (typeof oNode.getZPosControl === "function") ? oNode.getZPosControl() : null;
++                    if (oXc && typeof oXc.getValue === "function") {
++                        setDazControlFloatSafeEs5(oXc, Number(oXc.getValue()) + nDx);
++                    }
++                    if (oYc && typeof oYc.getValue === "function") {
++                        setDazControlFloatSafeEs5(oYc, Number(oYc.getValue()) + nDy);
++                    }
++                    if (oZc && typeof oZc.getValue === "function") {
++                        setDazControlFloatSafeEs5(oZc, Number(oZc.getValue()) + nDz);
++                    }
++                }
++                if (typeof oNode.setOrigin === "function") {
++                    try { oNode.setOrigin(new DzVec3(0, nFloorY, 0)); } catch (eOrg) {}
++                }
++            }
++
++            if (oBaseColor || sDiffuse || sNormal || sRough || sMetal) {
++                var oObj = (typeof oNode.getObject === "function") ? oNode.getObject() : null;
++                var oShape = (oObj && typeof oObj.getCurrentShape === "function") ? oObj.getCurrentShape() : null;
++                if (oShape && typeof oShape.getNumMaterials === "function") {
++                    var nMatCount = oShape.getNumMaterials();
++                    for (var m = 0; m < nMatCount; m++) {
++                        var oMat = oShape.getMaterial(m);
++                        if (!oMat) continue;
++                        var sMatLabel = String(oMat.getLabel ? (oMat.getLabel() || oMat.getName()) : oMat.getName());
++                        var oMatReport = { node: sNodeName, material: sMatLabel, applied: [] };
++
++                        if (oBaseColor) {
++                            var oColRes = setMaterialColorProp(oMat, ["Diffuse Color", "Base Color", "base_color"], oBaseColor);
++                            if (oColRes && oColRes.ok) {
++                                oMatReport.applied.push("BaseColor");
++                            }
++                        }
++                        if (sDiffuse) {
++                            var oDifRes = setMaterialTextureProp(oMat, ["Diffuse Color", "Base Color", "base_color"], sDiffuse, true);
++                            if (oDifRes && oDifRes.ok) {
++                                oMatReport.applied.push("DiffuseMap");
++                            } else if (oDifRes && oDifRes.reason) {
++                                aWarnings.push(oDifRes.reason);
++                            }
++                        }
++                        if (sNormal) {
++                            var oNrmRes = setMaterialTextureProp(oMat, ["Normal Map", "Normal", "normal_map"], sNormal, false);
++                            if (oNrmRes && oNrmRes.ok) {
++                                oMatReport.applied.push("NormalMap");
++                            } else if (oNrmRes && oNrmRes.reason) {
++                                aWarnings.push(oNrmRes.reason);
++                            }
++                        }
++                        if (sRough) {
++                            var oRghRes = setMaterialTextureProp(oMat, ["Glossy Roughness", "Roughness"], sRough, false);
++                            if (oRghRes && oRghRes.ok) {
++                                oMatReport.applied.push("RoughnessMap");
++                            }
++                        }
++                        if (sMetal) {
++                            var oMetRes = setMaterialTextureProp(oMat, ["Metallic Weight", "Metalness", "Metallic"], sMetal, false);
++                            if (oMetRes && oMetRes.ok) {
++                                oMatReport.applied.push("MetallicMap");
++                            }
++                        }
++                        aAppliedSurfaces.push(oMatReport);
++                    }
++                }
++            }
++        }
++
++        hubPrint("Импортирован статический пропс в DAZ (+Y up, cm): " + aNodeNames.join(", "));
++        return {
++            assetName: sAssetName || aNodeNames[0] || "StaticProp",
++            meshPath: sPath,
++            isStaticProp: true,
++            axisProfile: "+Y up, +Z fwd, cm",
++            pivotAligned: bAlignPivot,
++            importedNodes: aNodeNames,
++            appliedSurfaces: aAppliedSurfaces,
++            warnings: aWarnings
++        };
++    }
++
+     function selectNodeHierarchyEs5(oRootNode) {
+         if (!oRootNode) return;
+         oRootNode.select(true);
+@@ -4601,7 +4808,7 @@
+             return true;
+         }
+ 
+-        if (sAction === "set_morphs" || sAction === "load_and_fit" || sAction === "pose_and_keyframe" || sAction === "pose_to_pose_animate" || sAction === "animate_pose_to_pose" || sAction === "apply_baked_animation" || sAction === "fit_pose_to_surface" || sAction === "semantic_pose_in_scene" || sAction === "semantic_pose" || sAction === "import_3d_file" || sAction === "export_fbx" || sAction === "preflight_export") {
++        if (sAction === "set_morphs" || sAction === "load_and_fit" || sAction === "pose_and_keyframe" || sAction === "pose_to_pose_animate" || sAction === "animate_pose_to_pose" || sAction === "apply_baked_animation" || sAction === "fit_pose_to_surface" || sAction === "semantic_pose_in_scene" || sAction === "semantic_pose" || sAction === "import_3d_file" || sAction === "import_static_prop" || sAction === "import_reconstructed_prop" || sAction === "i23d_import_prop" || sAction === "export_fbx" || sAction === "preflight_export") {
+             beginUndo();
+             try {
+                 if (sAction === "set_morphs") {
+@@ -4618,6 +4825,8 @@
+                     oCapturedData = runPreflightExportAction(oPayload, hubPrint);
+                 } else if (sAction === "export_fbx") {
+                     oCapturedData = runExportFbxAction(oPayload, hubPrint);
++                } else if (sAction === "import_static_prop" || sAction === "import_reconstructed_prop" || sAction === "i23d_import_prop") {
++                    oCapturedData = runImportStaticPropAction(oPayload, hubPrint);
+                 } else {
+                     oCapturedData = runImport3dFileAction(oPayload, hubPrint);
+                 }
+diff --git a/Universal3DHub/Universal3DHub/Services/LiveBridgeService.cs b/Universal3DHub/Universal3DHub/Services/LiveBridgeService.cs
+index 67339ab..877fae2 100644
+--- a/Universal3DHub/Universal3DHub/Services/LiveBridgeService.cs
++++ b/Universal3DHub/Universal3DHub/Services/LiveBridgeService.cs
+@@ -4330,6 +4330,274 @@ print('RESTORED_UE5:' + pkg)
+ ";
+     }
+ 
++
++    /// <summary>
++    /// Сквозной двухфазный поток генерации 3D-объекта по фото/скриншоту:
++    /// Фаза 1 (<paramref name="specPathToExecute"/> пуст) создаёт <c>i23d_spec.json</c> со статусом <c>awaiting_confirmation</c> без запуска воркера.
++    /// Фаза 2 (после подтверждения) запускает <see cref="ImageTo3dService.ExecutePlanSpecAsync"/> и направляет статический ассет
++    /// в цех доводки (Blender / 3ds Max / DAZ пропс) и, при необходимости, экспортирует FBX в движок (UE5 / Unity / ModKit).
++    /// </summary>
++    public async Task<ImageTo3dResult> GenerateObjectFromImageAsync(
++        ImageTo3dRequest request,
++        AppSettings settings,
++        string? specPathToExecute = null,
++        bool confirmApproved = false,
++        PipelineManifest? manifest = null,
++        NodeType? postImportStation = null,
++        string? jobDir = null,
++        Action<string>? log = null,
++        bool dryRun = false,
++        CancellationToken ct = default)
++    {
++        ArgumentNullException.ThrowIfNull(request);
++        ArgumentNullException.ThrowIfNull(settings);
++
++        var sink = log ?? (_ => { });
++        var i23dService = new ImageTo3dService(_processRunner, _vramDispatcher);
++
++        // Фаза 1: только планирование и сохранение спеки со статусом awaiting_confirmation
++        if (string.IsNullOrWhiteSpace(specPathToExecute))
++        {
++            sink("Фаза 1: подготовка плана реконструкции i23d_spec.json...");
++            return await i23dService.BuildPlanSpecAsync(request, settings, jobDir, sink, ct).ConfigureAwait(false);
++        }
++
++        // Фаза 2: подтверждение (если передано явно) и пакетная генерация
++        if (confirmApproved && File.Exists(specPathToExecute))
++        {
++            ImageTo3dService.ApproveAndSaveSpec(specPathToExecute, request.UserNotes);
++        }
++
++        var execResult = await i23dService.ExecutePlanSpecAsync(
++            specPathToExecute,
++            settings,
++            manifest,
++            sink,
++            dryRun,
++            ct).ConfigureAwait(false);
++
++        if (!execResult.Ok || dryRun || execResult.Spec is null)
++        {
++            return execResult;
++        }
++
++        var spec = execResult.Spec;
++        var targetStation = postImportStation ?? spec.ExportTarget;
++        var meshForStation = execResult.SelectedMeshPath;
++        var warnings = new List<string>(execResult.Warnings);
++        var outputFiles = new List<string>(execResult.OutputFiles);
++        var summaryNotes = new List<string>();
++        if (!string.IsNullOrWhiteSpace(execResult.Summary))
++        {
++            summaryNotes.Add(execResult.Summary);
++        }
++
++        var meshExt = string.IsNullOrWhiteSpace(meshForStation)
++            ? string.Empty
++            : Path.GetExtension(meshForStation).ToLowerInvariant();
++        var needsBlenderPrep = targetStation is NodeType.Blender or NodeType.Unreal or NodeType.Unity or NodeType.ModKit
++            || (targetStation is NodeType.Max3ds or NodeType.DAZ && meshExt is ".glb" or ".gltf");
++
++        var bakedDiffusePath = string.Empty;
++        if (needsBlenderPrep && !string.IsNullOrWhiteSpace(meshForStation) && File.Exists(meshForStation))
++        {
++            var blenderPayload = new Dictionary<string, object?>(StringComparer.OrdinalIgnoreCase)
++            {
++                ["action"] = "reconstruct_and_clean_mesh",
++                ["specPath"] = execResult.SpecPath,
++                ["reportPath"] = execResult.ReportPath,
++                ["meshPath"] = meshForStation,
++                ["assetName"] = spec.AssetName,
++                ["mode"] = spec.Mode.ToString(),
++                ["assetKind"] = spec.AssetKind.ToString(),
++                ["outputDir"] = Path.GetDirectoryName(execResult.SpecPath) ?? string.Empty
++            };
++
++            sink("Постобработка в Blender: reconstruct_and_clean_mesh...");
++            var blenderRes = await ExecuteBlenderStructuredActionAsync(
++                blenderPayload,
++                settings,
++                ct,
++                timeoutMs: Math.Clamp(spec.TimeoutSeconds, 60, 1800) * 1000).ConfigureAwait(false);
++
++            if (!blenderRes.Ok)
++            {
++                warnings.Add($"Blender reconstruct_and_clean_mesh завершился с ошибкой: {blenderRes.Error}");
++            }
++            else
++            {
++                summaryNotes.Add($"Blender: {blenderRes.Output}");
++                var extractedMesh = TryReadJsonStringField(blenderRes.DataJson, "selectedMeshPath");
++                if (!string.IsNullOrWhiteSpace(extractedMesh) && File.Exists(extractedMesh))
++                {
++                    meshForStation = extractedMesh;
++                    if (!outputFiles.Contains(extractedMesh, StringComparer.OrdinalIgnoreCase))
++                    {
++                        outputFiles.Add(extractedMesh);
++                    }
++                }
++                bakedDiffusePath = TryReadJsonStringField(blenderRes.DataJson, "bakedDiffusePath") ?? string.Empty;
++                if (!string.IsNullOrWhiteSpace(bakedDiffusePath) && File.Exists(bakedDiffusePath)
++                    && !outputFiles.Contains(bakedDiffusePath, StringComparer.OrdinalIgnoreCase))
++                {
++                    outputFiles.Add(bakedDiffusePath);
++                }
++            }
++        }
++
++        // Маршрутизация к целевой станции (авторы: Blender/Max/DAZ; движки: UE5/Unity/ModKit получают готовый FBX)
++        if (targetStation == NodeType.Max3ds)
++        {
++            var maxPayload = new Dictionary<string, object?>(StringComparer.OrdinalIgnoreCase)
++            {
++                ["action"] = "import_reconstructed_asset",
++                ["specPath"] = execResult.SpecPath,
++                ["reportPath"] = execResult.ReportPath,
++                ["meshPath"] = meshForStation,
++                ["assetName"] = spec.AssetName,
++                ["mode"] = spec.Mode.ToString(),
++                ["assetKind"] = spec.AssetKind.ToString()
++            };
++            if (!string.IsNullOrWhiteSpace(bakedDiffusePath))
++            {
++                maxPayload["textures"] = new Dictionary<string, string> { ["diffuse"] = bakedDiffusePath };
++            }
++
++            sink("Импорт в 3ds Max: import_reconstructed_asset...");
++            var maxRes = await ExecuteMaxStructuredActionAsync(maxPayload, settings, ct, timeoutMs: 180000).ConfigureAwait(false);
++            if (maxRes.Ok)
++            {
++                summaryNotes.Add($"3ds Max: {maxRes.Output}");
++            }
++            else
++            {
++                warnings.Add($"3ds Max import_reconstructed_asset: {maxRes.Error}");
++            }
++        }
++        else if (targetStation == NodeType.DAZ)
++        {
++            var dazPayload = new Dictionary<string, object?>(StringComparer.OrdinalIgnoreCase)
++            {
++                ["action"] = "import_static_prop",
++                ["path"] = meshForStation,
++                ["assetName"] = spec.AssetName,
++                ["alignPivot"] = true,
++                ["moveToOrigin"] = true
++            };
++            if (!string.IsNullOrWhiteSpace(bakedDiffusePath))
++            {
++                dazPayload["diffuseMap"] = bakedDiffusePath;
++            }
++            if (execResult.Report?.GeneratedTextures is { Count: > 0 } genTex)
++            {
++                if (string.IsNullOrWhiteSpace(bakedDiffusePath) && genTex.TryGetValue("diffuse", out var diffPath))
++                {
++                    dazPayload["diffuseMap"] = diffPath;
++                }
++                if (genTex.TryGetValue("normal", out var nrmPath))
++                {
++                    dazPayload["normalMap"] = nrmPath;
++                }
++                if (genTex.TryGetValue("roughness", out var rghPath))
++                {
++                    dazPayload["roughnessMap"] = rghPath;
++                }
++                if (genTex.TryGetValue("metallic", out var metPath))
++                {
++                    dazPayload["metallicMap"] = metPath;
++                }
++            }
++
++            sink("Импорт статического пропса в DAZ Studio: import_static_prop...");
++            var dazRes = await ExecuteDazStructuredActionAsync(dazPayload, settings, ct, timeoutSeconds: 120).ConfigureAwait(false);
++            if (dazRes.Ok)
++            {
++                summaryNotes.Add($"DAZ (статический пропс): {dazRes.Output}");
++            }
++            else
++            {
++                warnings.Add($"DAZ import_static_prop: {dazRes.Error}");
++            }
++        }
++        else if (targetStation is NodeType.Unreal or NodeType.Unity or NodeType.ModKit)
++        {
++            var outDir = Path.GetDirectoryName(execResult.SpecPath) ?? settings.StagingDir;
++            var exportFbxPath = Path.Combine(outDir, $"{SanitizeToken(spec.AssetName)}_{targetStation}.fbx");
++            sink($"Экспорт очищенного FBX из Blender под {targetStation}...");
++            var exportRes = await ExportStationFbxAsync(
++                NodeType.Blender,
++                settings,
++                exportFbxPath,
++                target: null,
++                selectedOnly: false,
++                bakeAnim: false,
++                ct: ct).ConfigureAwait(false);
++
++            if (exportRes.Ok)
++            {
++                summaryNotes.Add($"Экспорт FBX для {targetStation}: {exportFbxPath}");
++                if (!outputFiles.Contains(exportFbxPath, StringComparer.OrdinalIgnoreCase))
++                {
++                    outputFiles.Add(exportFbxPath);
++                }
++                meshForStation = exportFbxPath;
++            }
++            else
++            {
++                warnings.Add($"Экспорт FBX под {targetStation} не выполнен: {exportRes.Error}");
++            }
++
++            warnings.Add($"Движок {targetStation} является конечной точкой: правки геометрии выполняйте в Blender/3ds Max с повторным экспортом.");
++        }
++
++        return new ImageTo3dResult
++        {
++            Ok = execResult.Ok,
++            Error = execResult.Error,
++            SpecPath = execResult.SpecPath,
++            ReportPath = execResult.ReportPath,
++            Status = execResult.Status,
++            Spec = execResult.Spec,
++            Report = execResult.Report,
++            SelectedMeshPath = meshForStation,
++            SelectedSeed = execResult.SelectedSeed,
++            BackendUsed = execResult.BackendUsed,
++            OutputFiles = outputFiles,
++            Provenance = execResult.Provenance,
++            Summary = string.Join(Environment.NewLine, summaryNotes),
++            Warnings = warnings
++        };
++    }
++
++    private static string? TryReadJsonStringField(string? json, string propertyName)
++    {
++        if (string.IsNullOrWhiteSpace(json) || string.IsNullOrWhiteSpace(propertyName))
++        {
++            return null;
++        }
++        try
++        {
++            using var doc = JsonDocument.Parse(json);
++            if (doc.RootElement.ValueKind != JsonValueKind.Object)
++            {
++                return null;
++            }
++            foreach (var prop in doc.RootElement.EnumerateObject())
++            {
++                if (string.Equals(prop.Name, propertyName, StringComparison.OrdinalIgnoreCase)
++                    && prop.Value.ValueKind == JsonValueKind.String)
++                {
++                    return prop.Value.GetString();
++                }
++            }
++        }
++        catch
++        {
++            return null;
++        }
++        return null;
++    }
++
+     private static string? GetOptionalString(IReadOnlyDictionary<string, object?> dict, params string[] keys)
+     {
+         foreach (var key in keys)

@@ -1,0 +1,163 @@
+diff --git a/AGENTS.md b/AGENTS.md
+index dd8a37a..2dd6207 100644
+--- a/AGENTS.md
++++ b/AGENTS.md
+@@ -13,7 +13,7 @@ inZOI ModKit, UE5, Unity. Внутри — единый 3D-копилот: ци
+ | `Universal3DHub/Universal3DHub/` | приложение: `Services/` (включая `ImageTo3dService.cs`), `ViewModels/`, `Views/`, `Models/` |
+ | `Universal3DHub/Universal3DHub.Tests/` | xUnit-тесты (единственный автоматический контроль качества) |
+ | `Scripts/` | мосты и воркеры: `daz_live_exec.dsa`, `blender_live_addon.py`, `blender_worker.py`, `i23d_worker.py`, `comfyui_image_to_3d_workflow.json`, `max_*`, `ue5_*`, `UnityLiveBridge.cs` |
+-| `Docs/skills/` | 16 скиллов по морфам, одежде, моделированию, анимации и материалам (при добавлении нового скилла в Фазе 3 обновить до 17 и сверить по `ContextLoaderAndCopilotTests`) |
++| `Docs/skills/` | 17 скиллов по морфам, одежде, моделированию, анимации, материалам и image-to-3D (сверено по `ContextLoaderAndCopilotTests`) |
+ | `bone_mapping.json` | карта костей G1–G9 ↔ inZOI/UE5/Unity (1 МБ, 9 профилей) |
+ | `handoff/` | почтовый ящик между агентами, читать `handoff/PROTOCOL.md` |
+ | `tools/` | `make_bundle.py`, `apply_answer.py`, `verify.ps1` |
+diff --git a/Docs/skills/creative_i23d_generation.md b/Docs/skills/creative_i23d_generation.md
+new file mode 100644
+index 0000000..84a7add
+--- /dev/null
++++ b/Docs/skills/creative_i23d_generation.md
+@@ -0,0 +1,30 @@
++# Скилл: Двухфазная реконструкция объектов по фото/скриншоту (Image-to-3D)
++
++## 1. Главное правило: две фазы и запрет сырых вершин
++* **Никогда не генерируй сырые списки координат вершин.**
++  * Параметрические формы (мебель, посуда, техника) — процедурный `bpy` или `blender_ops_*`.
++  * Форма по фото / скриншоту (F9) — локальный воркер `Scripts/i23d_worker.py` (ComfyUI `:8188` / GradioPinokio `:7861`; облачный `cloud_api` **выключен по умолчанию** и включается только пользователем).
++* **Обязательная двухфазная схема (`i23d_spec.json`):**
++  1. **Фаза 1 (`awaiting_confirmation`)** — собери `i23d_spec.json`, покажи пользователю понятный план (что генерируется, режим, качество, количество `seed`, честный источник рига, целевая станция) и **останови цикл до явного подтверждения**.
++  2. **Фаза 2 (`approved` -> `running` -> `completed`)** — запускается только после подтверждения пользователя (кнопка «Подтвердить и запустить» в панели Image→3D Копилота либо `confirm: true` с существующим `specPath`).
++
++```agent_tool
++{"tool":"generate_object_from_image","imagePath":"D:/Refs/chair.png","assetName":"VintageChair","mode":"FullMeshAndPbr","assetKind":"StaticProp","quality":"draft","seedCount":3,"exportTarget":"Blender"}
++```
++
++## 2. Режимы, качество и VRAM-дисциплина
++* **Режимы (`mode`):** `FullMeshAndPbr` (меш + UV + PBR), `MeshWithVertexColor` (цвет в вершинах, `Vertex_Color(channel=0)`), `MeshOnlyGray` (нейтральный серый меш для доработки), `TextureOnlyFromImage` (только текстуры на выбранный меш).
++* **Качество (`quality`):** `draft` (быстрый отбор), `final`, `best`.
++* **Пакетный прогон `seeds`:** генерируй все `3–4` seed за один запуск воркера **после однократной выгрузки LLM из VRAM** — без пинг-понга «seed → LLM → seed».
++* **Provenance обязателен:** фиксируй `model`, `seed`, `referenceImagePath`, `quality`, `license`, `isStaticPropOutput = true` в `i23d_report.json` и манифесте задачи.
++
++## 3. Честный источник рига и маршрут между станциями
++* Результат воркера — **статический пропс** (`.glb`/`.obj`/`.fbx`): без рига, морфов и весов Genesis.
++* Не обещай кости от `i23d_worker`: источник рига указывается честно (`not_required`, `fit_clothing_layers` или отдельные скиллы риггинга).
++* **Blender** (`reconstruct_and_clean_mesh`) — импорт кандидатов, выравнивание pivot `(0,0,0)`, Remesh/Decimate, UV0/UV1 >= 95%, запекание цвета / Vertex Color, опц. одежда/риг, сравнение 4 QA-ракурсов (до 3 итераций).
++* **Autodesk 3ds Max** (`import_reconstructed_asset`) — внутри `pymxs.undo`, тихий импорт `.fbx`/`.obj` (`.glb`/`.gltf` сначала через Blender), `ResetXForm` без коллапса `Skin`, pivot `(0,0,floorZ)`, `ProOptimizer` (`KeepTextures = true`), `PhysicalMaterial`, `Skin_Wrap` / `Cloth`, `Skin.bone_Limit = 4`.
++* **DAZ Studio** (`import_static_prop`, строго ES5) — импорт как **статический пропс** (не фигура!), `+Y up`, cm, pivot `(0,0,0)`, Iray `Base Color` внутри `beginUndo()`/`acceptUndo()`.
++* **UE5 / Unity / inZOI ModKit** — только конечные точки: правки делаются в Blender/3ds Max, затем реэкспорт FBX.
++
++## 4. Лицензии и ответственность
++* Проверяй лицензию выбранного бэкенда; образовательные лицензии (например, 3ds Max Education) не подходят для коммерции; брендированные объекты по чужим фото не предназначены для распространения; пользователь сам отвечает за соблюдение EULA стороннего ПО.
+diff --git a/README.md b/README.md
+index 57dbf88..ad945e5 100644
+--- a/README.md
++++ b/README.md
+@@ -53,7 +53,7 @@
+   - инспекция **установленных плагинов/аддонов**, морфов/Shape Keys, материалов и ключевых кадров/Actions;
+   - создание и правка **анимаций на таймлайне (30 FPS)**, **поз и зеркалирования**, **Shape Keys / Morpher / BlendShapes**, **материалов (Principled BSDF / `Specular IOR Level` в Blender 4.2–5.2 / URP-HDRP / UE5 MaterialInstance)**, **света/HDRI**, **WAV-звука**, а также работа с **нестандартными пропорциями (карлик/гигант, уши, клыки)**;
+   - поддержка **Blender 4.2–5.2** (без устаревшего `use_auto_smooth`, корректные **Slotted Actions** для Blender 4.4–5.x).
+-- **Модульная база знаний (`Docs/`: 20 документов, 16 скиллов):** компактные скиллы подгружаются точечно по активной станции и ключевым словам в запросе пользователя (анимация, позы, морфы, моделирование, материалы + локальная генерация SD/Flux, свет, звук, пропорции и гибриды, UE5, Unity).
++- **Модульная база знаний (`Docs/`: 21 документ, 17 скиллов):** компактные скиллы подгружаются точечно по активной станции и ключевым словам в запросе пользователя (анимация, позы, морфы, моделирование, материалы + локальная генерация SD/Flux, свет, звук, пропорции и гибриды, UE5, Unity).
+ - **Расширенные инструменты Копилота (завершенный этап `T-001`–`T-019b` + `T-009`):** быстрый индекс библиотек DAZ (`DazLibraryIndexService`), 4-ракурсный QA-рендер для VLM (`render_qa_check`), геометрический аудит (`validate_scene_qa`), Blender `--background` headless режим, JSON-рецепты (`run_recipe`), 2-костный IK стоп, послойная подгонка одежды/гардероба, смена материалов в Blender/DAZ, смысловое позирование по `world_bbox`, кросс-конвертация Genesis `G1–G9`, сборка гибридных существ (`centaur`, `fairy_winged`, `harpy`, `naga_lamia`) и локальная генерация/валидация PBR-текстур SD/Flux (`generate_pbr_texture`).
+ - **Живой стриминг SSE, кнопка «Стоп» и автосохранение чата:** ответы Копилота выводятся в реальном времени по мере генерации токенов, прерываются кнопкой **«Стоп»**, а история диалога автоматически сохраняется в `%LOCALAPPDATA%\Universal3DHub\copilot_history.json` и папке активной задачи.
+ - **Быстрый интерактивный режим для Agent Orchestrator:** при подключении к `:5055/v1` включённая опция **`UseAgentOrchestratorFastForCopilot`** автоматически использует `agent-orchestrator-fast` в живом чате (ускоренные ответы без ожидания 3 ролей), оставляя `agent-orchestrator-auto` для автономного узла `LocalAI` в маршруте.
+@@ -76,7 +76,7 @@
+ - **Скриншот активного окна (`F9` / глобально `Ctrl+Shift+F9`)** отправляется в VLM-модель для анализа сетки, рига или ошибок.
+ - **Темы оформления:** `Система` / `Светлая` / `Темная` с поддержкой тёмной рамки окна Windows (DWM API).
+ - **Диагностика (`Doctor`)** проверяет пути, все 9 скриптов-бриджей, `bone_mapping.json v3.0.0` (9 исходных + 3 целевых профиля), базу `Docs/`, подключение ИИ и все 6 живых мостов.
+-- **Автотесты и CI (`.github/workflows/ci.yml`):** проект **`Universal3DHub.Tests`** (xUnit, **200/200 зелёных тестов**) проверяет маппинг костей `G1–G9` × `InzoiBase`/`Ue5Mannequin`/`UnityHumanoid`, парсер JSON и `<think>`-блоков, загрузку всех 20 документов `Docs/` (16 скиллов), PBR-конвейер и генерацию SD/Flux, рецепты, одежду, материалы, гибридов и QA-валидацию.
++- **Автотесты и CI (`.github/workflows/ci.yml`):** проект **`Universal3DHub.Tests`** (xUnit, **200/200 зелёных тестов**) проверяет маппинг костей `G1–G9` × `InzoiBase`/`Ue5Mannequin`/`UnityHumanoid`, парсер JSON и `<think>`-блоков, загрузку всех 21 документа `Docs/` (17 скиллов), PBR-конвейер и генерацию SD/Flux, рецепты, одежду, материалы, гибридов и QA-валидацию.
+ - **Веб-инспектор (`WebVisualizer`):** интерактивная 2D-проекция скелетов и таблица маппинга с переключателем исходного профиля (`G1–G9`) и **целевого движка (`InzoiBase` / `Ue5Mannequin` / `UnityHumanoid`)**, а также экспортом чистого репозитория для GitHub в `.zip`.
+ 
+ ---
+@@ -89,7 +89,7 @@ Universal3DHub/
+ ├── USER_GUIDE.md                    # Подробное пошаговое руководство по всем действиям
+ ├── bone_mapping.json                # Мульти-движковый контракт v3.0.0 (G1–G9 <-> InzoiBase / UE5 / Unity)
+ ├── bone_mapping_spec.md             # Математическая спецификация осей (Y-Up <-> Z-Up) и A-позы
+-├── Docs/                            # База знаний (4 справочника + 15 скиллов + скриншот)
++├── Docs/                            # База знаний (4 справочника + 17 скиллов + скриншот)
+ │   ├── modkit_rules.md
+ │   ├── api_examples_ref.txt
+ │   ├── bone_mapping_spec.md
+@@ -110,7 +110,9 @@ Universal3DHub/
+ │       ├── creative_lighting_hdri.md
+ │       ├── creative_audio_lipsync.md
+ │       ├── creative_posing_mirror.md
+-│       └── creative_proportions_fantasy.md
++│       ├── creative_proportions_fantasy.md
++│       ├── creative_modeling_blender.md
++│       └── creative_i23d_generation.md
+ ├── Scripts/                         # 9 скриптов-воркеров и Живых мостов
+ │   ├── blender_worker.py            # Фоновый воркер Blender (--background)
+ │   ├── blender_live_addon.py        # Живой мост Blender 4.2–5.2 (:17346)
+@@ -152,7 +154,7 @@ dotnet build Universal3DHub.sln -c Release -r win-x64
+ dotnet test Universal3DHub.sln -c Release
+ ```
+ 
+-При сборке рядом с `Universal3DHub.exe` автоматически копируются `bone_mapping.json`, `Scripts\` (11 файлов) и `Docs\` (20 документов / 16 скиллов). Для проверки веб-инспектора и синтаксиса скриптов в репозитории также настроен `.github/workflows/ci.yml`.
++При сборке рядом с `Universal3DHub.exe` автоматически копируются `bone_mapping.json`, `Scripts\` (11 файлов) и `Docs\` (21 документ / 17 скиллов). Для проверки веб-инспектора и синтаксиса скриптов в репозитории также настроен `.github/workflows/ci.yml`.
+ 
+ > **Подробная пошаговая инструкция** по настройке каждого редактора, 1-клик установке мостов, работе с «Превью и текстурами», «Пакетной очередью», `materials_spec.json`, тестами `Universal3DHub.Tests` и инструментами Копилота приведена в **[`USER_GUIDE.md`](USER_GUIDE.md)**.
+ 
+diff --git a/Universal3DHub/Universal3DHub.Tests/ContextLoaderAndCopilotTests.cs b/Universal3DHub/Universal3DHub.Tests/ContextLoaderAndCopilotTests.cs
+index 1711f00..ad713ed 100644
+--- a/Universal3DHub/Universal3DHub.Tests/ContextLoaderAndCopilotTests.cs
++++ b/Universal3DHub/Universal3DHub.Tests/ContextLoaderAndCopilotTests.cs
+@@ -45,7 +45,7 @@ public sealed class ContextLoaderAndCopilotTests
+     }
+ 
+     [Fact]
+-    public void ContextLoader_LoadsAll20KnowledgeDocumentsIncluding16Skills()
++    public void ContextLoader_LoadsAll21KnowledgeDocumentsIncluding17Skills()
+     {
+         var settings = new AppSettings
+         {
+@@ -55,8 +55,8 @@ public sealed class ContextLoaderAndCopilotTests
+         var loader = new ContextLoaderService();
+         loader.Reload(settings);
+ 
+-        Assert.Equal(20, loader.LoadedDocuments.Count);
+-        Assert.Equal(16, loader.LoadedDocuments.Count(d => d.FileName.StartsWith("skills/", StringComparison.OrdinalIgnoreCase)));
++        Assert.Equal(21, loader.LoadedDocuments.Count);
++        Assert.Equal(17, loader.LoadedDocuments.Count(d => d.FileName.StartsWith("skills/", StringComparison.OrdinalIgnoreCase)));
+     }
+ 
+     [Fact]
+@@ -107,8 +107,8 @@ public sealed class ContextLoaderAndCopilotTests
+         var loader = new ContextLoaderService();
+         loader.Reload(settings);
+ 
+-        Assert.Equal(20, loader.LoadedDocuments.Count);
+-        Assert.Equal(16, loader.LoadedDocuments.Count(d => d.FileName.StartsWith("skills/", StringComparison.OrdinalIgnoreCase)));
++        Assert.Equal(21, loader.LoadedDocuments.Count);
++        Assert.Equal(17, loader.LoadedDocuments.Count(d => d.FileName.StartsWith("skills/", StringComparison.OrdinalIgnoreCase)));
+ 
+         var activeStations = new[]
+         {
+diff --git a/Universal3DHub/Universal3DHub/Services/ContextLoaderService.cs b/Universal3DHub/Universal3DHub/Services/ContextLoaderService.cs
+index c9d201f..9ad21a7 100644
+--- a/Universal3DHub/Universal3DHub/Services/ContextLoaderService.cs
++++ b/Universal3DHub/Universal3DHub/Services/ContextLoaderService.cs
+@@ -62,6 +62,7 @@ public sealed class ContextLoaderService
+             "skills/creative_posing_mirror.md",
+             "skills/creative_proportions_fantasy.md",
+             "skills/creative_modeling_blender.md",
++            "skills/creative_i23d_generation.md",
+             "skills/ue5_rigging_and_materials.md",
+             "skills/unity_humanoid_and_urp.md"
+         };
+@@ -320,6 +321,7 @@ public sealed class ContextLoaderService
+         var wantsAudio = ContainsAny(promptLower, "звук", "аудио", "wav", "голос", "липсинк", "lipsync", "sound", "audio");
+         var wantsClothing = ContainsAny(promptLower, "одежд", "волос", "генит", "фит", "надет", "одет", "одень", "раздет", "разден", "снят", "сним", "гардероб", "бель", "туфл", "сапог", "ботин", "обув", "каблук", "украшен", "кольц", "серьг", "очк", "подгон", "cloth", "hair", "genital", "fit", "duf", "transfer", "переслать", "блендер", "wardrobe", "undress", "dress", "underwear", "lingerie", "shoes", "heels", "jewelry", "accessories", "genesis", "convert_genesis", "поколен", "конверт", "t-pose", "a-pose");
+         var wantsModeling = ContainsAny(promptLower, "модел", "пропс", "примитив", "экструд", "выдав", "ремень", "пояс", "кольц", "рог", "крыл", "мебел", "стул", "диван", "аксессуар", "украшен", "bmesh", "subsurf", "solidify", "bevel", "boolean", "mirror", "lattice", "primitive", "modeling", "sculpt", "prop");
++        var wantsI23d = ContainsAny(promptLower, "image-to-3d", "image_to_3d", "i23d", "по фото", "из фото", "по скриншот", "из скриншот", "реконструкц", "generate_object_from_image", "import_reconstructed_asset", "import_static_prop", "reconstruct_and_clean_mesh", "comfyui", "pinokio", "gradio", "vertex color", "статический пропс");
+ 
+         // Творческие скиллы подгружаем точечно по намерению пользователя (экономия токенов под 8 ГБ VRAM)
+         if (wantsAnim) AppendDocSection(sb, "skills/creative_animation_timeline.md", 5600);
+@@ -334,6 +336,7 @@ public sealed class ContextLoaderService
+         if (wantsLight) AppendDocSection(sb, "skills/creative_lighting_hdri.md", 1800);
+         if (wantsAudio) AppendDocSection(sb, "skills/creative_audio_lipsync.md", 1800);
+         if (wantsModeling) AppendDocSection(sb, "skills/creative_modeling_blender.md", 2100);
++        if (wantsI23d) AppendDocSection(sb, "skills/creative_i23d_generation.md", 2600);
+ 
+         if (context == CopilotContext.DAZ)
+         {

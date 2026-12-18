@@ -62,6 +62,7 @@ public sealed class ContextLoaderService
             "skills/creative_posing_mirror.md",
             "skills/creative_proportions_fantasy.md",
             "skills/creative_modeling_blender.md",
+            "skills/creative_i23d_generation.md",
             "skills/ue5_rigging_and_materials.md",
             "skills/unity_humanoid_and_urp.md"
         };
@@ -320,6 +321,7 @@ public sealed class ContextLoaderService
         var wantsAudio = ContainsAny(promptLower, "звук", "аудио", "wav", "голос", "липсинк", "lipsync", "sound", "audio");
         var wantsClothing = ContainsAny(promptLower, "одежд", "волос", "генит", "фит", "надет", "одет", "одень", "раздет", "разден", "снят", "сним", "гардероб", "бель", "туфл", "сапог", "ботин", "обув", "каблук", "украшен", "кольц", "серьг", "очк", "подгон", "cloth", "hair", "genital", "fit", "duf", "transfer", "переслать", "блендер", "wardrobe", "undress", "dress", "underwear", "lingerie", "shoes", "heels", "jewelry", "accessories", "genesis", "convert_genesis", "поколен", "конверт", "t-pose", "a-pose");
         var wantsModeling = ContainsAny(promptLower, "модел", "пропс", "примитив", "экструд", "выдав", "ремень", "пояс", "кольц", "рог", "крыл", "мебел", "стул", "диван", "аксессуар", "украшен", "bmesh", "subsurf", "solidify", "bevel", "boolean", "mirror", "lattice", "primitive", "modeling", "sculpt", "prop");
+        var wantsI23d = ContainsAny(promptLower, "image-to-3d", "image_to_3d", "i23d", "по фото", "из фото", "по скриншот", "из скриншот", "реконструкц", "generate_object_from_image", "import_reconstructed_asset", "import_static_prop", "reconstruct_and_clean_mesh", "comfyui", "pinokio", "gradio", "vertex color", "статический пропс");
 
         // Творческие скиллы подгружаем точечно по намерению пользователя (экономия токенов под 8 ГБ VRAM)
         if (wantsAnim) AppendDocSection(sb, "skills/creative_animation_timeline.md", 5600);
@@ -334,6 +336,7 @@ public sealed class ContextLoaderService
         if (wantsLight) AppendDocSection(sb, "skills/creative_lighting_hdri.md", 1800);
         if (wantsAudio) AppendDocSection(sb, "skills/creative_audio_lipsync.md", 1800);
         if (wantsModeling) AppendDocSection(sb, "skills/creative_modeling_blender.md", 2100);
+        if (wantsI23d) AppendDocSection(sb, "skills/creative_i23d_generation.md", 2600);
 
         if (context == CopilotContext.DAZ)
         {

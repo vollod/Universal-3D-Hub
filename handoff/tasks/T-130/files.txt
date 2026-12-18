@@ -1,0 +1,5 @@
+Docs/skills/creative_i23d_generation.md
+Universal3DHub/Universal3DHub/Services/ContextLoaderService.cs
+Universal3DHub/Universal3DHub.Tests/ContextLoaderAndCopilotTests.cs
+AGENTS.md
+README.md

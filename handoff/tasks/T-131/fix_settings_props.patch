@@ -1,0 +1,15 @@
+diff --git a/Universal3DHub/Universal3DHub.Tests/ImageTo3dPipelineTests.cs b/Universal3DHub/Universal3DHub.Tests/ImageTo3dPipelineTests.cs
+index b03d427..8315d3f 100644
+--- a/Universal3DHub/Universal3DHub.Tests/ImageTo3dPipelineTests.cs
++++ b/Universal3DHub/Universal3DHub.Tests/ImageTo3dPipelineTests.cs
+@@ -330,9 +330,8 @@ public sealed class ImageTo3dPipelineTests : IDisposable
+             WorkspaceRoot = _tempDir,
+             I23dWorkerScriptPath = CreateDummyWorkerScript(),
+             UnloadAiBeforeI23dGeneration = true,
+-            LocalAiProvider = "LM Studio",
+             LocalAiBaseUrl = "http://127.0.0.1:1234/v1",
+-            LocalAiModel = "qwen2.5-vl-7b"
++            TextModelName = "qwen2.5-vl-7b"
+         };
+ 
+         var request = new ImageTo3dRequest

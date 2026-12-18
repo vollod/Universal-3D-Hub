@@ -157,8 +157,8 @@ public sealed class HybridCreatureSpecTests
         var loader = new ContextLoaderService();
         loader.Reload(settings);
 
-        Assert.Equal(20, loader.LoadedDocuments.Count);
-        Assert.Equal(16, loader.LoadedDocuments.Count(d => d.FileName.StartsWith("skills/", StringComparison.OrdinalIgnoreCase)));
+        Assert.Equal(21, loader.LoadedDocuments.Count);
+        Assert.Equal(17, loader.LoadedDocuments.Count(d => d.FileName.StartsWith("skills/", StringComparison.OrdinalIgnoreCase)));
 
         var prompt = loader.BuildCopilotSystemPrompt(
             CopilotContext.Blender,

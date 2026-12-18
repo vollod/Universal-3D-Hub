@@ -45,7 +45,7 @@ public sealed class ContextLoaderAndCopilotTests
     }
 
     [Fact]
-    public void ContextLoader_LoadsAll20KnowledgeDocumentsIncluding16Skills()
+    public void ContextLoader_LoadsAll21KnowledgeDocumentsIncluding17Skills()
     {
         var settings = new AppSettings
         {
@@ -55,8 +55,8 @@ public sealed class ContextLoaderAndCopilotTests
         var loader = new ContextLoaderService();
         loader.Reload(settings);
 
-        Assert.Equal(20, loader.LoadedDocuments.Count);
-        Assert.Equal(16, loader.LoadedDocuments.Count(d => d.FileName.StartsWith("skills/", StringComparison.OrdinalIgnoreCase)));
+        Assert.Equal(21, loader.LoadedDocuments.Count);
+        Assert.Equal(17, loader.LoadedDocuments.Count(d => d.FileName.StartsWith("skills/", StringComparison.OrdinalIgnoreCase)));
     }
 
     [Fact]
@@ -107,8 +107,8 @@ public sealed class ContextLoaderAndCopilotTests
         var loader = new ContextLoaderService();
         loader.Reload(settings);
 
-        Assert.Equal(20, loader.LoadedDocuments.Count);
-        Assert.Equal(16, loader.LoadedDocuments.Count(d => d.FileName.StartsWith("skills/", StringComparison.OrdinalIgnoreCase)));
+        Assert.Equal(21, loader.LoadedDocuments.Count);
+        Assert.Equal(17, loader.LoadedDocuments.Count(d => d.FileName.StartsWith("skills/", StringComparison.OrdinalIgnoreCase)));
 
         var activeStations = new[]
         {

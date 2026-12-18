@@ -1,6 +1,6 @@
 # Очередь задач — Выравнивание возможностей 6 станций (`T-101`–`T-123`)
 
-> **Статус очереди:** шаг **`T-123`** (финальный шаг Фазы 2) готов к проверке на Windows (`turn = "agent"` в `handoff/STATE.json`; `T-101`–`T-122` закрыты `264/264 PASS`).
+> **Статус очереди:** **`T-101`–`T-131`** полностью закрыты — **Фаза 3 завершена** (`verify.ps1 STATUS: PASS`, `288/288` тестов, 0 предупреждений, 0 ошибок) (`turn = "agent"` в `handoff/STATE.json`).
 > **История предыдущих этапов:** перенесена в `CHANGELOG.md` (`T-001`–`T-019b` + `T-009`: `200/200 PASS`; `AnimationSolverService` `T-020`–`T-026`: `249/249 PASS`).
 
 ## Правила работы
@@ -41,4 +41,17 @@
 | **T-120** | C# `AssetProvenance` и чекпоинты `save_checkpoint`/`restore_checkpoint` | `done` | `Models/PipelineManifest.cs`, `Services/LiveBridgeService.cs` (`handoff/tasks/T-120/diff.patch`) | Закрыто (`verify.ps1 STATUS: PASS`, `264/264` тестов, 0 предупреждений) |
 | **T-121** | C# Диспетчер VRAM-бюджета и progress/heartbeat долгих команд | `done` | `Services/LocalAiService.cs`, `Services/LiveBridgeService.cs` (`handoff/tasks/T-121/diff.patch`) | Закрыто (`verify.ps1 STATUS: PASS`, `264/264` тестов, 0 предупреждений) |
 | **T-122** | inZOI ModKit: сверка A-позы/роста/каблуков, дескрипторы и обратный разбор | `done` | `Services/Nodes/ModKitAdapter.cs`, `Scripts/blender_worker.py` (`handoff/tasks/T-122/diff.patch`) | Закрыто (`verify.ps1 STATUS: PASS`, `264/264` тестов, `py_compile` OK) |
-| **T-123** | Интеграция Фазы 2 в Копилот и регрессионные тесты | `awaiting_windows_verify` | `ViewModels/AiCopilotViewModel.cs`, `Universal3DHub.Tests/CrossStationExtendedTests.cs` (`handoff/tasks/T-123/diff.patch`) | Новые `agent_tool` для Копилота + полный набор тестов Фазы 2; финальный `pwsh tools/verify.ps1` (`STATUS: PASS`) |
+| **T-123** | Интеграция Фазы 2 в Копилот и регрессионные тесты | `done` | `ViewModels/AiCopilotViewModel.cs`, `Universal3DHub.Tests/CrossStationExtendedTests.cs` (`handoff/tasks/T-123/diff.patch`) | Закрыто (`verify.ps1 STATUS: PASS`, 0 предупреждений) |
+
+## Фаза 3 — Двухфазная реконструкция по фото/скриншоту (`T-124`–`T-131`)
+
+| ID | Название | Статус | Целевые файлы | Критерий приёмки |
+|---|---|---|---|---|
+| **T-124** | Контракты `ImageTo3dModels.cs` и настройки в `AppSettings.cs` | `done` | `Models/ImageTo3dModels.cs`, `Models/AppSettings.cs` (`handoff/tasks/T-124/diff.patch`) | Закрыто (`verify.ps1 STATUS: PASS`, `276/276` тестов, 0 предупреждений) |
+| **T-125** | CLI-воркер `i23d_worker.py`, workflow и `ImageTo3dService.cs` | `done` | `Scripts/i23d_worker.py`, `Services/ImageTo3dService.cs`, `Scripts/comfyui_image_to_3d_workflow.json`, `AGENTS.md` (`handoff/tasks/T-125/diff.patch`) | Закрыто (`verify.ps1 STATUS: PASS`, `276/276` тестов, `py_compile` OK) |
+| **T-126** | Blender: `reconstruct_and_clean_mesh` | `done` | `Scripts/blender_ops_modeling.py`, `Scripts/blender_live_addon.py` (`handoff/tasks/T-126/diff.patch`) | Закрыто (`verify.ps1 STATUS: PASS`, `276/276` тестов, 0 предупреждений) |
+| **T-127** | 3ds Max: `import_reconstructed_asset` | `done` | `Scripts/max_live_listener.py` (`handoff/tasks/T-127/diff.patch`) | Закрыто (`verify.ps1 STATUS: PASS`, `276/276` тестов, 0 предупреждений) |
+| **T-128** | `GenerateObjectFromImageAsync`, DAZ пропс и лицензии в `README.md` | `done` | `Services/LiveBridgeService.cs`, `Scripts/daz_live_exec.dsa`, `README.md` (`handoff/tasks/T-128/diff.patch`) | Закрыто (`verify.ps1 STATUS: PASS`, `276/276` тестов, 0 предупреждений) |
+| **T-129** | Двухфазный UI/инструмент `generate_object_from_image` в Копилоте | `done` | `ViewModels/AiCopilotViewModel.cs`, `Views/AiCopilotView.xaml`, `Views/AiCopilotView.xaml.cs` (`handoff/tasks/T-129/diff.patch`, `fix_newlines.patch`) | Закрыто (`verify.ps1 STATUS: PASS`, `276/276` тестов, 0 предупреждений) |
+| **T-130** | Скилл `creative_i23d_generation.md` и обновление счётчика базы знаний | `done` | `Docs/skills/creative_i23d_generation.md`, `Services/ContextLoaderService.cs`, `ContextLoaderAndCopilotTests.cs`, `HybridCreatureSpecTests.cs`, `AGENTS.md`, `README.md` (`handoff/tasks/T-130/diff.patch`, `fix_hybrid_doc_counts.patch`) | Закрыто (`verify.ps1 STATUS: PASS`, `276/276` тестов, 0 предупреждений) |
+| **T-131** | Тесты `ImageTo3dPipelineTests.cs` | `done` | `Universal3DHub.Tests/ImageTo3dPipelineTests.cs` (`handoff/tasks/T-131/diff.patch`, `fix_using_xunit.patch`, `fix_settings_props.patch`) | Закрыто (`verify.ps1 STATUS: PASS`, `288/288` тестов, 0 предупреждений) |

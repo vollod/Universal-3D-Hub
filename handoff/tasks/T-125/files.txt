@@ -1,0 +1,4 @@
+Scripts/i23d_worker.py
+Scripts/comfyui_image_to_3d_workflow.json
+Universal3DHub/Universal3DHub/Services/ImageTo3dService.cs
+AGENTS.md

@@ -4330,6 +4330,274 @@ print('RESTORED_UE5:' + pkg)
 ";
     }
 
+
+    /// <summary>
+    /// Сквозной двухфазный поток генерации 3D-объекта по фото/скриншоту:
+    /// Фаза 1 (<paramref name="specPathToExecute"/> пуст) создаёт <c>i23d_spec.json</c> со статусом <c>awaiting_confirmation</c> без запуска воркера.
+    /// Фаза 2 (после подтверждения) запускает <see cref="ImageTo3dService.ExecutePlanSpecAsync"/> и направляет статический ассет
+    /// в цех доводки (Blender / 3ds Max / DAZ пропс) и, при необходимости, экспортирует FBX в движок (UE5 / Unity / ModKit).
+    /// </summary>
+    public async Task<ImageTo3dResult> GenerateObjectFromImageAsync(
+        ImageTo3dRequest request,
+        AppSettings settings,
+        string? specPathToExecute = null,
+        bool confirmApproved = false,
+        PipelineManifest? manifest = null,
+        NodeType? postImportStation = null,
+        string? jobDir = null,
+        Action<string>? log = null,
+        bool dryRun = false,
+        CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        ArgumentNullException.ThrowIfNull(settings);
+
+        var sink = log ?? (_ => { });
+        var i23dService = new ImageTo3dService(_processRunner, _vramDispatcher);
+
+        // Фаза 1: только планирование и сохранение спеки со статусом awaiting_confirmation
+        if (string.IsNullOrWhiteSpace(specPathToExecute))
+        {
+            sink("Фаза 1: подготовка плана реконструкции i23d_spec.json...");
+            return await i23dService.BuildPlanSpecAsync(request, settings, jobDir, sink, ct).ConfigureAwait(false);
+        }
+
+        // Фаза 2: подтверждение (если передано явно) и пакетная генерация
+        if (confirmApproved && File.Exists(specPathToExecute))
+        {
+            ImageTo3dService.ApproveAndSaveSpec(specPathToExecute, request.UserNotes);
+        }
+
+        var execResult = await i23dService.ExecutePlanSpecAsync(
+            specPathToExecute,
+            settings,
+            manifest,
+            sink,
+            dryRun,
+            ct).ConfigureAwait(false);
+
+        if (!execResult.Ok || dryRun || execResult.Spec is null)
+        {
+            return execResult;
+        }
+
+        var spec = execResult.Spec;
+        var targetStation = postImportStation ?? spec.ExportTarget;
+        var meshForStation = execResult.SelectedMeshPath;
+        var warnings = new List<string>(execResult.Warnings);
+        var outputFiles = new List<string>(execResult.OutputFiles);
+        var summaryNotes = new List<string>();
+        if (!string.IsNullOrWhiteSpace(execResult.Summary))
+        {
+            summaryNotes.Add(execResult.Summary);
+        }
+
+        var meshExt = string.IsNullOrWhiteSpace(meshForStation)
+            ? string.Empty
+            : Path.GetExtension(meshForStation).ToLowerInvariant();
+        var needsBlenderPrep = targetStation is NodeType.Blender or NodeType.Unreal or NodeType.Unity or NodeType.ModKit
+            || (targetStation is NodeType.Max3ds or NodeType.DAZ && meshExt is ".glb" or ".gltf");
+
+        var bakedDiffusePath = string.Empty;
+        if (needsBlenderPrep && !string.IsNullOrWhiteSpace(meshForStation) && File.Exists(meshForStation))
+        {
+            var blenderPayload = new Dictionary<string, object?>(StringComparer.OrdinalIgnoreCase)
+            {
+                ["action"] = "reconstruct_and_clean_mesh",
+                ["specPath"] = execResult.SpecPath,
+                ["reportPath"] = execResult.ReportPath,
+                ["meshPath"] = meshForStation,
+                ["assetName"] = spec.AssetName,
+                ["mode"] = spec.Mode.ToString(),
+                ["assetKind"] = spec.AssetKind.ToString(),
+                ["outputDir"] = Path.GetDirectoryName(execResult.SpecPath) ?? string.Empty
+            };
+
+            sink("Постобработка в Blender: reconstruct_and_clean_mesh...");
+            var blenderRes = await ExecuteBlenderStructuredActionAsync(
+                blenderPayload,
+                settings,
+                ct,
+                timeoutMs: Math.Clamp(spec.TimeoutSeconds, 60, 1800) * 1000).ConfigureAwait(false);
+
+            if (!blenderRes.Ok)
+            {
+                warnings.Add($"Blender reconstruct_and_clean_mesh завершился с ошибкой: {blenderRes.Error}");
+            }
+            else
+            {
+                summaryNotes.Add($"Blender: {blenderRes.Output}");
+                var extractedMesh = TryReadJsonStringField(blenderRes.DataJson, "selectedMeshPath");
+                if (!string.IsNullOrWhiteSpace(extractedMesh) && File.Exists(extractedMesh))
+                {
+                    meshForStation = extractedMesh;
+                    if (!outputFiles.Contains(extractedMesh, StringComparer.OrdinalIgnoreCase))
+                    {
+                        outputFiles.Add(extractedMesh);
+                    }
+                }
+                bakedDiffusePath = TryReadJsonStringField(blenderRes.DataJson, "bakedDiffusePath") ?? string.Empty;
+                if (!string.IsNullOrWhiteSpace(bakedDiffusePath) && File.Exists(bakedDiffusePath)
+                    && !outputFiles.Contains(bakedDiffusePath, StringComparer.OrdinalIgnoreCase))
+                {
+                    outputFiles.Add(bakedDiffusePath);
+                }
+            }
+        }
+
+        // Маршрутизация к целевой станции (авторы: Blender/Max/DAZ; движки: UE5/Unity/ModKit получают готовый FBX)
+        if (targetStation == NodeType.Max3ds)
+        {
+            var maxPayload = new Dictionary<string, object?>(StringComparer.OrdinalIgnoreCase)
+            {
+                ["action"] = "import_reconstructed_asset",
+                ["specPath"] = execResult.SpecPath,
+                ["reportPath"] = execResult.ReportPath,
+                ["meshPath"] = meshForStation,
+                ["assetName"] = spec.AssetName,
+                ["mode"] = spec.Mode.ToString(),
+                ["assetKind"] = spec.AssetKind.ToString()
+            };
+            if (!string.IsNullOrWhiteSpace(bakedDiffusePath))
+            {
+                maxPayload["textures"] = new Dictionary<string, string> { ["diffuse"] = bakedDiffusePath };
+            }
+
+            sink("Импорт в 3ds Max: import_reconstructed_asset...");
+            var maxRes = await ExecuteMaxStructuredActionAsync(maxPayload, settings, ct, timeoutMs: 180000).ConfigureAwait(false);
+            if (maxRes.Ok)
+            {
+                summaryNotes.Add($"3ds Max: {maxRes.Output}");
+            }
+            else
+            {
+                warnings.Add($"3ds Max import_reconstructed_asset: {maxRes.Error}");
+            }
+        }
+        else if (targetStation == NodeType.DAZ)
+        {
+            var dazPayload = new Dictionary<string, object?>(StringComparer.OrdinalIgnoreCase)
+            {
+                ["action"] = "import_static_prop",
+                ["path"] = meshForStation,
+                ["assetName"] = spec.AssetName,
+                ["alignPivot"] = true,
+                ["moveToOrigin"] = true
+            };
+            if (!string.IsNullOrWhiteSpace(bakedDiffusePath))
+            {
+                dazPayload["diffuseMap"] = bakedDiffusePath;
+            }
+            if (execResult.Report?.GeneratedTextures is { Count: > 0 } genTex)
+            {
+                if (string.IsNullOrWhiteSpace(bakedDiffusePath) && genTex.TryGetValue("diffuse", out var diffPath))
+                {
+                    dazPayload["diffuseMap"] = diffPath;
+                }
+                if (genTex.TryGetValue("normal", out var nrmPath))
+                {
+                    dazPayload["normalMap"] = nrmPath;
+                }
+                if (genTex.TryGetValue("roughness", out var rghPath))
+                {
+                    dazPayload["roughnessMap"] = rghPath;
+                }
+                if (genTex.TryGetValue("metallic", out var metPath))
+                {
+                    dazPayload["metallicMap"] = metPath;
+                }
+            }
+
+            sink("Импорт статического пропса в DAZ Studio: import_static_prop...");
+            var dazRes = await ExecuteDazStructuredActionAsync(dazPayload, settings, ct, timeoutSeconds: 120).ConfigureAwait(false);
+            if (dazRes.Ok)
+            {
+                summaryNotes.Add($"DAZ (статический пропс): {dazRes.Output}");
+            }
+            else
+            {
+                warnings.Add($"DAZ import_static_prop: {dazRes.Error}");
+            }
+        }
+        else if (targetStation is NodeType.Unreal or NodeType.Unity or NodeType.ModKit)
+        {
+            var outDir = Path.GetDirectoryName(execResult.SpecPath) ?? settings.StagingDir;
+            var exportFbxPath = Path.Combine(outDir, $"{SanitizeToken(spec.AssetName)}_{targetStation}.fbx");
+            sink($"Экспорт очищенного FBX из Blender под {targetStation}...");
+            var exportRes = await ExportStationFbxAsync(
+                NodeType.Blender,
+                settings,
+                exportFbxPath,
+                target: null,
+                selectedOnly: false,
+                bakeAnim: false,
+                ct: ct).ConfigureAwait(false);
+
+            if (exportRes.Ok)
+            {
+                summaryNotes.Add($"Экспорт FBX для {targetStation}: {exportFbxPath}");
+                if (!outputFiles.Contains(exportFbxPath, StringComparer.OrdinalIgnoreCase))
+                {
+                    outputFiles.Add(exportFbxPath);
+                }
+                meshForStation = exportFbxPath;
+            }
+            else
+            {
+                warnings.Add($"Экспорт FBX под {targetStation} не выполнен: {exportRes.Error}");
+            }
+
+            warnings.Add($"Движок {targetStation} является конечной точкой: правки геометрии выполняйте в Blender/3ds Max с повторным экспортом.");
+        }
+
+        return new ImageTo3dResult
+        {
+            Ok = execResult.Ok,
+            Error = execResult.Error,
+            SpecPath = execResult.SpecPath,
+            ReportPath = execResult.ReportPath,
+            Status = execResult.Status,
+            Spec = execResult.Spec,
+            Report = execResult.Report,
+            SelectedMeshPath = meshForStation,
+            SelectedSeed = execResult.SelectedSeed,
+            BackendUsed = execResult.BackendUsed,
+            OutputFiles = outputFiles,
+            Provenance = execResult.Provenance,
+            Summary = string.Join(Environment.NewLine, summaryNotes),
+            Warnings = warnings
+        };
+    }
+
+    private static string? TryReadJsonStringField(string? json, string propertyName)
+    {
+        if (string.IsNullOrWhiteSpace(json) || string.IsNullOrWhiteSpace(propertyName))
+        {
+            return null;
+        }
+        try
+        {
+            using var doc = JsonDocument.Parse(json);
+            if (doc.RootElement.ValueKind != JsonValueKind.Object)
+            {
+                return null;
+            }
+            foreach (var prop in doc.RootElement.EnumerateObject())
+            {
+                if (string.Equals(prop.Name, propertyName, StringComparison.OrdinalIgnoreCase)
+                    && prop.Value.ValueKind == JsonValueKind.String)
+                {
+                    return prop.Value.GetString();
+                }
+            }
+        }
+        catch
+        {
+            return null;
+        }
+        return null;
+    }
+
     private static string? GetOptionalString(IReadOnlyDictionary<string, object?> dict, params string[] keys)
     {
         foreach (var key in keys)

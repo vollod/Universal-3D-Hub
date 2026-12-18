@@ -1,0 +1,2 @@
+Scripts/blender_ops_modeling.py:1020-1420
+Scripts/blender_live_addon.py:945-1020

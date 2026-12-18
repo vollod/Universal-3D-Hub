@@ -1,0 +1,15 @@
+diff --git a/Universal3DHub/Universal3DHub.Tests/HybridCreatureSpecTests.cs b/Universal3DHub/Universal3DHub.Tests/HybridCreatureSpecTests.cs
+index c641fb3..f447750 100644
+--- a/Universal3DHub/Universal3DHub.Tests/HybridCreatureSpecTests.cs
++++ b/Universal3DHub/Universal3DHub.Tests/HybridCreatureSpecTests.cs
+@@ -157,8 +157,8 @@ public sealed class HybridCreatureSpecTests
+         var loader = new ContextLoaderService();
+         loader.Reload(settings);
+ 
+-        Assert.Equal(20, loader.LoadedDocuments.Count);
+-        Assert.Equal(16, loader.LoadedDocuments.Count(d => d.FileName.StartsWith("skills/", StringComparison.OrdinalIgnoreCase)));
++        Assert.Equal(21, loader.LoadedDocuments.Count);
++        Assert.Equal(17, loader.LoadedDocuments.Count(d => d.FileName.StartsWith("skills/", StringComparison.OrdinalIgnoreCase)));
+ 
+         var prompt = loader.BuildCopilotSystemPrompt(
+             CopilotContext.Blender,

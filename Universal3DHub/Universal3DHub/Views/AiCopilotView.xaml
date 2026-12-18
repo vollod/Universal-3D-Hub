@@ -11,6 +11,8 @@
             <RowDefinition Height="*" />
             <RowDefinition Height="Auto" />
             <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
         </Grid.RowDefinitions>
 
         <!-- Панель выбора единственного активного Агента-Помощника (1 из 4) и базы Docs -->
@@ -403,8 +405,50 @@
             </Grid>
         </Border>
 
+        <!-- Компактная панель Image-to-3D (файл/F9, режим, качество, seed, прямой импорт в 3ds Max) -->
+        <Border Grid.Row="4"
+                AllowDrop="True"
+                DragOver="I23dPanel_DragOver"
+                Drop="I23dPanel_Drop"
+                Background="{DynamicResource SubtleBgBrush}"
+                BorderBrush="{DynamicResource BorderBrushToken}"
+                BorderThickness="0,1,0,0"
+                Padding="10,5">
+            <WrapPanel VerticalAlignment="Center">
+                <TextBlock Text="Image→3D:" FontSize="11" FontWeight="SemiBold" Foreground="{DynamicResource BodyTextBrush}" VerticalAlignment="Center" Margin="0,2,6,2" />
+                <Button Content="Фото..." Command="{Binding SelectI23dImageCommand}" FontSize="11" Padding="7,2" Margin="0,2,4,2" ToolTip="Выбрать файл изображения (PNG/JPG/WEBP/BMP) или перетащить сюда" />
+                <Button Content="Из F9" Command="{Binding UseScreenshotForI23dCommand}" FontSize="11" Padding="7,2" Margin="0,2,6,2" ToolTip="Взять текущий скриншот F9 или снять активное окно" />
+                <TextBlock Text="{Binding I23dReferenceLabel}" FontSize="10.5" Foreground="{DynamicResource MutedTextBrush}" VerticalAlignment="Center" MaxWidth="140" TextTrimming="CharacterEllipsis" Margin="0,2,8,2" ToolTip="{Binding I23dReferencePath}" />
+                <ComboBox ItemsSource="{Binding I23dModeOptions}" SelectedItem="{Binding I23dMode}" FontSize="10.5" MinWidth="128" Margin="0,2,4,2" ToolTip="Режим генерации (FullMeshAndPbr / VertexColor / Gray / TextureOnly)" />
+                <ComboBox ItemsSource="{Binding I23dQualityOptions}" SelectedItem="{Binding I23dQuality}" FontSize="10.5" MinWidth="68" Margin="0,2,4,2" ToolTip="Качество (draft / final / best)" />
+                <TextBlock Text="Seed:" FontSize="10.5" Foreground="{DynamicResource MutedTextBrush}" VerticalAlignment="Center" Margin="2,2,3,2" />
+                <TextBox Text="{Binding I23dSeedCount, UpdateSourceTrigger=PropertyChanged}" Width="30" FontSize="10.5" HorizontalContentAlignment="Center" Padding="2,1" Margin="0,2,6,2" ToolTip="Количество seed в пакете (1–8)" />
+                <CheckBox Content="В 3ds Max" IsChecked="{Binding I23dDirectImportTo3dsMax}" FontSize="10.5" Foreground="{DynamicResource BodyTextBrush}" VerticalAlignment="Center" Margin="0,2,8,2" ToolTip="Прямой импорт готового ассета в 3ds Max (import_reconstructed_asset)" />
+                <Button Content="План" Command="{Binding PrepareI23dPlanCommand}" FontSize="11" FontWeight="SemiBold" Padding="8,2" Margin="0,2,0,2" ToolTip="Фаза 1: собрать i23d_spec.json (awaiting_confirmation) без запуска воркера" />
+            </WrapPanel>
+        </Border>
+
+        <!-- Полоса подтверждения спеки i23d_spec.json (Фаза 2) -->
+        <Border Grid.Row="5"
+                Visibility="{Binding HasPendingI23dSpec, Converter={StaticResource BoolToVis}}"
+                Background="{DynamicResource UserBubbleBgBrush}"
+                BorderBrush="{DynamicResource UserBubbleBorderBrush}"
+                BorderThickness="0,1,0,0"
+                Padding="10,5">
+            <Grid>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <TextBlock Grid.Column="0" Text="{Binding PendingI23dSummary, StringFormat='Ожидает подтверждения: {0}'}" FontSize="11" Foreground="{DynamicResource UserBubbleTextBrush}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+                <Button Grid.Column="1" Content="Подтвердить и запустить" Command="{Binding ConfirmI23dRunCommand}" Background="#16A34A" Foreground="#FFFFFF" BorderBrush="#16A34A" FontWeight="SemiBold" FontSize="11" Padding="9,3" Margin="8,0,5,0" />
+                <Button Grid.Column="2" Content="Отмена" Command="{Binding CancelI23dPlanCommand}" FontSize="11" Padding="8,3" />
+            </Grid>
+        </Border>
+
         <!-- Поле ввода и кнопки отправки / скриншота -->
-        <Border Grid.Row="4" Background="{DynamicResource CardBgBrush}" BorderBrush="{DynamicResource BorderBrushToken}" BorderThickness="0,1,0,0" Padding="10">
+        <Border Grid.Row="6" Background="{DynamicResource CardBgBrush}" BorderBrush="{DynamicResource BorderBrushToken}" BorderThickness="0,1,0,0" Padding="10">
             <Grid>
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="*" />

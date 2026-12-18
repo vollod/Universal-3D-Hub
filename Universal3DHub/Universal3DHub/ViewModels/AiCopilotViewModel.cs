@@ -47,6 +47,16 @@ public sealed partial class AiCopilotViewModel : ObservableObject
     private BitmapSource? _pendingScreenshotThumbnail;
     private string _pendingScreenshotTitle = string.Empty;
     private WindowCaptureResult? _pendingAgentQaCapture;
+    private string _i23dReferencePath = string.Empty;
+    private string _i23dReferenceSourceKind = "file";
+    private string _i23dAssetName = string.Empty;
+    private ImageTo3dMode _i23dMode = ImageTo3dMode.FullMeshAndPbr;
+    private ImageTo3dAssetKind _i23dAssetKind = ImageTo3dAssetKind.StaticProp;
+    private I23dQualityLevel _i23dQuality = I23dQualityLevel.Draft;
+    private int _i23dSeedCount = AppSettings.DefaultI23dSeedCount;
+    private bool _i23dDirectImportTo3dsMax;
+    private string _pendingI23dSpecPath = string.Empty;
+    private string _pendingI23dSummary = string.Empty;
     private string _docsStatusText = string.Empty;
     private string _bridgeStatusSummary = "Мосты не проверены";
     private bool _blenderOnline;
@@ -123,6 +133,11 @@ public sealed partial class AiCopilotViewModel : ObservableObject
             SaveCopilotHistorySafe();
         }, () => Messages.Count > 0 && !IsSending);
         UnloadVramCommand = new AsyncRelayCommand(UnloadVramAsync, () => !IsSending);
+        SelectI23dImageCommand = new RelayCommand(SelectI23dImageFile, () => !IsSending);
+        UseScreenshotForI23dCommand = new RelayCommand(UseScreenshotForI23d, () => !IsSending);
+        PrepareI23dPlanCommand = new AsyncRelayCommand(PrepareI23dPlanAsync, () => !IsSending && !string.IsNullOrWhiteSpace(I23dReferencePath));
+        ConfirmI23dRunCommand = new AsyncRelayCommand(ConfirmI23dRunAsync, () => !IsSending && HasPendingI23dSpec);
+        CancelI23dPlanCommand = new RelayCommand(CancelI23dPlan, () => !IsSending && HasPendingI23dSpec);
 
         LoadCopilotHistorySafe();
         if (Messages.Count == 0)
@@ -340,6 +355,89 @@ public sealed partial class AiCopilotViewModel : ObservableObject
     public RelayCommand ReloadDocsCommand { get; }
     public RelayCommand ClearChatCommand { get; }
     public AsyncRelayCommand UnloadVramCommand { get; }
+    public RelayCommand SelectI23dImageCommand { get; }
+    public RelayCommand UseScreenshotForI23dCommand { get; }
+    public AsyncRelayCommand PrepareI23dPlanCommand { get; }
+    public AsyncRelayCommand ConfirmI23dRunCommand { get; }
+    public RelayCommand CancelI23dPlanCommand { get; }
+
+    public static IReadOnlyList<ImageTo3dMode> I23dModeOptions { get; } = Enum.GetValues<ImageTo3dMode>();
+    public static IReadOnlyList<ImageTo3dAssetKind> I23dAssetKindOptions { get; } = Enum.GetValues<ImageTo3dAssetKind>();
+    public static IReadOnlyList<I23dQualityLevel> I23dQualityOptions { get; } = Enum.GetValues<I23dQualityLevel>();
+
+    public string I23dReferencePath
+    {
+        get => _i23dReferencePath;
+        set
+        {
+            if (SetProperty(ref _i23dReferencePath, value ?? string.Empty))
+            {
+                OnPropertyChanged(nameof(I23dReferenceLabel));
+                RelayCommand.RaiseCanExecuteChanged();
+            }
+        }
+    }
+
+    public string I23dReferenceLabel => string.IsNullOrWhiteSpace(_i23dReferencePath)
+        ? "Фото не выбрано"
+        : Path.GetFileName(_i23dReferencePath);
+
+    public string I23dAssetName
+    {
+        get => _i23dAssetName;
+        set => SetProperty(ref _i23dAssetName, value ?? string.Empty);
+    }
+
+    public ImageTo3dMode I23dMode
+    {
+        get => _i23dMode;
+        set => SetProperty(ref _i23dMode, value);
+    }
+
+    public ImageTo3dAssetKind I23dAssetKind
+    {
+        get => _i23dAssetKind;
+        set => SetProperty(ref _i23dAssetKind, value);
+    }
+
+    public I23dQualityLevel I23dQuality
+    {
+        get => _i23dQuality;
+        set => SetProperty(ref _i23dQuality, value);
+    }
+
+    public int I23dSeedCount
+    {
+        get => _i23dSeedCount;
+        set => SetProperty(ref _i23dSeedCount, Math.Clamp(value, AppSettings.MinI23dSeedCount, AppSettings.MaxI23dSeedCountLimit));
+    }
+
+    public bool I23dDirectImportTo3dsMax
+    {
+        get => _i23dDirectImportTo3dsMax;
+        set => SetProperty(ref _i23dDirectImportTo3dsMax, value);
+    }
+
+    public string PendingI23dSpecPath
+    {
+        get => _pendingI23dSpecPath;
+        private set
+        {
+            if (SetProperty(ref _pendingI23dSpecPath, value ?? string.Empty))
+            {
+                OnPropertyChanged(nameof(HasPendingI23dSpec));
+                RelayCommand.RaiseCanExecuteChanged();
+            }
+        }
+    }
+
+    public string PendingI23dSummary
+    {
+        get => _pendingI23dSummary;
+        private set => SetProperty(ref _pendingI23dSummary, value ?? string.Empty);
+    }
+
+    public bool HasPendingI23dSpec => !string.IsNullOrWhiteSpace(_pendingI23dSpecPath);
 
     public void ReloadDocs()
     {
@@ -2456,6 +2554,11 @@ public sealed partial class AiCopilotViewModel : ObservableObject
         }
 
         // --- Engine Texture & Generative PBR Tools ---
+        if (toolLower is "generate_object_from_image" or "image_to_3d" or "i23d_generate")
+        {
+            return await ExecuteGenerateObjectFromImageToolAsync(req.RawJson, station, settings, step, maxSteps);
+        }
+
         if (toolLower is "generate_pbr_texture" or "generate_texture" or "sd_generate_texture")
         {
             return await ExecuteGeneratePbrTextureToolAsync(req.RawJson, station, settings, step, maxSteps);
@@ -3415,6 +3518,379 @@ public sealed partial class AiCopilotViewModel : ObservableObject
         RecordCreativeToolSuccess(station, "generate_pbr_texture", fullMessage);
         AddSystemNote($"[{stationLabel} Agent {step}/{maxSteps}] PBR-текстуры сгенерированы ({request.AssetName}, {genResult.OutputFiles.Count} файлов).", station);
         return (fullMessage, false);
+    }
+
+    public void SetI23dReferenceFromDrop(string filePath)
+    {
+        if (string.IsNullOrWhiteSpace(filePath) || !File.Exists(filePath))
+        {
+            return;
+        }
+
+        var ext = Path.GetExtension(filePath).ToLowerInvariant();
+        if (ext is not (".png" or ".jpg" or ".jpeg" or ".webp" or ".bmp"))
+        {
+            AddSystemNote($"Неподдерживаемый формат для Image-to-3D: {ext}. Выберите PNG/JPG/WEBP/BMP.", SelectedContext);
+            return;
+        }
+
+        _i23dReferenceSourceKind = "file";
+        I23dReferencePath = filePath;
+        if (string.IsNullOrWhiteSpace(I23dAssetName))
+        {
+            I23dAssetName = Path.GetFileNameWithoutExtension(filePath);
+        }
+        _appendMainLog($"[Copilot I23D] Выбран референс: {filePath}");
+    }
+
+    private void SelectI23dImageFile()
+    {
+        var dialog = new Microsoft.Win32.OpenFileDialog
+        {
+            Title = "Выберите фото или скриншот для Image-to-3D",
+            Filter = "Изображения (*.png;*.jpg;*.jpeg;*.webp;*.bmp)|*.png;*.jpg;*.jpeg;*.webp;*.bmp|Все файлы (*.*)|*.*",
+            CheckFileExists = true
+        };
+
+        if (dialog.ShowDialog() == true && !string.IsNullOrWhiteSpace(dialog.FileName))
+        {
+            SetI23dReferenceFromDrop(dialog.FileName);
+        }
+    }
+
+    private void UseScreenshotForI23d()
+    {
+        try
+        {
+            var settings = _getSettings();
+            string base64Png;
+            if (!string.IsNullOrWhiteSpace(_pendingScreenshotBase64))
+            {
+                base64Png = _pendingScreenshotBase64;
+            }
+            else
+            {
+                var cap = _windowCapture.CaptureActiveOrContextWindow(SelectedContext);
+                base64Png = cap.Base64Png;
+                _pendingScreenshotBase64 = cap.Base64Png;
+                PendingScreenshotThumbnail = cap.Thumbnail;
+                PendingScreenshotTitle = $"{cap.WindowTitle} ({cap.Width}x{cap.Height})";
+                OnPropertyChanged(nameof(HasPendingScreenshot));
+            }
+
+            var refsDir = Path.Combine(settings.StagingDir, "I23D_Refs");
+            Directory.CreateDirectory(refsDir);
+            var savedPath = Path.Combine(refsDir, $"ref_{DateTime.UtcNow:yyyyMMdd_HHmmssfff}.png");
+            File.WriteAllBytes(savedPath, Convert.FromBase64String(base64Png));
+
+            _i23dReferenceSourceKind = "screenshot_f9";
+            I23dReferencePath = savedPath;
+            if (string.IsNullOrWhiteSpace(I23dAssetName))
+            {
+                I23dAssetName = $"ScreenObj_{DateTime.Now:HHmmss}";
+            }
+            _appendMainLog($"[Copilot I23D] Использован скриншот F9: {savedPath}");
+        }
+        catch (Exception ex)
+        {
+            LastCopilotError = $"[Copilot I23D] Ошибка сохранения скриншота F9: {ex.Message}";
+            _reportCliError(LastCopilotError);
+            AddSystemNote(LastCopilotError, SelectedContext);
+        }
+    }
+
+    private ImageTo3dRequest BuildCurrentUiI23dRequest(AppSettings settings)
+    {
+        var exportTarget = I23dDirectImportTo3dsMax
+            ? NodeType.Max3ds
+            : (MapContextToNodeType(SelectedContext) ?? NodeType.Blender);
+
+        var seeds = new List<long>();
+        var count = Math.Clamp(I23dSeedCount, AppSettings.MinI23dSeedCount, AppSettings.MaxI23dSeedCountLimit);
+        var baseSeed = 1001L;
+        for (var i = 0; i < count; i++)
+        {
+            seeds.Add(baseSeed + i);
+        }
+
+        var assetName = string.IsNullOrWhiteSpace(I23dAssetName)
+            ? (string.IsNullOrWhiteSpace(I23dReferencePath) ? "Generated_Object" : Path.GetFileNameWithoutExtension(I23dReferencePath))
+            : I23dAssetName.Trim();
+
+        return new ImageTo3dRequest
+        {
+            Task = string.IsNullOrWhiteSpace(InputText) ? $"Реконструкция 3D-объекта '{assetName}'" : InputText.Trim(),
+            AssetName = assetName,
+            ReferenceImagePath = I23dReferencePath.Trim(),
+            ReferenceSourceKind = _i23dReferenceSourceKind,
+            Mode = I23dMode,
+            AssetKind = I23dAssetKind,
+            Quality = I23dQuality,
+            Seeds = seeds,
+            ExportTarget = exportTarget,
+            DirectImportTo3dsMax = I23dDirectImportTo3dsMax,
+            IncludeUv = I23dMode is ImageTo3dMode.FullMeshAndPbr or ImageTo3dMode.TextureOnlyFromImage,
+            IncludeTexture = I23dMode is ImageTo3dMode.FullMeshAndPbr or ImageTo3dMode.TextureOnlyFromImage,
+            IncludeVertexColor = I23dMode == ImageTo3dMode.MeshWithVertexColor,
+            LowVramMode = settings.I23dLowVramMode,
+            CpuOffload = settings.I23dCpuOffload,
+            TimeoutSeconds = settings.I23dTimeoutSeconds
+        };
+    }
+
+    private async Task PrepareI23dPlanAsync()
+    {
+        if (string.IsNullOrWhiteSpace(I23dReferencePath))
+        {
+            AddSystemNote("Выберите изображение или нажмите «Из F9», прежде чем готовить план Image-to-3D.", SelectedContext);
+            return;
+        }
+
+        IsSending = true;
+        try
+        {
+            var settings = _getSettings();
+            var request = BuildCurrentUiI23dRequest(settings);
+            var effectiveCtx = BuildEffectiveJobContext(settings);
+            var result = await _liveBridge.GenerateObjectFromImageAsync(
+                request,
+                settings,
+                specPathToExecute: null,
+                confirmApproved: false,
+                manifest: effectiveCtx.Manifest,
+                postImportStation: request.ExportTarget,
+                jobDir: effectiveCtx.JobDirectory,
+                log: _appendMainLog);
+
+            if (!result.Ok)
+            {
+                LastCopilotError = $"[Copilot I23D] {result.Error}";
+                _reportCliError(LastCopilotError);
+                AddSystemNote($"Ошибка подготовки плана Image-to-3D: {result.Error}", SelectedContext);
+                return;
+            }
+
+            PendingI23dSpecPath = result.SpecPath;
+            PendingI23dSummary = $"{Path.GetFileName(result.SpecPath)} • {request.Mode} • {request.Quality} • seeds={request.Seeds.Count}";
+            AddSystemNote($"[План Image-to-3D — awaiting_confirmation]\n{result.Summary}\n\nСпека: {result.SpecPath}\nНажмите «Подтвердить и запустить» выше поля ввода или «Отмена».", SelectedContext);
+        }
+        catch (Exception ex)
+        {
+            LastCopilotError = $"[Copilot I23D] {ex.Message}";
+            _reportCliError(LastCopilotError);
+            AddSystemNote($"Исключение при подготовке плана Image-to-3D: {ex.Message}", SelectedContext);
+        }
+        finally
+        {
+            IsSending = false;
+        }
+    }
+
+    private async Task ConfirmI23dRunAsync()
+    {
+        if (!HasPendingI23dSpec)
+        {
+            return;
+        }
+
+        var specPath = PendingI23dSpecPath;
+        IsSending = true;
+        try
+        {
+            var settings = _getSettings();
+            var request = BuildCurrentUiI23dRequest(settings);
+            var effectiveCtx = BuildEffectiveJobContext(settings);
+            var postStation = I23dDirectImportTo3dsMax ? NodeType.Max3ds : (MapContextToNodeType(SelectedContext) ?? NodeType.Blender);
+
+            var result = await _liveBridge.GenerateObjectFromImageAsync(
+                request,
+                settings,
+                specPathToExecute: specPath,
+                confirmApproved: true,
+                manifest: effectiveCtx.Manifest,
+                postImportStation: postStation,
+                jobDir: effectiveCtx.JobDirectory,
+                log: _appendMainLog);
+
+            if (!result.Ok)
+            {
+                LastCopilotError = $"[Copilot I23D] {result.Error}";
+                _reportCliError(LastCopilotError);
+                AddSystemNote($"Ошибка генерации Image-to-3D: {result.Error}", SelectedContext);
+                return;
+            }
+
+            PendingI23dSpecPath = string.Empty;
+            PendingI23dSummary = string.Empty;
+            var warnBlock = result.Warnings.Count > 0
+                ? "\nПредупреждения:\n- " + string.Join("\n- ", result.Warnings)
+                : string.Empty;
+            var note = $"[Image-to-3D готово ({result.BackendUsed})]\n{result.Summary}\nМеш: {result.SelectedMeshPath}{warnBlock}";
+            RecordCreativeToolSuccess(SelectedContext, "generate_object_from_image", note);
+            AddSystemNote(note, SelectedContext);
+        }
+        catch (Exception ex)
+        {
+            LastCopilotError = $"[Copilot I23D] {ex.Message}";
+            _reportCliError(LastCopilotError);
+            AddSystemNote($"Исключение при выполнении Image-to-3D: {ex.Message}", SelectedContext);
+        }
+        finally
+        {
+            IsSending = false;
+        }
+    }
+
+    private void CancelI23dPlan()
+    {
+        if (!HasPendingI23dSpec)
+        {
+            return;
+        }
+        var oldPath = PendingI23dSpecPath;
+        PendingI23dSpecPath = string.Empty;
+        PendingI23dSummary = string.Empty;
+        AddSystemNote($"План Image-to-3D отменён пользователем ({Path.GetFileName(oldPath)}).", SelectedContext);
+    }
+
+    private async Task<(string Observation, bool StopLoop)> ExecuteGenerateObjectFromImageToolAsync(
+        string rawJson,
+        CopilotContext station,
+        AppSettings settings,
+        int step,
+        int maxSteps)
+    {
+        var stationLabel = GetShortStationName(station);
+        var rawDict = ParseJsonObjectSafe(rawJson);
+        var effectiveCtx = BuildEffectiveJobContext(settings);
+
+        var confirmFlag = TryReadJsonBool(rawDict, "confirm") == true || TryReadJsonBool(rawDict, "approved") == true;
+        var explicitSpecPath = TryReadJsonString(rawDict, "specPath");
+        var refPath = TryReadJsonString(rawDict, "imagePath")
+            ?? TryReadJsonString(rawDict, "referenceImagePath")
+            ?? TryReadJsonString(rawDict, "path")
+            ?? I23dReferencePath;
+
+        var modeToken = TryReadJsonString(rawDict, "mode");
+        var mode = Enum.TryParse<ImageTo3dMode>(modeToken, ignoreCase: true, out var parsedMode)
+            ? parsedMode
+            : I23dMode;
+
+        var kindToken = TryReadJsonString(rawDict, "assetKind");
+        var assetKind = Enum.TryParse<ImageTo3dAssetKind>(kindToken, ignoreCase: true, out var parsedKind)
+            ? parsedKind
+            : I23dAssetKind;
+
+        var qualityToken = TryReadJsonString(rawDict, "quality");
+        var quality = Enum.TryParse<I23dQualityLevel>(qualityToken, ignoreCase: true, out var parsedQuality)
+            ? parsedQuality
+            : I23dQuality;
+
+        var directMax = TryReadJsonBool(rawDict, "directImportTo3dsMax") ?? I23dDirectImportTo3dsMax;
+        var exportTargetRaw = TryReadJsonString(rawDict, "exportTarget") ?? TryReadJsonString(rawDict, "targetStation");
+        var exportTarget = directMax
+            ? NodeType.Max3ds
+            : (TryParseNodeTypeToken(exportTargetRaw) ?? MapContextToNodeType(station) ?? NodeType.Blender);
+
+        var seedCount = Math.Clamp(TryReadJsonInt(rawDict, "seedCount") ?? I23dSeedCount, AppSettings.MinI23dSeedCount, AppSettings.MaxI23dSeedCountLimit);
+        var seeds = new List<long>();
+        var rawSeedList = TryReadJsonStringList(rawDict, "seeds");
+        if (rawSeedList is { Count: > 0 })
+        {
+            foreach (var item in rawSeedList)
+            {
+                if (long.TryParse(item, NumberStyles.Integer, CultureInfo.InvariantCulture, out var parsedSeed))
+                {
+                    seeds.Add(parsedSeed);
+                }
+            }
+        }
+        if (seeds.Count == 0)
+        {
+            for (var i = 0; i < seedCount; i++)
+            {
+                seeds.Add(1001L + i);
+            }
+        }
+
+        var assetName = TryReadJsonString(rawDict, "assetName")
+            ?? (string.IsNullOrWhiteSpace(refPath) ? "Generated_Object" : Path.GetFileNameWithoutExtension(refPath));
+
+        var request = new ImageTo3dRequest
+        {
+            Task = TryReadJsonString(rawDict, "task") ?? $"Реконструкция 3D-объекта '{assetName}'",
+            AssetName = assetName,
+            ReferenceImagePath = refPath ?? string.Empty,
+            ReferenceSourceKind = _i23dReferenceSourceKind,
+            Mode = mode,
+            AssetKind = assetKind,
+            Quality = quality,
+            Seeds = seeds,
+            ExportTarget = exportTarget,
+            DirectImportTo3dsMax = directMax,
+            IncludeRig = TryReadJsonBool(rawDict, "includeRig") == true,
+            IncludeUv = TryReadJsonBool(rawDict, "includeUv") ?? (mode is ImageTo3dMode.FullMeshAndPbr or ImageTo3dMode.TextureOnlyFromImage),
+            IncludeTexture = TryReadJsonBool(rawDict, "includeTexture") ?? (mode is ImageTo3dMode.FullMeshAndPbr or ImageTo3dMode.TextureOnlyFromImage),
+            IncludeVertexColor = TryReadJsonBool(rawDict, "includeVertexColor") ?? (mode == ImageTo3dMode.MeshWithVertexColor),
+            LowVramMode = settings.I23dLowVramMode,
+            CpuOffload = settings.I23dCpuOffload,
+            TimeoutSeconds = settings.I23dTimeoutSeconds,
+            UserNotes = TryReadJsonString(rawDict, "userNotes") ?? string.Empty
+        };
+
+        // Фаза 2 запускается ТОЛЬКО при явном confirm=true и существующей спеке
+        if (confirmFlag && !string.IsNullOrWhiteSpace(explicitSpecPath) && File.Exists(explicitSpecPath))
+        {
+            var execRes = await _liveBridge.GenerateObjectFromImageAsync(
+                request,
+                settings,
+                specPathToExecute: explicitSpecPath,
+                confirmApproved: true,
+                manifest: effectiveCtx.Manifest,
+                postImportStation: exportTarget,
+                jobDir: effectiveCtx.JobDirectory,
+                log: _appendMainLog);
+
+            if (!execRes.Ok)
+            {
+                LastCopilotError = $"[{stationLabel} Agent/generate_object_from_image] {execRes.Error}";
+                _reportCliError(LastCopilotError);
+                AddSystemNote($"[{stationLabel} Agent {step}/{maxSteps}] Ошибка generate_object_from_image: {execRes.Error}", station);
+                return ($"[ОШИБКА generate_object_from_image]: {execRes.Error}", false);
+            }
+
+            PendingI23dSpecPath = string.Empty;
+            PendingI23dSummary = string.Empty;
+            var msg = $"[РЕЗУЛЬТАТ generate_object_from_image OK ({execRes.BackendUsed})]: {execRes.Summary} | Mesh={execRes.SelectedMeshPath}";
+            RecordCreativeToolSuccess(station, "generate_object_from_image", msg);
+            AddSystemNote($"[{stationLabel} Agent {step}/{maxSteps}] {msg}", station);
+            return (msg, false);
+        }
+
+        // Фаза 1: только сборка плана i23d_spec.json (awaiting_confirmation) и остановка цикла до ответа пользователя
+        var planRes = await _liveBridge.GenerateObjectFromImageAsync(
+            request,
+            settings,
+            specPathToExecute: null,
+            confirmApproved: false,
+            manifest: effectiveCtx.Manifest,
+            postImportStation: exportTarget,
+            jobDir: effectiveCtx.JobDirectory,
+            log: _appendMainLog);
+
+        if (!planRes.Ok)
+        {
+            LastCopilotError = $"[{stationLabel} Agent/generate_object_from_image] {planRes.Error}";
+            _reportCliError(LastCopilotError);
+            AddSystemNote($"[{stationLabel} Agent {step}/{maxSteps}] Ошибка плана generate_object_from_image: {planRes.Error}", station);
+            return ($"[ОШИБКА generate_object_from_image]: {planRes.Error}", false);
+        }
+
+        PendingI23dSpecPath = planRes.SpecPath;
+        PendingI23dSummary = $"{Path.GetFileName(planRes.SpecPath)} • {mode} • {quality} • seeds={seeds.Count}";
+        var planMsg = $"[ПЛАН generate_object_from_image (awaiting_confirmation)]:\n{planRes.Summary}\nСпека: {planRes.SpecPath}\nОжидается подтверждение пользователя (кнопка «Подтвердить и запустить» выше поля ввода).";
+        AddSystemNote($"[{stationLabel} Agent {step}/{maxSteps}] {planMsg}", station);
+        return (planMsg, true);
     }
 
     public async Task<(string Observation, bool StopLoop)> ExecuteAgentToolJsonAsync(

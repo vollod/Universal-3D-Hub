@@ -364,7 +364,6 @@ public sealed class CrossStationExtendedTests : IDisposable
 
         var settings = new AppSettings
         {
-            StagingDir = jobDir,
             WorkspaceRoot = ResolveRepoRoot(),
             BlenderExePath = string.Empty,
             BlenderLivePort = 59997,
@@ -515,7 +514,6 @@ public sealed class CrossStationExtendedTests : IDisposable
 
         var settings = new AppSettings
         {
-            StagingDir = jobDir,
             ModKitProjectsDir = modOutDir,
             WorkspaceRoot = ResolveRepoRoot(),
             BlenderExePath = string.Empty,
@@ -586,7 +584,6 @@ public sealed class CrossStationExtendedTests : IDisposable
         };
         var settings = new AppSettings
         {
-            StagingDir = jobDir,
             ModKitProjectsDir = Path.Combine(_tempRoot, "modkit_out_bad"),
             WorkspaceRoot = ResolveRepoRoot(),
             BlenderExePath = string.Empty
@@ -690,7 +687,6 @@ public sealed class CrossStationExtendedTests : IDisposable
         };
         var settings = new AppSettings
         {
-            StagingDir = jobDir,
             ModKitProjectsDir = Path.Combine(_tempRoot, "packaged_mod"),
             WorkspaceRoot = ResolveRepoRoot(),
             BlenderExePath = string.Empty
@@ -790,7 +786,6 @@ public sealed class CrossStationExtendedTests : IDisposable
         {
             WorkspaceRoot = repoRoot,
             BoneMappingFilePath = boneMappingPath,
-            StagingDir = jobDir,
             ModKitProjectsDir = modOutDir,
             BlenderExePath = string.Empty,
             BlenderLivePort = 59991,

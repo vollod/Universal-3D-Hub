@@ -10,10 +10,10 @@ inZOI ModKit, UE5, Unity. Внутри — единый 3D-копилот: ци�
 
 | Путь | Что там |
 |---|---|
-| `Universal3DHub/Universal3DHub/` | приложение: `Services/`, `ViewModels/`, `Views/`, `Models/` |
+| `Universal3DHub/Universal3DHub/` | приложение: `Services/` (включая `ImageTo3dService.cs`), `ViewModels/`, `Views/`, `Models/` |
 | `Universal3DHub/Universal3DHub.Tests/` | xUnit-тесты (единственный автоматический контроль качества) |
-| `Scripts/` | мосты: `daz_live_exec.dsa`, `blender_live_addon.py`, `blender_worker.py`, `max_*`, `ue5_*`, `UnityLiveBridge.cs` |
-| `Docs/skills/` | 16 скиллов по морфам, одежде, моделированию, анимации и материалам (при добавлении нового скилла в Фазе 3 обновить до 17 и сверить по `ContextLoaderAndCopilotTests`) |
+| `Scripts/` | мосты и воркеры: `daz_live_exec.dsa`, `blender_live_addon.py`, `blender_worker.py`, `i23d_worker.py`, `comfyui_image_to_3d_workflow.json`, `max_*`, `ue5_*`, `UnityLiveBridge.cs` |
+| `Docs/skills/` | 17 скиллов по морфам, одежде, моделированию, анимации, материалам и image-to-3D (сверено по `ContextLoaderAndCopilotTests`) |
 | `bone_mapping.json` | карта костей G1–G9 ↔ inZOI/UE5/Unity (1 МБ, 9 профилей) |
 | `handoff/` | почтовый ящик между агентами, читать `handoff/PROTOCOL.md` |
 | `tools/` | `make_bundle.py`, `apply_answer.py`, `verify.ps1` |

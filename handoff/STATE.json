@@ -1,12 +1,12 @@
 {
   "schema": 1,
-  "stage": "Cross-Station Parity (T-101..T-123)",
-  "task": "T-123",
+  "stage": "Cross-Station Parity (T-101..T-123) & Image-to-3D (T-124..T-131)",
+  "task": "T-131",
   "turn": "agent",
-  "base": "9c086c4",
-  "round": 23,
+  "base": "341fd84",
+  "round": 31,
   "bounces": 0,
-  "updated": "2026-12-18T06:14:00-08:00",
+  "updated": "2026-12-18",
   "instructions_for_next_agent": [
     "1. Обязательно начинайте сессию с чтения AGENTS.md и handoff/STATE.json.",
     "2. Выполняйте строго 1–2 атомарных шага за раз (максимум 1–2 файла кода за шаг).",
@@ -255,7 +255,98 @@
       ],
       "requirements": "Зарегистрировать новые agent_tool Фазы 2 в Копилоте и добавить полный набор юнит-тестов для материалов, чекпоинтов, VRAM-диспетчера, UCX/LOD и ModKit.",
       "acceptance": "pwsh tools/verify.ps1 STATUS: PASS (0 warnings, 0 errors, все тесты зелёные)"
+    },
+    {
+      "id": "T-124",
+      "title": "Фаза 3: Контракты ImageTo3dModels.cs и настройки локальных бэкендов в AppSettings.cs",
+      "status": "done",
+      "files": [
+        "Universal3DHub/Universal3DHub/Models/ImageTo3dModels.cs",
+        "Universal3DHub/Universal3DHub/Models/AppSettings.cs"
+      ],
+      "requirements": "Добавить ImageTo3dMode, ImageTo3dAssetKind, I23dSpec (i23d_spec.json: awaiting_confirmation/approved/completed, компоненты mesh/rig/uv/texture/colors, quality draft/final/best, честный источник рига, валидация, человекочитаемая сводка), I23dReport, ImageTo3dProvenance (без конфликта с AssetProvenance в PipelineManifest.cs), ImageTo3dRequest/Result, настройки ComfyUI :8188 / GradioPinokio, low_vram/cpu_offload, EnableCloudI23d=false и таймаут до 1800 сек в AppSettings.",
+      "acceptance": "dotnet build Universal3DHub/Universal3DHub.sln -c Release -r win-x64, dotnet test Universal3DHub/Universal3DHub.Tests -c Release, pwsh tools/verify.ps1 STATUS: PASS"
+    },
+    {
+      "id": "T-125",
+      "title": "Фаза 3: CLI-воркер i23d_worker.py, comfyui workflow и оркестратор ImageTo3dService.cs",
+      "status": "done",
+      "files": [
+        "Scripts/i23d_worker.py",
+        "Universal3DHub/Universal3DHub/Services/ImageTo3dService.cs",
+        "Scripts/comfyui_image_to_3d_workflow.json"
+      ],
+      "requirements": "Двухфазный BuildPlanSpecAsync -> ExecutePlanSpecAsync с пакетным прогоном seeds, однократной выгрузкой LLM из VRAM и записью i23d_report.json.",
+      "acceptance": "python -m py_compile Scripts/i23d_worker.py, dotnet build -c Release -r win-x64, dotnet test -c Release"
+    },
+    {
+      "id": "T-126",
+      "title": "Фаза 3: Blender reconstruct_and_clean_mesh",
+      "status": "done",
+      "files": [
+        "Scripts/blender_ops_modeling.py",
+        "Scripts/blender_live_addon.py"
+      ],
+      "requirements": "Импорт кандидатов .glb/.obj, пивот (0,0,0), Decimate/remesh, UV0/UV1 >= 95%, запекание цвета/Vertex Color, риг/одежда и сравнение 4 QA-ракурсов.",
+      "acceptance": "python -m py_compile Scripts/blender_ops_modeling.py Scripts/blender_live_addon.py, dotnet test -c Release"
+    },
+    {
+      "id": "T-127",
+      "title": "Фаза 3: 3ds Max import_reconstructed_asset",
+      "status": "done",
+      "files": [
+        "Scripts/max_live_listener.py"
+      ],
+      "requirements": "Прямой импорт .fbx/.obj внутри pymxs.undo, ResetXForm, пивот (0,0,0), ProOptimizer, PhysicalMaterial и модификаторы Skin Wrap / Cloth.",
+      "acceptance": "python -m py_compile Scripts/max_live_listener.py, dotnet test -c Release"
+    },
+    {
+      "id": "T-128",
+      "title": "Фаза 3: GenerateObjectFromImageAsync, DAZ static prop и лицензии в README.md",
+      "status": "done",
+      "files": [
+        "Universal3DHub/Universal3DHub/Services/LiveBridgeService.cs",
+        "Scripts/daz_live_exec.dsa",
+        "README.md"
+      ],
+      "requirements": "Сквозной поток Blender/Max/DAZ -> движки, ES5-импорт пропса в DAZ Studio с beginUndo/acceptUndo и правила лицензирования в README.md.",
+      "acceptance": "ES5-линтер OK, dotnet build -c Release -r win-x64, dotnet test -c Release"
+    },
+    {
+      "id": "T-129",
+      "title": "Фаза 3: Двухфазный UI/сценарий generate_object_from_image в Копилоте",
+      "status": "done",
+      "files": [
+        "Universal3DHub/Universal3DHub/ViewModels/AiCopilotViewModel.cs",
+        "Universal3DHub/Universal3DHub/Views/AiCopilotView.xaml",
+        "Universal3DHub/Universal3DHub/Views/AiCopilotView.xaml.cs"
+      ],
+      "requirements": "Сводка i23d_spec.json в чате перед запуском (awaiting_confirmation) и компактная панель выбора файла/F9, режима, качества, seed и прямого импорта в 3ds Max.",
+      "acceptance": "dotnet build -c Release -r win-x64, dotnet test -c Release"
+    },
+    {
+      "id": "T-130",
+      "title": "Фаза 3: Скилл creative_i23d_generation.md и обновление счётчика базы знаний",
+      "status": "done",
+      "files": [
+        "Docs/skills/creative_i23d_generation.md",
+        "Universal3DHub/Universal3DHub/Services/ContextLoaderService.cs",
+        "AGENTS.md",
+        "README.md"
+      ],
+      "requirements": "Добавить 17-й скилл (21 документ) и обновить счётчики в документации и ContextLoaderAndCopilotTests.cs.",
+      "acceptance": "dotnet test -c Release"
+    },
+    {
+      "id": "T-131",
+      "title": "Фаза 3: Регрессионные тесты ImageTo3dPipelineTests.cs",
+      "status": "done",
+      "files": [
+        "Universal3DHub/Universal3DHub.Tests/ImageTo3dPipelineTests.cs"
+      ],
+      "requirements": "xUnit-тесты схемы i23d_spec.json/i23d_report.json, подтверждения спеки, режимов, однократной выгрузки VRAM, workflow JSON и ES5-линтера.",
+      "acceptance": "pwsh tools/verify.ps1 STATUS: PASS (0 warnings, 0 errors, все тесты зелёные)"
     }
   ],
-  "comment": "T-122 verified PASS (264/264). T-123 implemented in AiCopilotViewModel.cs and CrossStationExtendedTests.cs (Phase 2 agent_tool registration, VRAM dispatcher wiring, Zoi posture & unpack tools, and full Phase 2 regression suite); awaiting final Windows verification (verify.ps1)."
+  "comment": "Phase 3 (T-124–T-131) COMPLETE and verified PASS on Windows: dotnet build 0 warnings / 0 errors, dotnet test 288/288 PASS, all py_compile OK, bone_mapping.json ok, STATE.json ok."
 }

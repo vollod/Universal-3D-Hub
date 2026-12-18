@@ -1,0 +1,59 @@
+﻿{
+  "schemaVersion": "1.0",
+  "modId": "hub_zoieveninggown",
+  "displayName": "ZoiEveningGown",
+  "cleanAssetName": "ZoiEveningGown",
+  "assetType": "Clothing",
+  "targetSkeleton": "InzoiBase",
+  "version": "2.1.0",
+  "createdUtc": "2026-12-18T17:27:51.5319490Z",
+  "entryFbx": "ZoiEveningGown.fbx",
+  "texturesDir": "Textures",
+  "qaReportFile": "modkit_qa_report.json",
+  "coordinateSystem": {
+    "upAxis": "\u002BZ",
+    "forwardAxis": "\u002BX",
+    "unitScaleCm": 1,
+    "normalFormat": "DirectX"
+  },
+  "zoiSpec": {
+    "heightCm": 168.5,
+    "expectedMinHeightCm": 165,
+    "expectedMaxHeightCm": 175,
+    "heightWithinRange": true,
+    "upperArmDownDeg": -49.97,
+    "elbowForwardBendDeg": 35.92,
+    "thighOutwardSplayDeg": 2.5,
+    "aPoseWithinTolerance": true,
+    "aPoseDeviationsDeg": {
+      "upperArmDownDeg": 0,
+      "elbowForwardBendDeg": 0,
+      "thighOutwardSplayDeg": 0
+    },
+    "heelOffsetCm": 4,
+    "minZCm": 4,
+    "groundedAtZero": true,
+    "postureVerified": true
+  },
+  "materialSlots": [
+    "MI_Gown_Main"
+  ],
+  "textureMaps": [
+    {
+      "materialSlot": "MI_Gown_Main",
+      "diffuse": "T_ZoiEveningGown_Zoi_D.png",
+      "normal": null,
+      "orm": null,
+      "mask": null
+    }
+  ],
+  "ucxCollisionMeshes": [],
+  "qaPassed": true,
+  "tags": [
+    "Clothing",
+    "InzoiBase",
+    "UE5",
+    "inZOI",
+    "HeelOffset"
+  ]
+}
