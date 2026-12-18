@@ -1,0 +1,1742 @@
+diff --git a/Universal3DHub/Universal3DHub/Services/LiveBridgeService.cs b/Universal3DHub/Universal3DHub/Services/LiveBridgeService.cs
+index 3f8bd7d..67339ab 100644
+--- a/Universal3DHub/Universal3DHub/Services/LiveBridgeService.cs
++++ b/Universal3DHub/Universal3DHub/Services/LiveBridgeService.cs
+@@ -49,6 +49,31 @@ public sealed record AssetProvenanceValidationResult(
+     IReadOnlyList<string> Warnings,
+     string Summary);
+ 
++public sealed record StationCommandProgress(
++    NodeType Station,
++    string Operation,
++    string Phase,
++    double? ProgressPercent,
++    string Message,
++    bool IsHeartbeat,
++    DateTimeOffset TimestampUtc);
++
++public sealed record CommandHeartbeatPolicy(
++    int InactivityTimeoutSeconds,
++    int MaxWallClockSeconds,
++    int PollIntervalMs = 200,
++    int? InactivityTimeoutMs = null,
++    int? MaxWallClockMs = null)
++{
++    public TimeSpan EffectiveInactivityTimeout =>
++        TimeSpan.FromMilliseconds(Math.Max(50, InactivityTimeoutMs ?? Math.Max(1, InactivityTimeoutSeconds) * 1000L));
++
++    public TimeSpan EffectiveMaxWallClock =>
++        TimeSpan.FromMilliseconds(Math.Max(
++            Math.Max(50, MaxWallClockMs ?? Math.Max(1, MaxWallClockSeconds) * 1000L),
++            (long)EffectiveInactivityTimeout.TotalMilliseconds));
++}
++
+ /// <summary>
+ /// Живой мост команд (Live Command Bridge) для всех 6 станций:
+ /// - Blender 4.x/5.x (TCP 127.0.0.1:17346 -> Scripts/blender_live_addon.py)
+@@ -76,9 +101,23 @@ public sealed partial class LiveBridgeService
+     private readonly DazLibraryIndexService _dazLibraryIndex;
+     private readonly string? _customDazIndexPath;
+     private readonly TexturePipelineService _texturePipeline = new();
++    private readonly AsyncLocal<IProgress<StationCommandProgress>?> _scopedProgress = new();
++    private readonly AsyncLocal<CommandHeartbeatPolicy?> _scopedHeartbeatPolicy = new();
++    private LocalAiService? _vramDispatcher;
++    private LocalAiService? _ownedVramDispatcher;
++
++    public string? DazBridgeDirectoryOverride { get; set; }
++    public bool AutoEnsureVramBeforeHeavySteps { get; set; } = true;
++
++    public event Action<StationCommandProgress>? CommandProgressChanged;
+ 
+     public LiveBridgeService(IProcessRunner processRunner)
+-        : this(processRunner, new DazLibraryIndexService(), null)
++        : this(processRunner, new DazLibraryIndexService(), null, null)
++    {
++    }
++
++    public LiveBridgeService(IProcessRunner processRunner, LocalAiService vramDispatcher)
++        : this(processRunner, new DazLibraryIndexService(), null, vramDispatcher)
+     {
+     }
+ 
+@@ -86,10 +125,245 @@ public sealed partial class LiveBridgeService
+         IProcessRunner processRunner,
+         DazLibraryIndexService dazLibraryIndex,
+         string? customDazIndexPath = null)
++        : this(processRunner, dazLibraryIndex, customDazIndexPath, null)
++    {
++    }
++
++    public LiveBridgeService(
++        IProcessRunner processRunner,
++        DazLibraryIndexService dazLibraryIndex,
++        string? customDazIndexPath,
++        LocalAiService? vramDispatcher)
+     {
+         _processRunner = processRunner;
+         _dazLibraryIndex = dazLibraryIndex;
+         _customDazIndexPath = customDazIndexPath;
++        _vramDispatcher = vramDispatcher;
++    }
++
++    public void AttachVramBudgetDispatcher(LocalAiService vramDispatcher)
++    {
++        ArgumentNullException.ThrowIfNull(vramDispatcher);
++        _vramDispatcher = vramDispatcher;
++    }
++
++    public static CommandHeartbeatPolicy ResolveHeartbeatPolicy(
++        NodeType station,
++        string? operationName,
++        int baseTimeoutSeconds)
++    {
++        var inactivitySec = Math.Max(15, baseTimeoutSeconds);
++        var token = (operationName ?? string.Empty).Trim().ToLowerInvariant();
++        var isHeavy = LocalAiService.ClassifyHeavyWorkload(station, token) != VramWorkloadKind.Standard
++            || token.Contains("checkpoint", StringComparison.Ordinal)
++            || token.Contains("apply_baked", StringComparison.Ordinal);
++
++        var maxWallClockSec = isHeavy
++            ? Math.Max(inactivitySec * 6, 900)
++            : Math.Max(inactivitySec * 3, 180);
++
++        return new CommandHeartbeatPolicy(inactivitySec, maxWallClockSec, PollIntervalMs: 200);
++    }
++
++    public async Task<LiveExecutionResult> ExecuteStationCommandWithProgressAsync(
++        NodeType station,
++        Dictionary<string, object?> actionPayload,
++        AppSettings settings,
++        IProgress<StationCommandProgress>? progress = null,
++        CommandHeartbeatPolicy? heartbeatPolicyOverride = null,
++        CancellationToken ct = default,
++        int timeoutMs = 120000,
++        BlenderHeadlessContext? headlessContext = null,
++        bool fallbackToBlenderIfUnavailable = true)
++    {
++        var prevProgress = _scopedProgress.Value;
++        var prevPolicy = _scopedHeartbeatPolicy.Value;
++        _scopedProgress.Value = progress;
++        _scopedHeartbeatPolicy.Value = heartbeatPolicyOverride;
++        try
++        {
++            return await ExecuteStationStructuredActionAsync(
++                station,
++                actionPayload,
++                settings,
++                ct,
++                timeoutMs,
++                headlessContext,
++                fallbackToBlenderIfUnavailable).ConfigureAwait(false);
++        }
++        finally
++        {
++            _scopedProgress.Value = prevProgress;
++            _scopedHeartbeatPolicy.Value = prevPolicy;
++        }
++    }
++
++    private void NotifyCommandProgress(StationCommandProgress progress)
++    {
++        try
++        {
++            _scopedProgress.Value?.Report(progress);
++            CommandProgressChanged?.Invoke(progress);
++        }
++        catch
++        {
++            // Не позволяем сбою UI-подписчика прервать 3D-операцию
++        }
++    }
++
++    private async Task EnsurePreStepVramBudgetAsync(
++        NodeType station,
++        string? actionOrCode,
++        AppSettings settings,
++        CancellationToken ct)
++    {
++        if (!LocalAiService.RequiresPreStepVramUnload(settings, station, actionOrCode))
++        {
++            return;
++        }
++
++        var dispatcher = _vramDispatcher;
++        if (dispatcher is null)
++        {
++            if (!AutoEnsureVramBeforeHeavySteps || !LocalAiService.IsHeavyUe5OrDazIrayStep(station, actionOrCode))
++            {
++                return;
++            }
++
++            dispatcher = _ownedVramDispatcher ??= new LocalAiService(_processRunner);
++        }
++
++        var opName = string.IsNullOrWhiteSpace(actionOrCode) ? "heavy_step" : actionOrCode.Trim();
++        NotifyCommandProgress(new StationCommandProgress(
++            station,
++            opName,
++            "vram_unload",
++            0,
++            $"Подготовка VRAM (профиль 8-12 ГБ) перед {station}...",
++            IsHeartbeat: false,
++            DateTimeOffset.UtcNow));
++
++        var unloadResult = await dispatcher.PrepareVramForHeavyStepAsync(
++            settings,
++            station,
++            actionOrCode,
++            msg => NotifyCommandProgress(new StationCommandProgress(
++                station,
++                opName,
++                "vram_unload",
++                null,
++                msg,
++                IsHeartbeat: false,
++                DateTimeOffset.UtcNow)),
++            ct).ConfigureAwait(false);
++
++        if (!string.IsNullOrWhiteSpace(unloadResult.Message))
++        {
++            NotifyCommandProgress(new StationCommandProgress(
++                station,
++                opName,
++                "vram_ready",
++                5,
++                unloadResult.Message,
++                IsHeartbeat: false,
++                DateTimeOffset.UtcNow));
++        }
++    }
++
++    public static bool TryParseStreamProgressFrame(
++        string rawLine,
++        NodeType station,
++        string operation,
++        out StationCommandProgress? progress)
++    {
++        progress = null;
++        if (string.IsNullOrWhiteSpace(rawLine))
++        {
++            return false;
++        }
++
++        try
++        {
++            using var doc = JsonDocument.Parse(rawLine);
++            if (doc.RootElement.ValueKind != JsonValueKind.Object)
++            {
++                return false;
++            }
++
++            var root = doc.RootElement;
++            var typeToken = root.TryGetProperty("type", out var tProp) && tProp.ValueKind == JsonValueKind.String
++                ? tProp.GetString()?.Trim().ToLowerInvariant()
++                : null;
++            var statusToken = root.TryGetProperty("status", out var sProp) && sProp.ValueKind == JsonValueKind.String
++                ? sProp.GetString()?.Trim().ToLowerInvariant()
++                : null;
++            var hasExplicitOk = root.TryGetProperty("ok", out _);
++            var isFinalFlag = root.TryGetProperty("isFinal", out var fProp) && fProp.ValueKind == JsonValueKind.True;
++            if (isFinalFlag)
++            {
++                return false;
++            }
++
++            var isHeartbeatProp = root.TryGetProperty("heartbeat", out var hbProp) && hbProp.ValueKind == JsonValueKind.True;
++            var isProgressType = typeToken is "progress" or "heartbeat" or "status";
++            var isRunningStatus = statusToken is "running" or "in_progress" or "progress" or "heartbeat" or "working";
++
++            if (!isProgressType && !(isHeartbeatProp && !hasExplicitOk) && !(isRunningStatus && !hasExplicitOk))
++            {
++                return false;
++            }
++
++            double? percent = null;
++            foreach (var pKey in new[] { "progress", "percent", "progressPercent" })
++            {
++                if (root.TryGetProperty(pKey, out var valProp) && valProp.TryGetDouble(out var dVal))
++                {
++                    percent = Math.Clamp(dVal, 0.0, 100.0);
++                    break;
++                }
++            }
++
++            var phase = root.TryGetProperty("phase", out var phProp) && phProp.ValueKind == JsonValueKind.String
++                ? phProp.GetString() ?? (isHeartbeatProp ? "heartbeat" : "running")
++                : (root.TryGetProperty("step", out var stProp) && stProp.ValueKind == JsonValueKind.String
++                    ? stProp.GetString() ?? "running"
++                    : (typeToken == "heartbeat" || isHeartbeatProp ? "heartbeat" : "running"));
++
++            var message = string.Empty;
++            foreach (var mKey in new[] { "message", "output", "detail", "statusText" })
++            {
++                if (root.TryGetProperty(mKey, out var mProp) && mProp.ValueKind == JsonValueKind.String)
++                {
++                    message = mProp.GetString() ?? string.Empty;
++                    if (!string.IsNullOrWhiteSpace(message))
++                    {
++                        break;
++                    }
++                }
++            }
++
++            if (string.IsNullOrWhiteSpace(message))
++            {
++                message = percent.HasValue
++                    ? $"{station}/{operation}: {phase} ({percent.Value:F0}%)"
++                    : $"{station}/{operation}: {phase}";
++            }
++
++            var isHb = isHeartbeatProp || typeToken == "heartbeat" || statusToken == "heartbeat";
++            progress = new StationCommandProgress(
++                station,
++                operation,
++                phase,
++                percent,
++                message,
++                isHb,
++                DateTimeOffset.UtcNow);
++            return true;
++        }
++        catch
++        {
++            return false;
++        }
+     }
+ 
+     private sealed class BridgeWireResponse
+@@ -171,15 +445,17 @@ public sealed partial class LiveBridgeService
+                 $"Прямое выполнение скриптов (exec) не поддерживается для {caps.DisplayName} ({targetTool}) — используйте структурированные action или Blender headless fallback.");
+         }
+ 
++        await EnsurePreStepVramBudgetAsync(targetTool, scriptCode, settings, ct).ConfigureAwait(false);
++
+         return targetTool switch
+         {
+             NodeType.Blender => await ExecuteBlenderCommandAsync(new { cmd = "exec", code = scriptCode }, settings, blenderHeadlessContext, ct, timeoutMs: 120000).ConfigureAwait(false),
+-            NodeType.Max3ds => await SendTcpCommandAsync(settings.MaxLivePort, new { cmd = "exec", code = scriptCode }, ct).ConfigureAwait(false),
+-            NodeType.Unreal => await SendTcpCommandAsync(settings.UnrealLivePort, new { cmd = "exec", code = scriptCode }, ct).ConfigureAwait(false),
++            NodeType.Max3ds => await SendTcpCommandAsync(NodeType.Max3ds, settings.MaxLivePort, new { cmd = "exec", code = scriptCode }, ct, operationName: "exec").ConfigureAwait(false),
++            NodeType.Unreal => await SendTcpCommandAsync(NodeType.Unreal, settings.UnrealLivePort, new { cmd = "exec", code = scriptCode }, ct, timeoutMs: 120000, operationName: "exec").ConfigureAwait(false),
+             NodeType.DAZ => await SendDazBridgePayloadAsync(
+                 new { action = "exec", code = scriptCode },
+                 settings,
+-                timeoutSeconds: 60,
++                timeoutSeconds: 90,
+                 ct).ConfigureAwait(false),
+             _ => new LiveExecutionResult(false, string.Empty, $"Прямое выполнение скриптов через живой мост не поддерживается для {targetTool}.")
+         };
+@@ -706,13 +982,19 @@ public sealed partial class LiveBridgeService
+         CancellationToken ct,
+         int timeoutMs)
+     {
++        var opName = ExtractOperationToken(payload);
++        if (_vramDispatcher is not null)
++        {
++            await EnsurePreStepVramBudgetAsync(NodeType.Blender, opName, settings, ct).ConfigureAwait(false);
++        }
++
+         var headlessReady = IsBlenderHeadlessAvailable(settings);
+         if (settings.PreferBlenderHeadless && headlessReady)
+         {
+             return await ExecuteBlenderHeadlessAsync(payload, settings, headlessContext, ct, timeoutMs).ConfigureAwait(false);
+         }
+ 
+-        var tcpResult = await SendTcpCommandAsync(settings.BlenderLivePort, payload, ct, timeoutMs).ConfigureAwait(false);
++        var tcpResult = await SendTcpCommandAsync(NodeType.Blender, settings.BlenderLivePort, payload, ct, timeoutMs, opName).ConfigureAwait(false);
+         if (tcpResult.Ok || !headlessReady)
+         {
+             return tcpResult;
+@@ -744,6 +1026,15 @@ public sealed partial class LiveBridgeService
+             return new LiveExecutionResult(false, string.Empty, $"Скрипт Blender не найден: {addonScript}");
+         }
+ 
++        var opName = ExtractOperationToken(payload);
++        var policy = _scopedHeartbeatPolicy.Value ?? ResolveHeartbeatPolicy(NodeType.Blender, opName, Math.Max(15, timeoutMs / 1000));
++        var inactivitySpan = _scopedHeartbeatPolicy.Value is not null
++            ? policy.EffectiveInactivityTimeout
++            : TimeSpan.FromMilliseconds(Math.Max(15000, timeoutMs));
++        var maxWallSpan = _scopedHeartbeatPolicy.Value is not null
++            ? policy.EffectiveMaxWallClock
++            : TimeSpan.FromMilliseconds(Math.Max((long)inactivitySpan.TotalMilliseconds * 5, 900_000));
++
+         var tempDir = Path.Combine(
+             Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+             "Universal3DHub",
+@@ -772,17 +1063,64 @@ public sealed partial class LiveBridgeService
+                 ? settings.WorkspaceRoot
+                 : Path.GetDirectoryName(addonScript);
+ 
+-            using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+-            timeoutCts.CancelAfter(Math.Max(15000, timeoutMs));
++            using var inactivityCts = new CancellationTokenSource(inactivitySpan);
++            using var maxWallCts = new CancellationTokenSource(maxWallSpan);
++            using var linkedCts = CancellationTokenSource.CreateLinkedTokenSource(ct, inactivityCts.Token, maxWallCts.Token);
++
++            void HandleHeadlessLine(string line)
++            {
++                if (string.IsNullOrWhiteSpace(line))
++                {
++                    return;
++                }
++
++                try
++                {
++                    inactivityCts.CancelAfter(inactivitySpan);
++                }
++                catch (ObjectDisposedException)
++                {
++                }
+ 
+-            var procResult = await _processRunner.RunAsync(
+-                settings.BlenderExePath,
+-                args,
+-                workingDir,
+-                environmentVariables: null,
+-                onOutputLine: null,
+-                onErrorLine: null,
+-                timeoutCts.Token).ConfigureAwait(false);
++                if (TryParseStreamProgressFrame(line, NodeType.Blender, opName, out var jsonProgress) && jsonProgress is not null)
++                {
++                    NotifyCommandProgress(jsonProgress);
++                }
++                else if (line.Contains("[PROGRESS]", StringComparison.OrdinalIgnoreCase)
++                         || line.Contains("Fra:", StringComparison.OrdinalIgnoreCase)
++                         || line.Contains("Sample ", StringComparison.OrdinalIgnoreCase)
++                         || line.Contains("[HUB]", StringComparison.OrdinalIgnoreCase))
++                {
++                    NotifyCommandProgress(new StationCommandProgress(
++                        NodeType.Blender,
++                        opName,
++                        "headless_activity",
++                        null,
++                        line.Trim(),
++                        IsHeartbeat: true,
++                        DateTimeOffset.UtcNow));
++                }
++            }
++
++            ProcessExecutionResult procResult;
++            try
++            {
++                procResult = await _processRunner.RunAsync(
++                    settings.BlenderExePath,
++                    args,
++                    workingDir,
++                    environmentVariables: null,
++                    onOutputLine: HandleHeadlessLine,
++                    onErrorLine: null,
++                    linkedCts.Token).ConfigureAwait(false);
++            }
++            catch (OperationCanceledException) when (!ct.IsCancellationRequested)
++            {
++                var reason = maxWallCts.IsCancellationRequested
++                    ? $"Таймаут общего лимита Blender headless ({(int)maxWallSpan.TotalSeconds} с) для '{opName}'."
++                    : $"Таймаут бездействия Blender headless ({(int)inactivitySpan.TotalSeconds} с без вывода прогресса) для '{opName}'.";
++                return new LiveExecutionResult(false, string.Empty, reason);
++            }
+ 
+             if (File.Exists(resPath))
+             {
+@@ -1683,56 +2021,71 @@ public sealed partial class LiveBridgeService
+ 
+     public Task<LiveExecutionResult> InspectMaxSceneAsync(AppSettings settings, CancellationToken ct, int maxObjects = 60)
+     {
+-        return SendTcpCommandAsync(settings.MaxLivePort, new { cmd = "inspect_scene", maxObjects }, ct, timeoutMs: 20000);
++        return SendTcpCommandAsync(NodeType.Max3ds, settings.MaxLivePort, new { cmd = "inspect_scene", maxObjects }, ct, timeoutMs: 20000, operationName: "inspect_scene");
+     }
+ 
+-    public Task<LiveExecutionResult> ExecuteMaxStructuredActionAsync(
++    public async Task<LiveExecutionResult> ExecuteMaxStructuredActionAsync(
+         Dictionary<string, object?> actionPayload,
+         AppSettings settings,
+         CancellationToken ct,
+         int timeoutMs = 120000)
+     {
++        var actionName = GetOptionalString(actionPayload, "action") ?? "action";
++        if (_vramDispatcher is not null)
++        {
++            await EnsurePreStepVramBudgetAsync(NodeType.Max3ds, actionName, settings, ct).ConfigureAwait(false);
++        }
++
+         var payload = new Dictionary<string, object?>(actionPayload, StringComparer.OrdinalIgnoreCase)
+         {
+             ["cmd"] = "action"
+         };
+-        return SendTcpCommandAsync(settings.MaxLivePort, payload, ct, timeoutMs);
++        return await SendTcpCommandAsync(NodeType.Max3ds, settings.MaxLivePort, payload, ct, timeoutMs, actionName).ConfigureAwait(false);
+     }
+ 
+     public Task<LiveExecutionResult> InspectUnrealSceneAsync(AppSettings settings, CancellationToken ct, int maxObjects = 60)
+     {
+-        return SendTcpCommandAsync(settings.UnrealLivePort, new { cmd = "inspect_scene", maxObjects }, ct, timeoutMs: 20000);
++        return SendTcpCommandAsync(NodeType.Unreal, settings.UnrealLivePort, new { cmd = "inspect_scene", maxObjects }, ct, timeoutMs: 20000, operationName: "inspect_scene");
+     }
+ 
+-    public Task<LiveExecutionResult> ExecuteUnrealStructuredActionAsync(
++    public async Task<LiveExecutionResult> ExecuteUnrealStructuredActionAsync(
+         Dictionary<string, object?> actionPayload,
+         AppSettings settings,
+         CancellationToken ct,
+         int timeoutMs = 120000)
+     {
++        var actionName = GetOptionalString(actionPayload, "action") ?? "action";
++        await EnsurePreStepVramBudgetAsync(NodeType.Unreal, actionName, settings, ct).ConfigureAwait(false);
++
+         var payload = new Dictionary<string, object?>(actionPayload, StringComparer.OrdinalIgnoreCase)
+         {
+             ["cmd"] = "action"
+         };
+-        return SendTcpCommandAsync(settings.UnrealLivePort, payload, ct, timeoutMs);
++        return await SendTcpCommandAsync(NodeType.Unreal, settings.UnrealLivePort, payload, ct, timeoutMs, actionName).ConfigureAwait(false);
+     }
+ 
+     public Task<LiveExecutionResult> InspectUnitySceneAsync(AppSettings settings, CancellationToken ct, int maxObjects = 60)
+     {
+-        return SendTcpCommandAsync(settings.UnityLivePort, new { cmd = "inspect_scene", maxObjects }, ct, timeoutMs: 20000);
++        return SendTcpCommandAsync(NodeType.Unity, settings.UnityLivePort, new { cmd = "inspect_scene", maxObjects }, ct, timeoutMs: 20000, operationName: "inspect_scene");
+     }
+ 
+-    public Task<LiveExecutionResult> ExecuteUnityStructuredActionAsync(
++    public async Task<LiveExecutionResult> ExecuteUnityStructuredActionAsync(
+         Dictionary<string, object?> actionPayload,
+         AppSettings settings,
+         CancellationToken ct,
+         int timeoutMs = 120000)
+     {
++        var actionName = GetOptionalString(actionPayload, "action") ?? "action";
++        if (_vramDispatcher is not null)
++        {
++            await EnsurePreStepVramBudgetAsync(NodeType.Unity, actionName, settings, ct).ConfigureAwait(false);
++        }
++
+         var payload = new Dictionary<string, object?>(actionPayload, StringComparer.OrdinalIgnoreCase)
+         {
+             ["cmd"] = "action"
+         };
+-        return SendTcpCommandAsync(settings.UnityLivePort, payload, ct, timeoutMs);
++        return await SendTcpCommandAsync(NodeType.Unity, settings.UnityLivePort, payload, ct, timeoutMs, actionName).ConfigureAwait(false);
+     }
+ 
+     public static Dictionary<string, object?> BuildCaptureScenePoseHierarchyPayload(
+@@ -2140,51 +2493,155 @@ public sealed partial class LiveBridgeService
+         return new LiveExecutionResult(true, summary, string.Empty, JsonSerializer.Serialize(diskReport, JsonOptions));
+     }
+ 
+-    private static async Task<(bool Ok, string Detail)> PingTcpBridgeAsync(int port, CancellationToken ct)
++    private async Task<(bool Ok, string Detail)> PingTcpBridgeAsync(int port, CancellationToken ct)
+     {
+-        var res = await SendTcpCommandAsync(port, new { cmd = "ping" }, ct, timeoutMs: 1200).ConfigureAwait(false);
++        var res = await SendTcpCommandAsync(NodeType.LocalAI, port, new { cmd = "ping" }, ct, timeoutMs: 1200, operationName: "ping").ConfigureAwait(false);
+         return res.Ok
+             ? (true, string.IsNullOrWhiteSpace(res.Output) ? $"Online (:{port})" : res.Output)
+             : (false, $"Offline (:{port})");
+     }
+ 
+-    private static async Task<LiveExecutionResult> SendTcpCommandAsync(
++    private Task<LiveExecutionResult> SendTcpCommandAsync(
+         int port,
+         object payload,
+         CancellationToken ct,
+         int timeoutMs = 60000)
++        => SendTcpCommandAsync(NodeType.LocalAI, port, payload, ct, timeoutMs, ExtractOperationToken(payload));
++
++    private async Task<LiveExecutionResult> SendTcpCommandAsync(
++        NodeType station,
++        int port,
++        object payload,
++        CancellationToken ct,
++        int timeoutMs = 60000,
++        string? operationName = null)
+     {
++        var opName = string.IsNullOrWhiteSpace(operationName) ? ExtractOperationToken(payload) : operationName.Trim();
++        var policyOverride = _scopedHeartbeatPolicy.Value;
++        var inactivitySpan = policyOverride is not null
++            ? policyOverride.EffectiveInactivityTimeout
++            : TimeSpan.FromMilliseconds(Math.Max(500, timeoutMs));
++        var maxWallSpan = policyOverride is not null
++            ? policyOverride.EffectiveMaxWallClock
++            : (timeoutMs >= 5000
++                ? TimeSpan.FromMilliseconds(Math.Max((long)timeoutMs * 6, 900_000))
++                : TimeSpan.FromMilliseconds(Math.Max(500, timeoutMs)));
++
+         try
+         {
+-            using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+-            cts.CancelAfter(timeoutMs);
+-
+             using var client = new TcpClient();
+-            await client.ConnectAsync("127.0.0.1", port, cts.Token).ConfigureAwait(false);
++            using (var connectCts = CancellationTokenSource.CreateLinkedTokenSource(ct))
++            {
++                connectCts.CancelAfter(inactivitySpan);
++                await client.ConnectAsync("127.0.0.1", port, connectCts.Token).ConfigureAwait(false);
++            }
+ 
+             await using var stream = client.GetStream();
+             var requestLine = JsonSerializer.Serialize(payload) + "\n";
+             var reqBytes = Encoding.UTF8.GetBytes(requestLine);
+-            await stream.WriteAsync(reqBytes, cts.Token).ConfigureAwait(false);
+-            await stream.FlushAsync(cts.Token).ConfigureAwait(false);
+ 
+-            using var reader = new StreamReader(stream, Encoding.UTF8);
+-            var responseLine = await reader.ReadLineAsync(cts.Token).ConfigureAwait(false);
+-            if (string.IsNullOrWhiteSpace(responseLine))
++            using (var writeCts = CancellationTokenSource.CreateLinkedTokenSource(ct))
+             {
+-                return new LiveExecutionResult(false, string.Empty, $"Пустой ответ от порта {port}.");
++                writeCts.CancelAfter(inactivitySpan);
++                await stream.WriteAsync(reqBytes, writeCts.Token).ConfigureAwait(false);
++                await stream.FlushAsync(writeCts.Token).ConfigureAwait(false);
+             }
+ 
+-            var parsed = JsonSerializer.Deserialize<BridgeWireResponse>(responseLine, JsonOptions);
+-            if (parsed is null)
++            if (station != NodeType.LocalAI)
+             {
+-                return new LiveExecutionResult(false, string.Empty, "Некорректный JSON от Live Bridge.");
++                NotifyCommandProgress(new StationCommandProgress(
++                    station,
++                    opName,
++                    "dispatched",
++                    10,
++                    $"{station}/{opName}: команда отправлена на :{port}, ожидание ответа/heartbeat...",
++                    IsHeartbeat: false,
++                    DateTimeOffset.UtcNow));
+             }
+ 
+-            var dataJson = parsed.Data.HasValue && parsed.Data.Value.ValueKind != JsonValueKind.Null
+-                ? JsonSerializer.Serialize(parsed.Data.Value, JsonOptions)
+-                : null;
+-            return new LiveExecutionResult(parsed.Ok, parsed.Output, parsed.Error, dataJson);
++            using var reader = new StreamReader(stream, Encoding.UTF8);
++            var startUtc = DateTime.UtcNow;
++            var lastActivityUtc = startUtc;
++            var maxDeadlineUtc = startUtc + maxWallSpan;
++
++            while (true)
++            {
++                ct.ThrowIfCancellationRequested();
++                var nowUtc = DateTime.UtcNow;
++                var inactivityDeadlineUtc = lastActivityUtc + inactivitySpan;
++                var effectiveDeadlineUtc = inactivityDeadlineUtc < maxDeadlineUtc ? inactivityDeadlineUtc : maxDeadlineUtc;
++                var remaining = effectiveDeadlineUtc - nowUtc;
++                if (remaining <= TimeSpan.Zero)
++                {
++                    var timeoutReason = nowUtc >= maxDeadlineUtc
++                        ? $"Таймаут общего лимита ожидания от порта 127.0.0.1:{port} ({(int)maxWallSpan.TotalSeconds} с) для '{opName}'."
++                        : $"Таймаут ожидания heartbeat/ответа от порта 127.0.0.1:{port} ({(int)inactivitySpan.TotalMilliseconds} мс без активности).";
++                    return new LiveExecutionResult(false, string.Empty, timeoutReason);
++                }
++
++                using var readCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
++                readCts.CancelAfter(remaining);
++
++                string? responseLine;
++                try
++                {
++                    responseLine = await reader.ReadLineAsync(readCts.Token).ConfigureAwait(false);
++                }
++                catch (OperationCanceledException) when (!ct.IsCancellationRequested)
++                {
++                    var nowCancel = DateTime.UtcNow;
++                    var timeoutReason = nowCancel >= maxDeadlineUtc
++                        ? $"Таймаут общего лимита ожидания от порта 127.0.0.1:{port} ({(int)maxWallSpan.TotalSeconds} с) для '{opName}'."
++                        : $"Таймаут ожидания heartbeat/ответа от порта 127.0.0.1:{port} ({(int)inactivitySpan.TotalMilliseconds} мс без активности).";
++                    return new LiveExecutionResult(false, string.Empty, timeoutReason);
++                }
++
++                if (responseLine is null)
++                {
++                    return new LiveExecutionResult(false, string.Empty, $"Пустой ответ от порта {port}.");
++                }
++
++                if (string.IsNullOrWhiteSpace(responseLine))
++                {
++                    lastActivityUtc = DateTime.UtcNow;
++                    continue;
++                }
++
++                if (TryParseStreamProgressFrame(responseLine, station, opName, out var progressFrame) && progressFrame is not null)
++                {
++                    lastActivityUtc = DateTime.UtcNow;
++                    NotifyCommandProgress(progressFrame);
++                    continue;
++                }
++
++                var parsed = JsonSerializer.Deserialize<BridgeWireResponse>(responseLine, JsonOptions);
++                if (parsed is null)
++                {
++                    return new LiveExecutionResult(false, string.Empty, "Некорректный JSON от Live Bridge.");
++                }
++
++                var dataJson = parsed.Data.HasValue && parsed.Data.Value.ValueKind != JsonValueKind.Null
++                    ? JsonSerializer.Serialize(parsed.Data.Value, JsonOptions)
++                    : null;
++
++                if (station != NodeType.LocalAI)
++                {
++                    NotifyCommandProgress(new StationCommandProgress(
++                        station,
++                        opName,
++                        parsed.Ok ? "completed" : "failed",
++                        parsed.Ok ? 100 : null,
++                        parsed.Ok ? (string.IsNullOrWhiteSpace(parsed.Output) ? "Выполнено" : parsed.Output) : parsed.Error,
++                        IsHeartbeat: false,
++                        DateTimeOffset.UtcNow));
++                }
++
++                return new LiveExecutionResult(parsed.Ok, parsed.Output, parsed.Error, dataJson);
++            }
++        }
++        catch (OperationCanceledException) when (ct.IsCancellationRequested)
++        {
++            throw;
+         }
+         catch (Exception ex)
+         {
+@@ -2195,6 +2652,17 @@ public sealed partial class LiveBridgeService
+         }
+     }
+ 
++    private string GetEffectiveDazBridgeDir()
++    {
++        if (!string.IsNullOrWhiteSpace(DazBridgeDirectoryOverride))
++        {
++            Directory.CreateDirectory(DazBridgeDirectoryOverride);
++            return DazBridgeDirectoryOverride;
++        }
++
++        return GetDazBridgeDir();
++    }
++
+     private static string GetDazBridgeDir()
+     {
+         var appData = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+@@ -2203,9 +2671,9 @@ public sealed partial class LiveBridgeService
+         return dir;
+     }
+ 
+-    private static (bool Ok, string Detail) CheckDazWatchStatus()
++    private (bool Ok, string Detail) CheckDazWatchStatus()
+     {
+-        var hbPath = Path.Combine(GetDazBridgeDir(), "daz_heartbeat.txt");
++        var hbPath = Path.Combine(GetEffectiveDazBridgeDir(), "daz_heartbeat.txt");
+         if (!File.Exists(hbPath))
+         {
+             return (false, "Queue / CLI (daz_live_exec.dsa)");
+@@ -2223,9 +2691,20 @@ public sealed partial class LiveBridgeService
+         int timeoutSeconds,
+         CancellationToken ct)
+     {
+-        var bridgeDir = GetDazBridgeDir();
++        var rawDict = JsonSerializer.Deserialize<Dictionary<string, object?>>(JsonSerializer.Serialize(commandPayload)) ?? [];
++        var actionName = GetOptionalString(rawDict, "action") ?? "exec";
++        var codeSnippet = GetOptionalString(rawDict, "code");
++        var vramCheckToken = string.Equals(actionName, "exec", StringComparison.OrdinalIgnoreCase) && !string.IsNullOrWhiteSpace(codeSnippet)
++            ? codeSnippet
++            : actionName;
++
++        await EnsurePreStepVramBudgetAsync(NodeType.DAZ, vramCheckToken, settings, ct).ConfigureAwait(false);
++
++        var bridgeDir = GetEffectiveDazBridgeDir();
+         var cmdPath = Path.Combine(bridgeDir, "daz_command.json");
+         var resPath = Path.Combine(bridgeDir, "daz_result.json");
++        var progressPath = Path.Combine(bridgeDir, "daz_progress.json");
++        var hbPath = Path.Combine(bridgeDir, "daz_heartbeat.txt");
+         var cmdId = Guid.NewGuid().ToString("N");
+ 
+         if (File.Exists(resPath))
+@@ -2233,7 +2712,17 @@ public sealed partial class LiveBridgeService
+             File.Delete(resPath);
+         }
+ 
+-        var rawDict = JsonSerializer.Deserialize<Dictionary<string, object?>>(JsonSerializer.Serialize(commandPayload)) ?? [];
++        if (File.Exists(progressPath))
++        {
++            try
++            {
++                File.Delete(progressPath);
++            }
++            catch (IOException)
++            {
++            }
++        }
++
+         rawDict["id"] = cmdId;
+         var payloadJson = JsonSerializer.Serialize(rawDict, JsonOptions);
+         await File.WriteAllTextAsync(cmdPath, payloadJson, ct).ConfigureAwait(false);
+@@ -2274,10 +2763,34 @@ public sealed partial class LiveBridgeService
+             }
+         }
+ 
+-        var deadline = DateTime.UtcNow.AddSeconds(Math.Max(15, timeoutSeconds));
+-        while (DateTime.UtcNow < deadline)
++        var policy = _scopedHeartbeatPolicy.Value ?? ResolveHeartbeatPolicy(NodeType.DAZ, vramCheckToken, timeoutSeconds);
++        var inactivitySpan = policy.EffectiveInactivityTimeout;
++        var maxWallSpan = policy.EffectiveMaxWallClock;
++        var pollDelayMs = Math.Clamp(policy.PollIntervalMs, 20, 1000);
++
++        var dispatchUtc = DateTime.UtcNow;
++        var lastActivityUtc = dispatchUtc;
++        var maxDeadlineUtc = dispatchUtc + maxWallSpan;
++
++        var lastSeenHbWriteUtc = File.Exists(hbPath) ? File.GetLastWriteTimeUtc(hbPath) : DateTime.MinValue;
++        var lastSeenHbText = ReadSmallFileTrimmed(hbPath);
++        var lastSeenProgressWriteUtc = DateTime.MinValue;
++        var lastSeenProgressRaw = string.Empty;
++        var lastHbNotificationUtc = DateTime.MinValue;
++
++        NotifyCommandProgress(new StationCommandProgress(
++            NodeType.DAZ,
++            actionName,
++            "dispatched",
++            10,
++            $"DAZ Studio ({actionName}): ожидание выполнения и heartbeat...",
++            IsHeartbeat: false,
++            DateTimeOffset.UtcNow));
++
++        while (true)
+         {
+             ct.ThrowIfCancellationRequested();
++
+             if (File.Exists(resPath))
+             {
+                 try
+@@ -2289,6 +2802,16 @@ public sealed partial class LiveBridgeService
+                         var dataJson = parsed.Data.HasValue && parsed.Data.Value.ValueKind != JsonValueKind.Null
+                             ? JsonSerializer.Serialize(parsed.Data.Value, JsonOptions)
+                             : null;
++
++                        NotifyCommandProgress(new StationCommandProgress(
++                            NodeType.DAZ,
++                            actionName,
++                            parsed.Ok ? "completed" : "failed",
++                            parsed.Ok ? 100 : null,
++                            parsed.Ok ? (string.IsNullOrWhiteSpace(parsed.Output) ? "Выполнено" : parsed.Output) : parsed.Error,
++                            IsHeartbeat: false,
++                            DateTimeOffset.UtcNow));
++
+                         return new LiveExecutionResult(parsed.Ok, parsed.Output, parsed.Error, dataJson);
+                     }
+                 }
+@@ -2297,13 +2820,169 @@ public sealed partial class LiveBridgeService
+                     // Файл еще дописывается DAZ Studio — подождем следующую итерацию
+                 }
+             }
+-            await Task.Delay(200, ct).ConfigureAwait(false);
++
++            var nowUtc = DateTime.UtcNow;
++
++            if (File.Exists(progressPath))
++            {
++                var progWriteUtc = File.GetLastWriteTimeUtc(progressPath);
++                var progRaw = ReadSmallFileTrimmed(progressPath);
++                if (!string.IsNullOrWhiteSpace(progRaw)
++                    && (progWriteUtc > lastSeenProgressWriteUtc || !string.Equals(progRaw, lastSeenProgressRaw, StringComparison.Ordinal)))
++                {
++                    lastSeenProgressWriteUtc = progWriteUtc;
++                    lastSeenProgressRaw = progRaw;
++
++                    if (TryParseDazProgressPayload(progRaw, cmdId, actionName, out var dazProgress) && dazProgress is not null)
++                    {
++                        lastActivityUtc = nowUtc;
++                        NotifyCommandProgress(dazProgress);
++                    }
++                }
++            }
++
++            if (File.Exists(hbPath))
++            {
++                var hbWriteUtc = File.GetLastWriteTimeUtc(hbPath);
++                var hbText = ReadSmallFileTrimmed(hbPath);
++                var hbChanged = hbWriteUtc > lastSeenHbWriteUtc
++                    || (!string.IsNullOrWhiteSpace(hbText) && !string.Equals(hbText, lastSeenHbText, StringComparison.Ordinal));
++
++                if (hbChanged)
++                {
++                    lastSeenHbWriteUtc = hbWriteUtc;
++                    lastSeenHbText = hbText;
++                    lastActivityUtc = nowUtc;
++
++                    if ((nowUtc - lastHbNotificationUtc).TotalSeconds >= 2.0)
++                    {
++                        lastHbNotificationUtc = nowUtc;
++                        NotifyCommandProgress(new StationCommandProgress(
++                            NodeType.DAZ,
++                            actionName,
++                            "heartbeat",
++                            null,
++                            $"DAZ Studio ({actionName}): получен свежий heartbeat, выполнение продолжается...",
++                            IsHeartbeat: true,
++                            DateTimeOffset.UtcNow));
++                    }
++                }
++            }
++
++            var inactivityDeadlineUtc = lastActivityUtc + inactivitySpan;
++            var effectiveDeadlineUtc = inactivityDeadlineUtc < maxDeadlineUtc ? inactivityDeadlineUtc : maxDeadlineUtc;
++            if (nowUtc >= effectiveDeadlineUtc)
++            {
++                var reason = nowUtc >= maxDeadlineUtc
++                    ? $"Таймаут общего лимита ожидания ответа от DAZ Studio ({(int)maxWallSpan.TotalSeconds} с) для '{actionName}'."
++                    : $"Таймаут ожидания ответа/heartbeat от DAZ Studio ({(int)inactivitySpan.TotalSeconds} с без активности). Запустите Scripts/daz_live_exec.dsa в открытом окне DAZ.";
++                return new LiveExecutionResult(false, string.Empty, reason);
++            }
++
++            await Task.Delay(pollDelayMs, ct).ConfigureAwait(false);
+         }
++    }
+ 
+-        return new LiveExecutionResult(
+-            false,
+-            string.Empty,
+-            $"Таймаут ожидания ответа от DAZ Studio ({timeoutSeconds} с). Запустите Scripts/daz_live_exec.dsa в открытом окне DAZ.");
++    private static string ReadSmallFileTrimmed(string path)
++    {
++        try
++        {
++            return File.Exists(path) ? File.ReadAllText(path).Trim() : string.Empty;
++        }
++        catch
++        {
++            return string.Empty;
++        }
++    }
++
++    private static bool TryParseDazProgressPayload(
++        string rawJson,
++        string cmdId,
++        string actionName,
++        out StationCommandProgress? progress)
++    {
++        progress = null;
++        try
++        {
++            using var doc = JsonDocument.Parse(rawJson);
++            if (doc.RootElement.ValueKind != JsonValueKind.Object)
++            {
++                return false;
++            }
++
++            var root = doc.RootElement;
++            if (root.TryGetProperty("id", out var idProp) && idProp.ValueKind == JsonValueKind.String)
++            {
++                var msgId = idProp.GetString();
++                if (!string.IsNullOrWhiteSpace(msgId) && !string.Equals(msgId, cmdId, StringComparison.Ordinal))
++                {
++                    return false;
++                }
++            }
++
++            double? percent = null;
++            foreach (var key in new[] { "progress", "percent", "progressPercent" })
++            {
++                if (root.TryGetProperty(key, out var pProp) && pProp.TryGetDouble(out var dVal))
++                {
++                    percent = Math.Clamp(dVal, 0.0, 100.0);
++                    break;
++                }
++            }
++
++            var phase = root.TryGetProperty("phase", out var phProp) && phProp.ValueKind == JsonValueKind.String
++                ? phProp.GetString() ?? "running"
++                : "running";
++
++            var message = root.TryGetProperty("message", out var mProp) && mProp.ValueKind == JsonValueKind.String
++                ? mProp.GetString() ?? string.Empty
++                : $"DAZ Studio ({actionName}): {phase}";
++
++            var isHb = root.TryGetProperty("heartbeat", out var hbProp) && hbProp.ValueKind == JsonValueKind.True;
++            progress = new StationCommandProgress(
++                NodeType.DAZ,
++                actionName,
++                phase,
++                percent,
++                message,
++                isHb,
++                DateTimeOffset.UtcNow);
++            return true;
++        }
++        catch
++        {
++            return false;
++        }
++    }
++
++    private static string ExtractOperationToken(object payload)
++    {
++        if (payload is IDictionary<string, object?> dict)
++        {
++            return GetOptionalString(new Dictionary<string, object?>(dict, StringComparer.OrdinalIgnoreCase), "action", "cmd") ?? "command";
++        }
++
++        try
++        {
++            var json = JsonSerializer.Serialize(payload);
++            using var doc = JsonDocument.Parse(json);
++            if (doc.RootElement.ValueKind == JsonValueKind.Object)
++            {
++                if (doc.RootElement.TryGetProperty("action", out var aProp) && aProp.ValueKind == JsonValueKind.String)
++                {
++                    return aProp.GetString() ?? "command";
++                }
++                if (doc.RootElement.TryGetProperty("cmd", out var cProp) && cProp.ValueKind == JsonValueKind.String)
++                {
++                    return cProp.GetString() ?? "command";
++                }
++            }
++        }
++        catch
++        {
++        }
++
++        return "command";
+     }
+ 
+     public MaterialSpecConversionResult ConvertMaterialsSpecForStation(
+diff --git a/Universal3DHub/Universal3DHub/Services/LocalAiService.cs b/Universal3DHub/Universal3DHub/Services/LocalAiService.cs
+index 3ded823..3261724 100644
+--- a/Universal3DHub/Universal3DHub/Services/LocalAiService.cs
++++ b/Universal3DHub/Universal3DHub/Services/LocalAiService.cs
+@@ -8,6 +8,34 @@ using Universal3DHub.Models;
+ 
+ namespace Universal3DHub.Services;
+ 
++public enum VramWorkloadKind
++{
++    Standard,
++    Heavy3DStep,
++    Ue5SceneStep,
++    DazIrayRender,
++    BlenderBakeOrRender,
++    StableDiffusionGeneration,
++    ImageTo3D
++}
++
++public sealed record VramUnloadResult(
++    bool Ok,
++    bool Executed,
++    bool VerifiedEmpty,
++    string BackendUsed,
++    string Message,
++    IReadOnlyList<string> UnloadedModels,
++    DateTimeOffset TimestampUtc);
++
++public sealed record VramBudgetSnapshot(
++    bool Constrained8To12GbProfileEnabled,
++    bool IsUnloadedState,
++    DateTimeOffset? LastUnloadUtc,
++    DateTimeOffset? LastInferenceUtc,
++    string LastBackendUsed,
++    string LastWorkload);
++
+ public sealed partial class LocalAiService : IDisposable
+ {
+     private static readonly JsonSerializerOptions JsonOptions = new()
+@@ -16,16 +44,31 @@ public sealed partial class LocalAiService : IDisposable
+         WriteIndented = true
+     };
+ 
++    private static readonly TimeSpan UnloadDeduplicationWindow = TimeSpan.FromSeconds(8);
++
+     private readonly HttpClient _httpClient;
+     private readonly IProcessRunner _processRunner;
++    private readonly SemaphoreSlim _vramGate = new(1, 1);
++    private readonly object _vramStateLock = new();
++    private DateTimeOffset? _lastUnloadUtc;
++    private DateTimeOffset? _lastInferenceUtc;
++    private bool _isVramUnloaded;
++    private string _lastUnloadBackend = string.Empty;
++    private string _lastWorkloadLabel = "None";
++
++    public event Action<VramUnloadResult>? VramUnloadCompleted;
+ 
+     public LocalAiService(IProcessRunner processRunner)
++        : this(processRunner, httpMessageHandler: null)
++    {
++    }
++
++    public LocalAiService(IProcessRunner processRunner, HttpMessageHandler? httpMessageHandler)
+     {
+         _processRunner = processRunner;
+-        _httpClient = new HttpClient
+-        {
+-            Timeout = Timeout.InfiniteTimeSpan
+-        };
++        _httpClient = httpMessageHandler is null
++            ? new HttpClient { Timeout = Timeout.InfiniteTimeSpan }
++            : new HttpClient(httpMessageHandler, disposeHandler: true) { Timeout = Timeout.InfiniteTimeSpan };
+     }
+ 
+     public async Task<(bool Ok, string Message)> TestConnectionAsync(AppSettings settings, CancellationToken ct)
+@@ -121,6 +164,7 @@ public sealed partial class LocalAiService : IDisposable
+         AttachAuthHeader(request, settings.LocalAiApiKey);
+ 
+         context.Log($"[LocalAI] Отправка запроса в {endpoint} (модель: {model}, VLM изображений: {(hasImages ? context.Manifest.PreviewRenders.Count(File.Exists) : 0)})");
++        MarkModelInferenceActivity();
+ 
+         using var response = await _httpClient.SendAsync(request, cts.Token).ConfigureAwait(false);
+         var rawBody = await response.Content.ReadAsStringAsync(cts.Token).ConfigureAwait(false);
+@@ -198,6 +242,7 @@ public sealed partial class LocalAiService : IDisposable
+             Content = new StringContent(JsonSerializer.Serialize(payload, JsonOptions), Encoding.UTF8, "application/json")
+         };
+         AttachAuthHeader(request, settings.LocalAiApiKey);
++        MarkModelInferenceActivity();
+ 
+         using var response = await _httpClient.SendAsync(request, cts.Token).ConfigureAwait(false);
+         var rawBody = await response.Content.ReadAsStringAsync(cts.Token).ConfigureAwait(false);
+@@ -248,6 +293,7 @@ public sealed partial class LocalAiService : IDisposable
+             Content = new StringContent(JsonSerializer.Serialize(payload, JsonOptions), Encoding.UTF8, "application/json")
+         };
+         AttachAuthHeader(request, settings.LocalAiApiKey);
++        MarkModelInferenceActivity();
+ 
+         using var response = await _httpClient.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cts.Token).ConfigureAwait(false);
+         if (!response.IsSuccessStatusCode)
+@@ -372,81 +418,592 @@ public sealed partial class LocalAiService : IDisposable
+         return CodeFenceRegex().Replace(text, $"[скрипт для {fromContext} выполнен и скрыт при переходе на другую станцию]");
+     }
+ 
++    public void MarkModelInferenceActivity()
++    {
++        lock (_vramStateLock)
++        {
++            _isVramUnloaded = false;
++            _lastInferenceUtc = DateTimeOffset.UtcNow;
++        }
++    }
++
++    public VramBudgetSnapshot GetVramBudgetSnapshot(AppSettings settings)
++    {
++        ArgumentNullException.ThrowIfNull(settings);
++        lock (_vramStateLock)
++        {
++            return new VramBudgetSnapshot(
++                IsConstrainedVramProfile(settings),
++                _isVramUnloaded,
++                _lastUnloadUtc,
++                _lastInferenceUtc,
++                _lastUnloadBackend,
++                _lastWorkloadLabel);
++        }
++    }
++
++    public static bool IsConstrainedVramProfile(AppSettings settings)
++    {
++        ArgumentNullException.ThrowIfNull(settings);
++        return settings.UnloadModelBeforeHeavy3DStep;
++    }
++
++    public static VramWorkloadKind ClassifyHeavyWorkload(NodeType station, string? actionOrCode = null)
++    {
++        var token = (actionOrCode ?? string.Empty).Trim().ToLowerInvariant();
++        if (station == NodeType.LocalAI)
++        {
++            return VramWorkloadKind.Standard;
++        }
++
++        if (token is "ping" or "inspect_scene" or "search_morphs" or "get_active_morphs"
++            or "search_library" or "detect_generation" or "list_checkpoints" or "list_scene_checkpoints")
++        {
++            return VramWorkloadKind.Standard;
++        }
++
++        if (station == NodeType.Unreal)
++        {
++            if (string.IsNullOrWhiteSpace(token)
++                || token.Contains("import_fbx", StringComparison.Ordinal)
++                || token.Contains("import_animation", StringComparison.Ordinal)
++                || token.Contains("export_fbx", StringComparison.Ordinal)
++                || token.Contains("apply_materials_spec", StringComparison.Ordinal)
++                || token.Contains("capture_qa_views", StringComparison.Ordinal)
++                || token.Contains("validate_ue5_asset", StringComparison.Ordinal)
++                || token.Contains("save_checkpoint", StringComparison.Ordinal)
++                || token.Contains("restore_checkpoint", StringComparison.Ordinal)
++                || token.Contains("exec", StringComparison.Ordinal)
++                || token.Contains("unreal.", StringComparison.Ordinal))
++            {
++                return VramWorkloadKind.Ue5SceneStep;
++            }
++
++            return VramWorkloadKind.Standard;
++        }
++
++        if (station == NodeType.DAZ)
++        {
++            if (token.Contains("iray", StringComparison.Ordinal)
++                || token.Contains("dzrendermgr", StringComparison.Ordinal)
++                || token.Contains("render", StringComparison.Ordinal)
++                || token.Contains("export_fbx", StringComparison.Ordinal)
++                || token.Contains("preflight_export", StringComparison.Ordinal)
++                || token.Contains("apply_materials_spec", StringComparison.Ordinal)
++                || token.Contains("capture_qa_views", StringComparison.Ordinal)
++                || token.Contains("save_checkpoint", StringComparison.Ordinal)
++                || token.Contains("restore_checkpoint", StringComparison.Ordinal))
++            {
++                return VramWorkloadKind.DazIrayRender;
++            }
++
++            return string.IsNullOrWhiteSpace(token) || token == "exec"
++                ? VramWorkloadKind.Heavy3DStep
++                : VramWorkloadKind.Standard;
++        }
++
++        if (station is NodeType.Blender or NodeType.Max3ds or NodeType.Unity or NodeType.ModKit)
++        {
++            if (token.Contains("export", StringComparison.Ordinal)
++                || token.Contains("render", StringComparison.Ordinal)
++                || token.Contains("capture_qa_views", StringComparison.Ordinal)
++                || token.Contains("bake", StringComparison.Ordinal)
++                || token.Contains("generate_lods", StringComparison.Ordinal)
++                || token.Contains("generate_collision", StringComparison.Ordinal)
++                || token.Contains("apply_materials", StringComparison.Ordinal)
++                || token.Contains("pose_to_pose", StringComparison.Ordinal)
++                || token.Contains("fit_pose", StringComparison.Ordinal)
++                || token.Contains("optimize_mesh", StringComparison.Ordinal)
++                || token == "exec")
++            {
++                return VramWorkloadKind.BlenderBakeOrRender;
++            }
++        }
++
++        return VramWorkloadKind.Standard;
++    }
++
++    public static bool IsHeavyUe5OrDazIrayStep(NodeType station, string? actionOrCode = null)
++    {
++        var kind = ClassifyHeavyWorkload(station, actionOrCode);
++        return kind is VramWorkloadKind.Ue5SceneStep or VramWorkloadKind.DazIrayRender;
++    }
++
++    public static bool RequiresPreStepVramUnload(
++        AppSettings settings,
++        NodeType station,
++        string? actionOrCode = null,
++        VramWorkloadKind? workloadOverride = null)
++    {
++        ArgumentNullException.ThrowIfNull(settings);
++        var kind = workloadOverride ?? ClassifyHeavyWorkload(station, actionOrCode);
++
++        return kind switch
++        {
++            VramWorkloadKind.Standard => false,
++            VramWorkloadKind.StableDiffusionGeneration => settings.UnloadAiBeforeSdGeneration,
++            _ => settings.UnloadModelBeforeHeavy3DStep
++        };
++    }
++
+     public async Task UnloadVramModelAsync(AppSettings settings, Action<string> log, CancellationToken ct, bool force = false)
+     {
+-        if (!force && !settings.UnloadModelBeforeHeavy3DStep)
++        _ = await UnloadVramWithReportAsync(
++            settings,
++            VramWorkloadKind.Heavy3DStep,
++            log,
++            ct,
++            force,
++            stepDetail: null).ConfigureAwait(false);
++    }
++
++    public Task<VramUnloadResult> PrepareVramForHeavyStepAsync(
++        AppSettings settings,
++        NodeType station,
++        string? actionOrCode = null,
++        Action<string>? log = null,
++        CancellationToken ct = default,
++        bool force = false)
++    {
++        ArgumentNullException.ThrowIfNull(settings);
++        var workload = ClassifyHeavyWorkload(station, actionOrCode);
++        if (!force && !RequiresPreStepVramUnload(settings, station, actionOrCode, workload))
+         {
+-            return;
++            var reason = settings.UnloadModelBeforeHeavy3DStep
++                ? $"[VRAM] Шаг {station} ({actionOrCode ?? "standard"}) не требует принудительной выгрузки LLM/VLM."
++                : "[VRAM] Выгрузка LLM/VLM перед 3D-шагом отключена в настройках.";
++            log?.Invoke(reason);
++            return Task.FromResult(new VramUnloadResult(
++                Ok: true,
++                Executed: false,
++                VerifiedEmpty: false,
++                BackendUsed: "Skipped",
++                Message: reason,
++                UnloadedModels: [],
++                TimestampUtc: DateTimeOffset.UtcNow));
++        }
++
++        var detail = string.IsNullOrWhiteSpace(actionOrCode)
++            ? station.ToString()
++            : $"{station}:{actionOrCode.Trim()}";
++        return UnloadVramWithReportAsync(settings, workload, log, ct, force, detail);
++    }
++
++    public async Task<VramUnloadResult> UnloadVramWithReportAsync(
++        AppSettings settings,
++        VramWorkloadKind workload = VramWorkloadKind.Heavy3DStep,
++        Action<string>? log = null,
++        CancellationToken ct = default,
++        bool force = false,
++        string? stepDetail = null)
++    {
++        ArgumentNullException.ThrowIfNull(settings);
++        var sink = log ?? (_ => { });
++
++        var enabledForWorkload = workload == VramWorkloadKind.StableDiffusionGeneration
++            ? settings.UnloadAiBeforeSdGeneration
++            : settings.UnloadModelBeforeHeavy3DStep;
++
++        if (!force && !enabledForWorkload)
++        {
++            return new VramUnloadResult(
++                Ok: true,
++                Executed: false,
++                VerifiedEmpty: false,
++                BackendUsed: "Disabled",
++                Message: "Автовыгрузка VRAM отключена в настройках.",
++                UnloadedModels: [],
++                TimestampUtc: DateTimeOffset.UtcNow);
+         }
+ 
++        await _vramGate.WaitAsync(ct).ConfigureAwait(false);
+         try
+         {
+-            // 1. Пользовательский endpoint выгрузки, если задан (например Agent Orchestrator /v1/unload)
+-            if (!string.IsNullOrWhiteSpace(settings.CustomUnloadEndpointUrl))
++            var now = DateTimeOffset.UtcNow;
++            lock (_vramStateLock)
+             {
+-                using var customReq = new HttpRequestMessage(HttpMethod.Post, settings.CustomUnloadEndpointUrl.Trim());
+-                AttachAuthHeader(customReq, settings.LocalAiApiKey);
+-                using var customCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+-                customCts.CancelAfter(TimeSpan.FromSeconds(15));
+-                using var customRes = await _httpClient.SendAsync(customReq, customCts.Token).ConfigureAwait(false);
+-                log($"[VRAM] Запрос выгрузки ({settings.CustomUnloadEndpointUrl}): HTTP {(int)customRes.StatusCode}");
+-                return;
++                var inferenceHappenedAfterUnload = _lastInferenceUtc.HasValue
++                    && (!_lastUnloadUtc.HasValue || _lastInferenceUtc.Value > _lastUnloadUtc.Value);
++
++                if (!force
++                    && _isVramUnloaded
++                    && !inferenceHappenedAfterUnload
++                    && _lastUnloadUtc.HasValue
++                    && (now - _lastUnloadUtc.Value) < UnloadDeduplicationWindow)
++                {
++                    var cachedMsg = $"[VRAM] Видеопамять уже освобождена ({_lastUnloadBackend}, шаг: {stepDetail ?? workload.ToString()}).";
++                    sink(cachedMsg);
++                    return new VramUnloadResult(
++                        Ok: true,
++                        Executed: false,
++                        VerifiedEmpty: true,
++                        BackendUsed: _lastUnloadBackend,
++                        Message: cachedMsg,
++                        UnloadedModels: [],
++                        TimestampUtc: now);
++                }
++            }
++
++            if (!string.IsNullOrWhiteSpace(stepDetail))
++            {
++                sink($"[VRAM] Профиль 8-12 ГБ VRAM: гарантированная выгрузка LLM/VLM перед тяжёлым шагом ({stepDetail})...");
+             }
+ 
+-            var uri = new Uri(NormalizeBaseUrl(settings.LocalAiBaseUrl));
+-            var rootUrl = $"{uri.Scheme}://{uri.Authority}";
++            var result = await ExecuteVramUnloadPipelineAsync(settings, workload, sink, ct).ConfigureAwait(false);
++
++            lock (_vramStateLock)
++            {
++                _lastUnloadUtc = result.TimestampUtc;
++                _lastUnloadBackend = result.BackendUsed;
++                _lastWorkloadLabel = string.IsNullOrWhiteSpace(stepDetail) ? workload.ToString() : stepDetail;
++                if (result.Ok)
++                {
++                    _isVramUnloaded = true;
++                }
++            }
++
++            VramUnloadCompleted?.Invoke(result);
++            return result;
++        }
++        finally
++        {
++            _vramGate.Release();
++        }
++    }
++
++    private async Task<VramUnloadResult> ExecuteVramUnloadPipelineAsync(
++        AppSettings settings,
++        VramWorkloadKind workload,
++        Action<string> log,
++        CancellationToken ct)
++    {
++        var unloadedModels = new List<string>();
++        var now = DateTimeOffset.UtcNow;
++
++        try
++        {
++            // 1. Пользовательский endpoint выгрузки (например Agent Orchestrator /v1/unload) с повтором при сбое
++            if (!string.IsNullOrWhiteSpace(settings.CustomUnloadEndpointUrl))
++            {
++                var customUrl = settings.CustomUnloadEndpointUrl.Trim();
++                Exception? lastEx = null;
++                for (var attempt = 1; attempt <= 2; attempt++)
++                {
++                    ct.ThrowIfCancellationRequested();
++                    try
++                    {
++                        using var customReq = new HttpRequestMessage(HttpMethod.Post, customUrl);
++                        AttachAuthHeader(customReq, settings.LocalAiApiKey);
++                        using var customCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
++                        customCts.CancelAfter(TimeSpan.FromSeconds(15));
++                        using var customRes = await _httpClient.SendAsync(customReq, customCts.Token).ConfigureAwait(false);
++                        var customBody = await customRes.Content.ReadAsStringAsync(customCts.Token).ConfigureAwait(false);
++
++                        if (customRes.IsSuccessStatusCode)
++                        {
++                            CollectCustomUnloadedModels(customBody, unloadedModels);
++                            var msg = $"[VRAM] Запрос выгрузки ({customUrl}): HTTP {(int)customRes.StatusCode}";
++                            log(msg);
++                            return new VramUnloadResult(true, true, true, "CustomEndpoint", msg, unloadedModels, DateTimeOffset.UtcNow);
++                        }
++
++                        var errMsg = $"[VRAM] Endpoint выгрузки {customUrl} вернул HTTP {(int)customRes.StatusCode}";
++                        if (attempt == 1)
++                        {
++                            await Task.Delay(150, ct).ConfigureAwait(false);
++                            continue;
++                        }
++
++                        log(errMsg);
++                        return new VramUnloadResult(false, true, false, "CustomEndpoint", errMsg, unloadedModels, DateTimeOffset.UtcNow);
++                    }
++                    catch (OperationCanceledException) when (ct.IsCancellationRequested)
++                    {
++                        throw;
++                    }
++                    catch (Exception ex)
++                    {
++                        lastEx = ex;
++                        if (attempt == 1)
++                        {
++                            await Task.Delay(150, ct).ConfigureAwait(false);
++                        }
++                    }
++                }
++
++                var failMsg = $"[VRAM] Ошибка выгрузки через {customUrl}: {lastEx?.Message}";
++                log(failMsg);
++                return new VramUnloadResult(false, true, false, "CustomEndpoint", failMsg, unloadedModels, DateTimeOffset.UtcNow);
++            }
+ 
+-            // 2. Попытка выгрузки для Ollama (POST /api/generate с keep_alive = 0)
+-            foreach (var modelName in new[] { settings.TextModelName, settings.VlmModelName }.Distinct())
++            if (Uri.TryCreate(NormalizeBaseUrl(settings.LocalAiBaseUrl), UriKind.Absolute, out var uri))
+             {
+-                if (string.IsNullOrWhiteSpace(modelName)) continue;
+-                try
++                if (uri.Host.EndsWith(".openai.com", StringComparison.OrdinalIgnoreCase)
++                    || uri.Host.Equals("api.anthropic.com", StringComparison.OrdinalIgnoreCase))
++                {
++                    const string cloudMsg = "[VRAM] Облачный API не занимает локальную VRAM — выгрузка не требуется.";
++                    log(cloudMsg);
++                    return new VramUnloadResult(true, false, true, "CloudAPI", cloudMsg, [], DateTimeOffset.UtcNow);
++                }
++
++                var rootUrl = $"{uri.Scheme}://{uri.Authority}";
++
++                // 2. Попытка проверки /api/ps и выгрузки для Ollama (POST /api/generate с keep_alive = 0)
++                var (ollamaReachable, runningOllamaModels) = await ProbeOllamaRunningModelsAsync(rootUrl, ct).ConfigureAwait(false);
++                var ollamaTargets = runningOllamaModels
++                    .Concat([settings.TextModelName, settings.VlmModelName])
++                    .Where(m => !string.IsNullOrWhiteSpace(m))
++                    .Distinct(StringComparer.OrdinalIgnoreCase)
++                    .ToList();
++
++                var anyOllamaSuccess = false;
++                foreach (var modelName in ollamaTargets)
++                {
++                    try
++                    {
++                        var ollamaBody = JsonSerializer.Serialize(new { model = modelName, keep_alive = 0 });
++                        using var ollamaReq = new HttpRequestMessage(HttpMethod.Post, $"{rootUrl}/api/generate")
++                        {
++                            Content = new StringContent(ollamaBody, Encoding.UTF8, "application/json")
++                        };
++                        using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
++                        cts.CancelAfter(TimeSpan.FromSeconds(5));
++                        using var ollamaRes = await _httpClient.SendAsync(ollamaReq, cts.Token).ConfigureAwait(false);
++                        if (ollamaRes.IsSuccessStatusCode)
++                        {
++                            anyOllamaSuccess = true;
++                            if (!unloadedModels.Contains(modelName, StringComparer.OrdinalIgnoreCase))
++                            {
++                                unloadedModels.Add(modelName);
++                            }
++                            log($"[VRAM] Модель {modelName} выгружена через Ollama API (keep_alive=0).");
++                        }
++                    }
++                    catch (OperationCanceledException) when (ct.IsCancellationRequested)
++                    {
++                        throw;
++                    }
++                    catch
++                    {
++                        // Не Ollama или сервер недоступен — переходим к следующему кандидату / LM Studio CLI
++                    }
++                }
++
++                if (ollamaReachable || anyOllamaSuccess)
+                 {
+-                    var ollamaBody = JsonSerializer.Serialize(new { model = modelName, keep_alive = 0 });
+-                    using var ollamaReq = new HttpRequestMessage(HttpMethod.Post, $"{rootUrl}/api/generate")
++                    await Task.Delay(120, ct).ConfigureAwait(false);
++                    var (postReachable, remainingOllama) = await ProbeOllamaRunningModelsAsync(rootUrl, ct).ConfigureAwait(false);
++                    if (postReachable && remainingOllama.Count == 0)
+                     {
+-                        Content = new StringContent(ollamaBody, Encoding.UTF8, "application/json")
+-                    };
+-                    using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+-                    cts.CancelAfter(TimeSpan.FromSeconds(5));
+-                    using var ollamaRes = await _httpClient.SendAsync(ollamaReq, cts.Token).ConfigureAwait(false);
+-                    if (ollamaRes.IsSuccessStatusCode)
++                        var msg = $"[VRAM] Ollama VRAM подтверждено пуста ({unloadedModels.Count} выгружено перед {workload}).";
++                        log(msg);
++                        return new VramUnloadResult(true, true, true, "Ollama", msg, unloadedModels, DateTimeOffset.UtcNow);
++                    }
++
++                    if (anyOllamaSuccess)
+                     {
+-                        log($"[VRAM] Модель {modelName} выгружена через Ollama API (keep_alive=0).");
++                        var msg = $"[VRAM] Команда keep_alive=0 для Ollama выполнена (осталось активных: {remainingOllama.Count}).";
++                        log(msg);
++                        return new VramUnloadResult(remainingOllama.Count == 0, true, remainingOllama.Count == 0, "Ollama", msg, unloadedModels, DateTimeOffset.UtcNow);
+                     }
+                 }
+-                catch
++
++                // 2b. Проверяем LM Studio REST API (/api/v0/models), чтобы знать, какие модели реально загружены
++                var lmStudioLoaded = await ProbeLmStudioLoadedModelsAsync(rootUrl, settings.LocalAiApiKey, ct).ConfigureAwait(false);
++                foreach (var loadedModel in lmStudioLoaded)
+                 {
+-                    // Не Ollama или модель не загружена — переходим к LM Studio CLI fallback
++                    if (!unloadedModels.Contains(loadedModel, StringComparer.OrdinalIgnoreCase))
++                    {
++                        unloadedModels.Add(loadedModel);
++                    }
+                 }
+             }
+ 
+-            // 3. Best-effort выгрузка для LM Studio CLI (`lms unload --all`)
++            // 3. Best-effort гарантированная выгрузка для LM Studio CLI (`lms unload --all`)
+             var cmdExe = Path.Combine(Environment.SystemDirectory, "cmd.exe");
+-            using var lmsCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+-            lmsCts.CancelAfter(TimeSpan.FromSeconds(10));
++            ProcessExecutionResult? lmsResult = null;
++            for (var attempt = 1; attempt <= 2; attempt++)
++            {
++                ct.ThrowIfCancellationRequested();
++                using var lmsCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
++                lmsCts.CancelAfter(TimeSpan.FromSeconds(10));
++
++                lmsResult = await _processRunner.RunAsync(
++                    cmdExe,
++                    ["/c", "lms", "unload", "--all"],
++                    Environment.CurrentDirectory,
++                    null,
++                    line => log($"[VRAM/lms] {line}"),
++                    null,
++                    lmsCts.Token).ConfigureAwait(false);
++
++                if (lmsResult.IsSuccess)
++                {
++                    break;
++                }
+ 
+-            var lmsResult = await _processRunner.RunAsync(
+-                cmdExe,
+-                ["/c", "lms", "unload", "--all"],
+-                Environment.CurrentDirectory,
+-                null,
+-                line => log($"[VRAM/lms] {line}"),
+-                null,
+-                lmsCts.Token).ConfigureAwait(false);
++                var combinedErr = $"{lmsResult.StandardError} {lmsResult.StandardOutput}";
++                if (attempt == 1
++                    && !combinedErr.Contains("not recognized", StringComparison.OrdinalIgnoreCase)
++                    && !combinedErr.Contains("не является внутренней", StringComparison.OrdinalIgnoreCase))
++                {
++                    await Task.Delay(200, ct).ConfigureAwait(false);
++                    continue;
++                }
+ 
+-            if (lmsResult.IsSuccess)
+-            {
+-                log("[VRAM] Модели LM Studio успешно выгружены из видеопамяти (lms unload --all).");
++                break;
+             }
+-            else
++
++            if (lmsResult is not null && lmsResult.IsSuccess)
+             {
+-                log("[VRAM] Предупреждение: автоматическая выгрузка не подтверждена (lms CLI недоступен или модели уже выгружены).");
++                const string okMsg = "[VRAM] Модели LM Studio успешно выгружены из видеопамяти (lms unload --all).";
++                log(okMsg);
++                return new VramUnloadResult(true, true, true, "LmStudioCli", okMsg, unloadedModels, DateTimeOffset.UtcNow);
+             }
++
++            const string warnMsg = "[VRAM] Предупреждение: автоматическая выгрузка не подтверждена (lms CLI недоступен или модели уже выгружены).";
++            log(warnMsg);
++            return new VramUnloadResult(false, true, false, "LmStudioCli", warnMsg, unloadedModels, DateTimeOffset.UtcNow);
++        }
++        catch (OperationCanceledException) when (ct.IsCancellationRequested)
++        {
++            throw;
+         }
+         catch (Exception ex)
+         {
+-            log($"[VRAM] Предупреждение при освобождении видеопамяти: {ex.Message}");
++            var msg = $"[VRAM] Предупреждение при освобождении видеопамяти: {ex.Message}";
++            log(msg);
++            return new VramUnloadResult(false, true, false, "Error", msg, unloadedModels, now);
++        }
++    }
++
++    private async Task<(bool Reachable, List<string> RunningModels)> ProbeOllamaRunningModelsAsync(string rootUrl, CancellationToken ct)
++    {
++        var running = new List<string>();
++        try
++        {
++            using var req = new HttpRequestMessage(HttpMethod.Get, $"{rootUrl}/api/ps");
++            using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
++            cts.CancelAfter(TimeSpan.FromSeconds(2));
++            using var res = await _httpClient.SendAsync(req, cts.Token).ConfigureAwait(false);
++            if (!res.IsSuccessStatusCode)
++            {
++                return (false, running);
++            }
++
++            var body = await res.Content.ReadAsStringAsync(cts.Token).ConfigureAwait(false);
++            using var doc = JsonDocument.Parse(body);
++            if (!doc.RootElement.TryGetProperty("models", out var modelsProp) || modelsProp.ValueKind != JsonValueKind.Array)
++            {
++                return (false, running);
++            }
++
++            foreach (var item in modelsProp.EnumerateArray())
++            {
++                string? name = null;
++                if (item.TryGetProperty("name", out var nProp) && nProp.ValueKind == JsonValueKind.String)
++                {
++                    name = nProp.GetString();
++                }
++                else if (item.TryGetProperty("model", out var mProp) && mProp.ValueKind == JsonValueKind.String)
++                {
++                    name = mProp.GetString();
++                }
++
++                if (!string.IsNullOrWhiteSpace(name))
++                {
++                    running.Add(name);
++                }
++            }
++
++            return (true, running);
++        }
++        catch
++        {
++            return (false, running);
++        }
++    }
++
++    private async Task<List<string>> ProbeLmStudioLoadedModelsAsync(string rootUrl, string apiKey, CancellationToken ct)
++    {
++        var loaded = new List<string>();
++        try
++        {
++            using var req = new HttpRequestMessage(HttpMethod.Get, $"{rootUrl}/api/v0/models");
++            AttachAuthHeader(req, apiKey);
++            using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
++            cts.CancelAfter(TimeSpan.FromSeconds(2));
++            using var res = await _httpClient.SendAsync(req, cts.Token).ConfigureAwait(false);
++            if (!res.IsSuccessStatusCode)
++            {
++                return loaded;
++            }
++
++            var body = await res.Content.ReadAsStringAsync(cts.Token).ConfigureAwait(false);
++            using var doc = JsonDocument.Parse(body);
++            if (doc.RootElement.TryGetProperty("data", out var dataProp) && dataProp.ValueKind == JsonValueKind.Array)
++            {
++                foreach (var item in dataProp.EnumerateArray())
++                {
++                    var state = item.TryGetProperty("state", out var stProp) && stProp.ValueKind == JsonValueKind.String
++                        ? stProp.GetString()
++                        : null;
++                    if (!string.Equals(state, "loaded", StringComparison.OrdinalIgnoreCase))
++                    {
++                        continue;
++                    }
++
++                    var id = item.TryGetProperty("id", out var idProp) && idProp.ValueKind == JsonValueKind.String
++                        ? idProp.GetString()
++                        : null;
++                    if (!string.IsNullOrWhiteSpace(id))
++                    {
++                        loaded.Add(id);
++                    }
++                }
++            }
++        }
++        catch
++        {
++            // LM Studio v0 REST endpoint опционален
++        }
++
++        return loaded;
++    }
++
++    private static void CollectCustomUnloadedModels(string jsonBody, List<string> target)
++    {
++        if (string.IsNullOrWhiteSpace(jsonBody))
++        {
++            return;
++        }
++
++        try
++        {
++            using var doc = JsonDocument.Parse(jsonBody);
++            if (doc.RootElement.ValueKind != JsonValueKind.Object)
++            {
++                return;
++            }
++
++            foreach (var key in new[] { "unloaded", "models", "unloadedModels" })
++            {
++                if (doc.RootElement.TryGetProperty(key, out var arr) && arr.ValueKind == JsonValueKind.Array)
++                {
++                    foreach (var item in arr.EnumerateArray())
++                    {
++                        var val = item.ValueKind == JsonValueKind.String ? item.GetString() : null;
++                        if (!string.IsNullOrWhiteSpace(val) && !target.Contains(val, StringComparer.OrdinalIgnoreCase))
++                        {
++                            target.Add(val);
++                        }
++                    }
++                }
++            }
++        }
++        catch
++        {
++            // Игнорируем не-JSON тело ответа
+         }
+     }
+ 
+@@ -581,6 +1138,7 @@ public sealed partial class LocalAiService : IDisposable
+     public void Dispose()
+     {
+         _httpClient.Dispose();
++        _vramGate.Dispose();
+     }
+ 
+     [GeneratedRegex(@"<think>[\s\S]*?</think>", RegexOptions.IgnoreCase)]

@@ -82,6 +82,7 @@ public sealed partial class AiCopilotViewModel : ObservableObject
         _contextLoader = new ContextLoaderService();
         _windowCapture = new WindowCaptureService();
         _liveBridge = new LiveBridgeService(processRunner);
+        _liveBridge.AttachVramBudgetDispatcher(_localAiService);
         _texturePipeline = new TexturePipelineService();
         _generativeTexture = generativeTextureService ?? new GenerativeTextureService();
         _boneMappingService = new BoneMappingService();
@@ -2487,15 +2488,7 @@ public sealed partial class AiCopilotViewModel : ObservableObject
 
         if (toolLower == "prepare_modkit_package")
         {
-            Dictionary<string, object?> rawDict;
-            try
-            {
-                rawDict = JsonSerializer.Deserialize<Dictionary<string, object?>>(req.RawJson) ?? [];
-            }
-            catch
-            {
-                rawDict = [];
-            }
+            var rawDict = ParseJsonObjectSafe(req.RawJson);
 
             _appendMainLog($"[ModKit Agent {step}/{maxSteps}] Сборка и QA-валидация пакета inZOI ModKit (prepare_modkit_package)...");
             var ctx = BuildEffectiveJobContext(settings);
@@ -2510,7 +2503,16 @@ public sealed partial class AiCopilotViewModel : ObservableObject
                 FailOnErrors: TryReadJsonBool(rawDict, "failOnErrors") ?? false,
                 KnownHasUv1: TryReadJsonBool(rawDict, "knownHasUv1"),
                 KnownWeightsNormalized: TryReadJsonBool(rawDict, "knownWeightsNormalized"),
-                KnownMaxBoneInfluences: TryReadJsonInt(rawDict, "knownMaxBoneInfluences"));
+                KnownMaxBoneInfluences: TryReadJsonInt(rawDict, "knownMaxBoneInfluences"),
+                KnownHeightCm: TryReadJsonDouble(rawDict, "knownHeightCm") ?? TryReadJsonDouble(rawDict, "heightCm"),
+                KnownUpperArmDownDeg: TryReadJsonDouble(rawDict, "knownUpperArmDownDeg") ?? TryReadJsonDouble(rawDict, "upperArmDownDeg"),
+                KnownElbowForwardBendDeg: TryReadJsonDouble(rawDict, "knownElbowForwardBendDeg") ?? TryReadJsonDouble(rawDict, "elbowForwardBendDeg"),
+                KnownThighOutwardSplayDeg: TryReadJsonDouble(rawDict, "knownThighOutwardSplayDeg") ?? TryReadJsonDouble(rawDict, "thighOutwardSplayDeg"),
+                KnownHeelOffsetCm: TryReadJsonDouble(rawDict, "knownHeelOffsetCm") ?? TryReadJsonDouble(rawDict, "heelOffsetCm"),
+                KnownMinZCm: TryReadJsonDouble(rawDict, "knownMinZCm") ?? TryReadJsonDouble(rawDict, "minZCm"),
+                GenerateModDescriptor: TryReadJsonBool(rawDict, "generateModDescriptor") ?? true,
+                ModVersion: TryReadJsonString(rawDict, "modVersion") ?? TryReadJsonString(rawDict, "version") ?? "1.0.0",
+                RequireZoiHeightAndPoseCheck: TryReadJsonBool(rawDict, "requireZoiHeightAndPoseCheck") ?? false);
 
             var mkRes = await _modKitAdapter.PrepareModKitPackageAsync(
                 ctx,
@@ -2518,6 +2520,9 @@ public sealed partial class AiCopilotViewModel : ObservableObject
                 liveBridgeService: _liveBridge,
                 ct: CancellationToken.None);
 
+            var descriptorLine = string.IsNullOrWhiteSpace(mkRes.ModDescriptorPath)
+                ? string.Empty
+                : $"\nDescriptor: {mkRes.ModDescriptorPath}";
             var reportNote = string.IsNullOrWhiteSpace(mkRes.ReportJson)
                 ? string.Empty
                 : $"\nQA-отчёт ({mkRes.ReportPath}):\n{TruncateForContext(mkRes.ReportJson, 3500)}";
@@ -2526,13 +2531,439 @@ public sealed partial class AiCopilotViewModel : ObservableObject
             {
                 RecordCreativeToolSuccess(CopilotContext.ModKit, "prepare_modkit_package", mkRes.Summary);
                 AddSystemNote($"[ModKit Agent {step}/{maxSteps}] {mkRes.Summary} (QA: {mkRes.ReportPath})", CopilotContext.ModKit);
-                return ($"[РЕЗУЛЬТАТ prepare_modkit_package OK]: {mkRes.Summary}\nПакет: {mkRes.PackageDir}\nFBX: {mkRes.StagedFbxPath}{reportNote}", false);
+                return ($"[РЕЗУЛЬТАТ prepare_modkit_package OK]: {mkRes.Summary}\nПакет: {mkRes.PackageDir}\nFBX: {mkRes.StagedFbxPath}{descriptorLine}{reportNote}", false);
             }
 
             LastCopilotError = $"[ModKit Agent/prepare_modkit_package] {mkRes.Error}";
             _reportCliError(LastCopilotError);
             AddSystemNote($"[ModKit Agent {step}/{maxSteps}] Ошибка подготовки ModKit: {mkRes.Error}", CopilotContext.ModKit);
             return ($"[ОШИБКА prepare_modkit_package]: {mkRes.Error}{reportNote}", false);
+        }
+
+        if (toolLower is "unpack_modkit_package" or "unpack_modkit")
+        {
+            var rawDict = ParseJsonObjectSafe(req.RawJson);
+            var packageDirOverride = TryReadJsonString(rawDict, "packageDir")
+                ?? TryReadJsonString(rawDict, "sourcePackageDir")
+                ?? TryReadJsonString(rawDict, "path");
+            var convertToOpenGl = TryReadJsonBool(rawDict, "convertTexturesToOpenGl")
+                ?? TryReadJsonBool(rawDict, "convertTextures")
+                ?? true;
+            var runBlenderPass = TryReadJsonBool(rawDict, "runBlenderHeadlessPass") ?? false;
+
+            _appendMainLog($"[ModKit Agent {step}/{maxSteps}] Обратный разбор пакета inZOI ModKit ({toolLower})...");
+            var ctx = BuildEffectiveJobContext(settings);
+            var unpackRes = await _modKitAdapter.UnpackModKitAssetAsync(
+                ctx,
+                sourcePackageDirOverride: packageDirOverride,
+                convertTexturesToOpenGl: convertToOpenGl,
+                runBlenderHeadlessPass: runBlenderPass,
+                liveBridgeService: _liveBridge,
+                ct: CancellationToken.None);
+
+            if (unpackRes.Ok)
+            {
+                if (_getActiveManifest() is { } activeManifest && ReferenceEquals(activeManifest, ctx.Manifest))
+                {
+                    PersistManifestSafe(activeManifest);
+                }
+                RecordCreativeToolSuccess(CopilotContext.ModKit, "unpack_modkit_package", unpackRes.Summary);
+                AddSystemNote($"[ModKit Agent {step}/{maxSteps}] {unpackRes.Summary}", CopilotContext.ModKit);
+                return ($"[РЕЗУЛЬТАТ unpack_modkit_package OK]: {unpackRes.Summary}\nWorkingFBX: {unpackRes.WorkingFbxPath}\nTextures: {unpackRes.UnpackedTexturesDir}\nMaterialsSpec: {unpackRes.MaterialsSpecPath}\nConverted: {unpackRes.ConvertedTextures.Count}", false);
+            }
+
+            LastCopilotError = $"[ModKit Agent/{toolLower}] {unpackRes.Error}";
+            _reportCliError(LastCopilotError);
+            AddSystemNote($"[ModKit Agent {step}/{maxSteps}] Ошибка unpack ModKit: {unpackRes.Error}", CopilotContext.ModKit);
+            return ($"[ОШИБКА {toolLower}]: {unpackRes.Error}", false);
+        }
+
+        // --- Cross-Station Materials Spec Tools (Phase 2) ---
+        if (toolLower == "extract_materials_spec")
+        {
+            var rawDict = ParseJsonObjectSafe(req.RawJson);
+            var effectiveStation = ResolveEffectiveStation(rawDict, station);
+            var targetNode = MapContextToNodeType(effectiveStation);
+            if (targetNode is null)
+            {
+                return ($"[ОШИБКА {toolLower}]: Укажите конкретную станцию (DAZ, Blender, Max3ds, ModKit, Unreal, Unity).", false);
+            }
+
+            var ctx = BuildEffectiveJobContext(settings);
+            var outputSpecPath = TryReadJsonString(rawDict, "outputSpecPath")
+                ?? TryReadJsonString(rawDict, "specPath")
+                ?? TryReadJsonString(rawDict, "path")
+                ?? Path.Combine(ctx.JobDirectory, $"materials_spec_{targetNode.Value}.json");
+            var target = TryReadJsonString(rawDict, "target");
+            var slotPattern = TryReadJsonString(rawDict, "slotPattern");
+            var fallbackToBlender = TryReadJsonBool(rawDict, "fallbackToBlender") ?? true;
+
+            var effectiveLabel = GetShortStationName(effectiveStation);
+            _appendMainLog($"[{effectiveLabel} Agent {step}/{maxSteps}] Извлечение materials_spec.json...");
+            var res = await _liveBridge.ExtractStationMaterialsSpecAsync(
+                targetNode.Value,
+                settings,
+                outputSpecPath,
+                target,
+                slotPattern,
+                CancellationToken.None,
+                headlessContext: BuildBlenderHeadlessContext(settings),
+                fallbackToBlenderIfUnavailable: fallbackToBlender);
+
+            if (res.Ok)
+            {
+                if (File.Exists(outputSpecPath))
+                {
+                    ctx.Manifest.MaterialSpecsPath = outputSpecPath;
+                    if (_getActiveManifest() is { } activeManifest && ReferenceEquals(activeManifest, ctx.Manifest))
+                    {
+                        PersistManifestSafe(activeManifest);
+                    }
+                }
+                RecordCreativeToolSuccess(effectiveStation, "extract_materials_spec", res.Output);
+                AddSystemNote($"[{effectiveLabel} Agent {step}/{maxSteps}] {res.Output}", effectiveStation);
+                var dataNote = string.IsNullOrWhiteSpace(res.DataJson) ? string.Empty : $"\nSpec:\n{TruncateForContext(res.DataJson, 3500)}";
+                return ($"[РЕЗУЛЬТАТ extract_materials_spec OK]: {res.Output}\nФайл: {outputSpecPath}{dataNote}", false);
+            }
+
+            LastCopilotError = $"[{effectiveLabel} Agent/extract_materials_spec] {res.Error}";
+            _reportCliError(LastCopilotError);
+            return ($"[ОШИБКА extract_materials_spec]: {res.Error}", false);
+        }
+
+        if (toolLower == "apply_materials_spec")
+        {
+            var rawDict = ParseJsonObjectSafe(req.RawJson);
+            var effectiveStation = ResolveEffectiveStation(rawDict, station, "targetStation", "to", "station");
+            var targetNode = MapContextToNodeType(effectiveStation);
+            if (targetNode is null)
+            {
+                return ($"[ОШИБКА {toolLower}]: Укажите конкретную целевую станцию (DAZ, Blender, Max3ds, ModKit, Unreal, Unity).", false);
+            }
+
+            var specPath = TryReadJsonString(rawDict, "specPath")
+                ?? TryReadJsonString(rawDict, "path")
+                ?? _getActiveManifest()?.MaterialSpecsPath;
+            if (string.IsNullOrWhiteSpace(specPath))
+            {
+                return ($"[ОШИБКА {toolLower}]: Не указан путь specPath к materials_spec.json.", false);
+            }
+
+            var texturesDir = TryReadJsonString(rawDict, "texturesDir");
+            var materialsDir = TryReadJsonString(rawDict, "materialsDir");
+            var sourceNode = TryParseNodeTypeToken(TryReadJsonString(rawDict, "sourceStation") ?? TryReadJsonString(rawDict, "from"));
+            var workflowOverride = ParsePbrWorkflowToken(TryReadJsonString(rawDict, "workflow") ?? TryReadJsonString(rawDict, "targetWorkflow"));
+            var autoConvertMaps = TryReadJsonBool(rawDict, "autoConvertMaps") ?? true;
+            var fallbackToBlender = TryReadJsonBool(rawDict, "fallbackToBlender") ?? true;
+
+            var effectiveLabel = GetShortStationName(effectiveStation);
+            _appendMainLog($"[{effectiveLabel} Agent {step}/{maxSteps}] Применение materials_spec.json...");
+            var res = await _liveBridge.ApplyMaterialsSpecToStationAsync(
+                targetNode.Value,
+                settings,
+                specPath,
+                texturesDir,
+                materialsDir,
+                sourceNode,
+                workflowOverride,
+                autoConvertMaps,
+                CancellationToken.None,
+                headlessContext: BuildBlenderHeadlessContext(settings),
+                fallbackToBlenderIfUnavailable: fallbackToBlender);
+
+            if (res.Ok)
+            {
+                RecordCreativeToolSuccess(effectiveStation, "apply_materials_spec", res.Output);
+                AddSystemNote($"[{effectiveLabel} Agent {step}/{maxSteps}] {res.Output}", effectiveStation);
+                var dataNote = string.IsNullOrWhiteSpace(res.DataJson) ? string.Empty : $"\nData:\n{TruncateForContext(res.DataJson, 3000)}";
+                return ($"[РЕЗУЛЬТАТ apply_materials_spec OK]: {res.Output}{dataNote}", false);
+            }
+
+            LastCopilotError = $"[{effectiveLabel} Agent/apply_materials_spec] {res.Error}";
+            _reportCliError(LastCopilotError);
+            return ($"[ОШИБКА apply_materials_spec]: {res.Error}", false);
+        }
+
+        if (toolLower == "convert_materials_spec")
+        {
+            var rawDict = ParseJsonObjectSafe(req.RawJson);
+            var targetStation = ResolveEffectiveStation(rawDict, station, "targetStation", "to", "station");
+            var targetNode = MapContextToNodeType(targetStation);
+            if (targetNode is null)
+            {
+                return ($"[ОШИБКА {toolLower}]: Укажите целевую станцию (DAZ, Blender, Max3ds, ModKit, Unreal, Unity).", false);
+            }
+
+            var specPath = TryReadJsonString(rawDict, "specPath")
+                ?? TryReadJsonString(rawDict, "sourceSpecPath")
+                ?? TryReadJsonString(rawDict, "path")
+                ?? _getActiveManifest()?.MaterialSpecsPath;
+            if (string.IsNullOrWhiteSpace(specPath))
+            {
+                return ($"[ОШИБКА {toolLower}]: Не указан путь specPath к materials_spec.json.", false);
+            }
+
+            var outputDir = TryReadJsonString(rawDict, "outputDir");
+            var outputSpecPath = TryReadJsonString(rawDict, "outputSpecPath");
+            var sourceNode = TryParseNodeTypeToken(TryReadJsonString(rawDict, "sourceStation") ?? TryReadJsonString(rawDict, "from"));
+            var workflowOverride = ParsePbrWorkflowToken(TryReadJsonString(rawDict, "workflow") ?? TryReadJsonString(rawDict, "targetWorkflow"));
+
+            try
+            {
+                var conv = _liveBridge.ConvertMaterialsSpecForStation(
+                    specPath,
+                    targetNode.Value,
+                    outputDir,
+                    outputSpecPath,
+                    sourceNode,
+                    workflowOverride);
+                var note = $"Материалы конвертированы для {targetNode.Value}: {conv.MaterialCount} шт., NormalFlip={conv.NormalMapsConvertedCount}, ORM/MaskMap={conv.OrmMaskMapConvertedCount}, WorkflowConv={conv.WorkflowConvertedCount}.";
+                RecordCreativeToolSuccess(targetStation, "convert_materials_spec", note);
+                AddSystemNote($"[{GetShortStationName(targetStation)} Agent {step}/{maxSteps}] {note}", targetStation);
+                return ($"[РЕЗУЛЬТАТ convert_materials_spec OK]: {note}\nOutputSpec: {conv.OutputSpecPath}\nOutputDir: {conv.OutputDir}", false);
+            }
+            catch (Exception ex)
+            {
+                LastCopilotError = $"[{GetShortStationName(targetStation)} Agent/convert_materials_spec] {ex.Message}";
+                _reportCliError(LastCopilotError);
+                return ($"[ОШИБКА convert_materials_spec]: {ex.Message}", false);
+            }
+        }
+
+        if (toolLower is "transfer_materials" or "transfer_materials_between_stations")
+        {
+            var rawDict = ParseJsonObjectSafe(req.RawJson);
+            var sourceStation = ResolveEffectiveStation(rawDict, station, "from", "sourceStation");
+            var targetStation = ResolveEffectiveStation(rawDict, station, "to", "targetStation", "station");
+            var sourceNode = MapContextToNodeType(sourceStation);
+            var targetNode = MapContextToNodeType(targetStation);
+            if (sourceNode is null || targetNode is null)
+            {
+                return ($"[ОШИБКА {toolLower}]: Укажите исходную (from) и целевую (to) станции.", false);
+            }
+
+            var ctx = BuildEffectiveJobContext(settings);
+            var workDir = TryReadJsonString(rawDict, "workDir")
+                ?? TryReadJsonString(rawDict, "outputDir")
+                ?? Path.Combine(ctx.JobDirectory, $"Materials_{sourceNode.Value}_To_{targetNode.Value}");
+            var target = TryReadJsonString(rawDict, "target");
+            var workflowOverride = ParsePbrWorkflowToken(TryReadJsonString(rawDict, "workflow") ?? TryReadJsonString(rawDict, "targetWorkflow"));
+
+            _appendMainLog($"[Hub Agent {step}/{maxSteps}] Сквозной перенос материалов {sourceNode.Value} -> {targetNode.Value}...");
+            var res = await _liveBridge.TransferMaterialsBetweenStationsAsync(
+                sourceNode.Value,
+                targetNode.Value,
+                settings,
+                workDir,
+                target,
+                workflowOverride,
+                CancellationToken.None,
+                headlessContext: BuildBlenderHeadlessContext(settings));
+
+            if (res.Ok)
+            {
+                RecordCreativeToolSuccess(targetStation, "transfer_materials", res.Output);
+                AddSystemNote($"[{GetShortStationName(targetStation)} Agent {step}/{maxSteps}] {res.Output}", targetStation);
+                return ($"[РЕЗУЛЬТАТ transfer_materials OK ({sourceNode.Value} -> {targetNode.Value})]: {res.Output}", false);
+            }
+
+            LastCopilotError = $"[Hub Agent/{toolLower}] {res.Error}";
+            _reportCliError(LastCopilotError);
+            return ($"[ОШИБКА {toolLower}]: {res.Error}", false);
+        }
+
+        // --- Scene Checkpoints & Provenance Tools (Phase 2) ---
+        if (toolLower is "save_checkpoint" or "save_scene_checkpoint")
+        {
+            var rawDict = ParseJsonObjectSafe(req.RawJson);
+            var effectiveStation = ResolveEffectiveStation(rawDict, station);
+            var targetNode = MapContextToNodeType(effectiveStation);
+            if (targetNode is null)
+            {
+                return ($"[ОШИБКА {toolLower}]: Укажите конкретную станцию для сохранения чекпоинта.", false);
+            }
+
+            var activeManifest = _getActiveManifest();
+            var ctx = BuildEffectiveJobContext(settings);
+            var checkpointDir = TryReadJsonString(rawDict, "checkpointDir")
+                ?? TryReadJsonString(rawDict, "dir")
+                ?? TryReadJsonString(rawDict, "path")
+                ?? Path.Combine(ctx.JobDirectory, "checkpoints");
+            var label = TryReadJsonString(rawDict, "label") ?? TryReadJsonString(rawDict, "name");
+            var target = TryReadJsonString(rawDict, "target");
+            var includeFbx = TryReadJsonBool(rawDict, "includeFbxSnapshot") ?? true;
+            var includePose = TryReadJsonBool(rawDict, "includePoseHierarchy") ?? true;
+            var includeMats = TryReadJsonBool(rawDict, "includeMaterialsSpec") ?? true;
+            var allowOffline = TryReadJsonBool(rawDict, "allowOfflineSnapshotFallback") ?? true;
+
+            var effectiveLabel = GetShortStationName(effectiveStation);
+            _appendMainLog($"[{effectiveLabel} Agent {step}/{maxSteps}] Сохранение чекпоинта сцены в {checkpointDir}...");
+            var cpRes = await _liveBridge.SaveSceneCheckpointAsync(
+                targetNode.Value,
+                settings,
+                checkpointDir,
+                label,
+                activeManifest ?? ctx.Manifest,
+                target,
+                CancellationToken.None,
+                headlessContext: BuildBlenderHeadlessContext(settings),
+                includeFbxSnapshot: includeFbx,
+                includePoseHierarchy: includePose,
+                includeMaterialsSpec: includeMats,
+                allowOfflineSnapshotFallback: allowOffline);
+
+            if (cpRes.Ok && cpRes.Checkpoint is not null)
+            {
+                if (activeManifest is not null)
+                {
+                    PersistManifestSafe(activeManifest);
+                }
+                RecordCreativeToolSuccess(effectiveStation, "save_checkpoint", cpRes.Output);
+                AddSystemNote($"[{effectiveLabel} Agent {step}/{maxSteps}] {cpRes.Output}", effectiveStation);
+                return ($"[РЕЗУЛЬТАТ save_checkpoint OK]: {cpRes.Output}\nCheckpointId: {cpRes.Checkpoint.CheckpointId}\nStrategy: {cpRes.Checkpoint.Strategy}", false);
+            }
+
+            LastCopilotError = $"[{effectiveLabel} Agent/{toolLower}] {cpRes.Error}";
+            _reportCliError(LastCopilotError);
+            return ($"[ОШИБКА {toolLower}]: {cpRes.Error}", false);
+        }
+
+        if (toolLower is "restore_checkpoint" or "restore_scene_checkpoint")
+        {
+            var rawDict = ParseJsonObjectSafe(req.RawJson);
+            var checkpointPath = TryReadJsonString(rawDict, "checkpointPath")
+                ?? TryReadJsonString(rawDict, "path")
+                ?? TryReadJsonString(rawDict, "dir");
+            var checkpointId = TryReadJsonString(rawDict, "checkpointId");
+            if (string.IsNullOrWhiteSpace(checkpointPath))
+            {
+                var ctx = BuildEffectiveJobContext(settings);
+                checkpointPath = TryReadJsonString(rawDict, "checkpointDir") ?? Path.Combine(ctx.JobDirectory, "checkpoints");
+            }
+            if (!string.IsNullOrWhiteSpace(checkpointId)
+                && Directory.Exists(checkpointPath)
+                && !File.Exists(Path.Combine(checkpointPath, "checkpoint.json")))
+            {
+                checkpointPath = Path.Combine(checkpointPath, checkpointId);
+            }
+
+            _appendMainLog($"[{stationLabel} Agent {step}/{maxSteps}] Восстановление чекпоинта сцены ({checkpointPath})...");
+            var restoreRes = await _liveBridge.RestoreSceneCheckpointAsync(
+                checkpointPath,
+                settings,
+                _getActiveManifest(),
+                CancellationToken.None,
+                headlessContext: BuildBlenderHeadlessContext(settings));
+
+            if (restoreRes.Ok && restoreRes.Checkpoint is not null)
+            {
+                if (_getActiveManifest() is { } activeManifest)
+                {
+                    PersistManifestSafe(activeManifest);
+                }
+                RecordCreativeToolSuccess(station, "restore_checkpoint", restoreRes.Output);
+                AddSystemNote($"[{stationLabel} Agent {step}/{maxSteps}] {restoreRes.Output}", station);
+                return ($"[РЕЗУЛЬТАТ restore_checkpoint OK]: {restoreRes.Output}", false);
+            }
+
+            LastCopilotError = $"[{stationLabel} Agent/{toolLower}] {restoreRes.Error}";
+            _reportCliError(LastCopilotError);
+            return ($"[ОШИБКА {toolLower}]: {restoreRes.Error}", false);
+        }
+
+        if (toolLower is "list_checkpoints" or "list_scene_checkpoints")
+        {
+            var rawDict = ParseJsonObjectSafe(req.RawJson);
+            var ctx = BuildEffectiveJobContext(settings);
+            var checkpointDir = TryReadJsonString(rawDict, "checkpointDir")
+                ?? TryReadJsonString(rawDict, "dir")
+                ?? TryReadJsonString(rawDict, "path")
+                ?? Path.Combine(ctx.JobDirectory, "checkpoints");
+
+            var items = LiveBridgeService.ListSceneCheckpoints(checkpointDir);
+            if (items.Count == 0)
+            {
+                return ($"[РЕЗУЛЬТАТ list_checkpoints]: В папке {checkpointDir} чекпоинты не найдены (0 шт.).", false);
+            }
+
+            var lines = items.Take(20).Select(c => $"- {c.CheckpointId} [{c.Station}/{c.Strategy}] label='{c.Label}' ({c.CreatedAtUtc})");
+            return ($"[РЕЗУЛЬТАТ list_checkpoints]: Найдено {items.Count} чекпоинт(ов) в {checkpointDir}:\n{string.Join('\n', lines)}", false);
+        }
+
+        if (toolLower is "record_provenance" or "validate_provenance")
+        {
+            var rawDict = ParseJsonObjectSafe(req.RawJson);
+            var activeManifest = _getActiveManifest();
+            var manifest = activeManifest ?? BuildEffectiveJobContext(settings).Manifest;
+            var sourceNode = TryParseNodeTypeToken(TryReadJsonString(rawDict, "sourceStation") ?? TryReadJsonString(rawDict, "from"))
+                ?? manifest.Provenance.SourceStation;
+            var targetNode = MapContextToNodeType(ResolveEffectiveStation(rawDict, station, "targetStation", "to", "station"))
+                ?? NodeType.Blender;
+
+            if (toolLower == "record_provenance")
+            {
+                var sourcePath = TryReadJsonString(rawDict, "sourceAssetPath")
+                    ?? TryReadJsonString(rawDict, "assetPath")
+                    ?? TryReadJsonString(rawDict, "path")
+                    ?? manifest.FbxFilePath;
+                var skeletonGen = TryReadJsonString(rawDict, "skeletonGeneration") ?? TryReadJsonString(rawDict, "skeleton");
+                var morphs = TryReadJsonStringList(rawDict, "bakedMorphs");
+
+                var prov = LiveBridgeService.RecordAssetProvenance(
+                    manifest,
+                    sourceNode,
+                    targetNode,
+                    sourcePath,
+                    morphs,
+                    activeMorphValues: null,
+                    skeletonGeneration: skeletonGen);
+
+                if (activeManifest is not null)
+                {
+                    PersistManifestSafe(activeManifest);
+                }
+
+                var valRes = LiveBridgeService.ValidateAssetProvenance(prov, targetNode);
+                var note = $"Provenance зафиксирован: {prov.SourceStation}->{prov.TargetStation}, Normal={prov.NormalFormat}, Axes={prov.TargetUpAxis}/{prov.TargetForwardAxis}, Morphs={prov.BakedMorphs.Count}. {valRes.Summary}";
+                RecordCreativeToolSuccess(station, "record_provenance", note);
+                return ($"[РЕЗУЛЬТАТ record_provenance OK]: {note}", false);
+            }
+            else
+            {
+                var valRes = LiveBridgeService.ValidateAssetProvenance(manifest.Provenance, targetNode);
+                var status = valRes.IsCompatible ? "COMPATIBLE" : "WARNINGS";
+                return ($"[РЕЗУЛЬТАТ validate_provenance ({status})]: {valRes.Summary}", false);
+            }
+        }
+
+        // --- VRAM Budget Control Tools (Phase 2) ---
+        if (toolLower is "prepare_vram" or "prepare_vram_for_heavy_step" or "unload_vram")
+        {
+            var rawDict = ParseJsonObjectSafe(req.RawJson);
+            var effectiveStation = ResolveEffectiveStation(rawDict, station);
+            var targetNode = MapContextToNodeType(effectiveStation) ?? NodeType.Blender;
+            var actionHint = TryReadJsonString(rawDict, "action") ?? TryReadJsonString(rawDict, "workload");
+            var force = TryReadJsonBool(rawDict, "force") ?? (toolLower == "unload_vram");
+
+            var vramRes = toolLower == "unload_vram"
+                ? await _localAiService.UnloadVramWithReportAsync(
+                    settings,
+                    VramWorkloadKind.Heavy3DStep,
+                    _appendMainLog,
+                    CancellationToken.None,
+                    force: force,
+                    stepDetail: actionHint ?? $"{targetNode}:manual")
+                : await _localAiService.PrepareVramForHeavyStepAsync(
+                    settings,
+                    targetNode,
+                    actionHint,
+                    _appendMainLog,
+                    CancellationToken.None,
+                    force: force);
+
+            AddSystemNote($"[VRAM Agent {step}/{maxSteps}] {vramRes.Message}", effectiveStation);
+            var tag = vramRes.Ok ? "OK" : "WARN";
+            return ($"[РЕЗУЛЬТАТ {toolLower} {tag}]: Backend={vramRes.BackendUsed}, Executed={vramRes.Executed}, VerifiedEmpty={vramRes.VerifiedEmpty}. {vramRes.Message}", false);
         }
 
         if (toolLower == "prepare_ue5_package")
@@ -3300,6 +3731,80 @@ public sealed partial class AiCopilotViewModel : ObservableObject
         };
 
         return (req, rawDict);
+    }
+
+    private static Dictionary<string, object?> ParseJsonObjectSafe(string rawJson)
+    {
+        if (string.IsNullOrWhiteSpace(rawJson)) return [];
+        try
+        {
+            return JsonSerializer.Deserialize<Dictionary<string, object?>>(rawJson) ?? [];
+        }
+        catch
+        {
+            return [];
+        }
+    }
+
+    private static CopilotContext ResolveEffectiveStation(
+        IReadOnlyDictionary<string, object?> dict,
+        CopilotContext fallbackStation,
+        params string[] keys)
+    {
+        var searchKeys = keys.Length > 0 ? keys : ["station", "targetStation"];
+        foreach (var key in searchKeys)
+        {
+            var raw = TryReadJsonString(dict, key);
+            if (!string.IsNullOrWhiteSpace(raw) && TryParseTargetContext(raw, out var parsed))
+            {
+                return parsed;
+            }
+        }
+        return fallbackStation;
+    }
+
+    private static NodeType? TryParseNodeTypeToken(string? raw)
+    {
+        if (string.IsNullOrWhiteSpace(raw)) return null;
+        if (TryParseTargetContext(raw, out var ctx))
+        {
+            return MapContextToNodeType(ctx);
+        }
+        return Enum.TryParse<NodeType>(raw.Trim(), ignoreCase: true, out var parsed) && parsed != NodeType.LocalAI
+            ? parsed
+            : null;
+    }
+
+    private static PbrWorkflow? ParsePbrWorkflowToken(string? raw)
+    {
+        if (string.IsNullOrWhiteSpace(raw)) return null;
+        var norm = raw.Trim().ToLowerInvariant();
+        if (norm.Contains("spec") || norm.Contains("gloss")) return PbrWorkflow.SpecGloss;
+        if (norm.Contains("metal") || norm.Contains("rough")) return PbrWorkflow.MetalRough;
+        return null;
+    }
+
+    private static List<string>? TryReadJsonStringList(IReadOnlyDictionary<string, object?> dict, string key)
+    {
+        if (!TryGetJsonValueCaseInsensitive(dict, key, out var raw) || raw is null) return null;
+        if (raw is JsonElement el)
+        {
+            if (el.ValueKind == JsonValueKind.Array)
+            {
+                return el.EnumerateArray()
+                    .Select(item => item.ValueKind == JsonValueKind.String ? item.GetString() : item.ToString())
+                    .Where(s => !string.IsNullOrWhiteSpace(s))
+                    .Cast<string>()
+                    .ToList();
+            }
+            if (el.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(el.GetString()))
+            {
+                return el.GetString()!
+                    .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+                    .ToList();
+            }
+        }
+        return null;
     }
 
     private static TargetTextureProfile ParseTargetTextureProfile(string? raw, TargetTextureProfile fallback)

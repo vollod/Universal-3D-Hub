@@ -1,6 +1,6 @@
 # Очередь задач — Выравнивание возможностей 6 станций (`T-101`–`T-123`)
 
-> **Статус очереди:** следующий шаг — **`T-120`** (`turn = "agent"` в `handoff/STATE.json`; `T-101`–`T-119` закрыты `264/264 PASS`).
+> **Статус очереди:** шаг **`T-123`** (финальный шаг Фазы 2) готов к проверке на Windows (`turn = "agent"` в `handoff/STATE.json`; `T-101`–`T-122` закрыты `264/264 PASS`).
 > **История предыдущих этапов:** перенесена в `CHANGELOG.md` (`T-001`–`T-019b` + `T-009`: `200/200 PASS`; `AnimationSolverService` `T-020`–`T-026`: `249/249 PASS`).
 
 ## Правила работы
@@ -38,7 +38,7 @@
 | **T-117** | UE5: `validate_ue5_asset` и `extract_materials_spec` | `done` | `Scripts/ue5_live_bridge.py` (`handoff/tasks/T-117/diff.patch`) | Проверка `PhysicsAsset`, `UV1`, пустых слотов/перебора слотов + выгрузка параметров `MaterialInstance` в `materials_spec.json` |
 | **T-118** | Unity: Humanoid remapping, `import_animation_clip`, Prefab и волосы/кожа | `done` | `Scripts/UnityLiveBridge.cs` (`handoff/tasks/T-118/diff.patch`) | Закрыто (`verify.ps1 STATUS: PASS`, `264/264` тестов, 0 предупреждений, без `exec`) |
 | **T-119** | C# Сквозной конвертер `MaterialSpecBridgeService` | `done` | `Services/TexturePipelineService.cs`, `Services/LiveBridgeService.cs` (`handoff/tasks/T-119/diff.patch`) | Закрыто (`verify.ps1 STATUS: PASS`, `264/264` тестов, 0 предупреждений) |
-| **T-120** | C# `AssetProvenance` и чекпоинты `save_checkpoint`/`restore_checkpoint` | `awaiting_windows_verify` | `Models/PipelineManifest.cs`, `Services/LiveBridgeService.cs` (`handoff/tasks/T-120/diff.patch`) | История происхождения ассета (оси, масштаб, нормали, запечённые морфы) и единый откат сцены на 6 станциях; `dotnet build` + `dotnet test` |
-| **T-121** | C# Диспетчер VRAM-бюджета и progress/heartbeat долгих команд | `pending` | `Services/LocalAiService.cs`, `Services/LiveBridgeService.cs` | Гарантированная выгрузка LLM/VLM перед тяжёлым шагом UE5/DAZ и статус-heartbeat без ложных таймаутов; `dotnet build` + `dotnet test` |
-| **T-122** | inZOI ModKit: сверка A-позы/роста/каблуков, дескрипторы и обратный разбор | `pending` | `Services/Nodes/ModKitAdapter.cs`, `Scripts/blender_worker.py` | Проверка роста Zoi (`165–175` см), углов A-позы, генерация манифеста мода и unpack FBX обратно в Blender/DAZ; `py_compile` + `dotnet test` |
-| **T-123** | Интеграция Фазы 2 в Копилот и регрессионные тесты | `pending` | `ViewModels/AiCopilotViewModel.cs`, `Universal3DHub.Tests/CrossStationExtendedTests.cs` | Новые `agent_tool` для Копилота + полный набор тестов Фазы 2; финальный `pwsh tools/verify.ps1` (`STATUS: PASS`) |
+| **T-120** | C# `AssetProvenance` и чекпоинты `save_checkpoint`/`restore_checkpoint` | `done` | `Models/PipelineManifest.cs`, `Services/LiveBridgeService.cs` (`handoff/tasks/T-120/diff.patch`) | Закрыто (`verify.ps1 STATUS: PASS`, `264/264` тестов, 0 предупреждений) |
+| **T-121** | C# Диспетчер VRAM-бюджета и progress/heartbeat долгих команд | `done` | `Services/LocalAiService.cs`, `Services/LiveBridgeService.cs` (`handoff/tasks/T-121/diff.patch`) | Закрыто (`verify.ps1 STATUS: PASS`, `264/264` тестов, 0 предупреждений) |
+| **T-122** | inZOI ModKit: сверка A-позы/роста/каблуков, дескрипторы и обратный разбор | `done` | `Services/Nodes/ModKitAdapter.cs`, `Scripts/blender_worker.py` (`handoff/tasks/T-122/diff.patch`) | Закрыто (`verify.ps1 STATUS: PASS`, `264/264` тестов, `py_compile` OK) |
+| **T-123** | Интеграция Фазы 2 в Копилот и регрессионные тесты | `awaiting_windows_verify` | `ViewModels/AiCopilotViewModel.cs`, `Universal3DHub.Tests/CrossStationExtendedTests.cs` (`handoff/tasks/T-123/diff.patch`) | Новые `agent_tool` для Копилота + полный набор тестов Фазы 2; финальный `pwsh tools/verify.ps1` (`STATUS: PASS`) |

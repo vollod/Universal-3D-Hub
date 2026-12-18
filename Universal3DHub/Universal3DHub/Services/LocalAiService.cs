@@ -8,6 +8,34 @@ using Universal3DHub.Models;
 
 namespace Universal3DHub.Services;
 
+public enum VramWorkloadKind
+{
+    Standard,
+    Heavy3DStep,
+    Ue5SceneStep,
+    DazIrayRender,
+    BlenderBakeOrRender,
+    StableDiffusionGeneration,
+    ImageTo3D
+}
+
+public sealed record VramUnloadResult(
+    bool Ok,
+    bool Executed,
+    bool VerifiedEmpty,
+    string BackendUsed,
+    string Message,
+    IReadOnlyList<string> UnloadedModels,
+    DateTimeOffset TimestampUtc);
+
+public sealed record VramBudgetSnapshot(
+    bool Constrained8To12GbProfileEnabled,
+    bool IsUnloadedState,
+    DateTimeOffset? LastUnloadUtc,
+    DateTimeOffset? LastInferenceUtc,
+    string LastBackendUsed,
+    string LastWorkload);
+
 public sealed partial class LocalAiService : IDisposable
 {
     private static readonly JsonSerializerOptions JsonOptions = new()
@@ -16,16 +44,31 @@ public sealed partial class LocalAiService : IDisposable
         WriteIndented = true
     };
 
+    private static readonly TimeSpan UnloadDeduplicationWindow = TimeSpan.FromSeconds(8);
+
     private readonly HttpClient _httpClient;
     private readonly IProcessRunner _processRunner;
+    private readonly SemaphoreSlim _vramGate = new(1, 1);
+    private readonly object _vramStateLock = new();
+    private DateTimeOffset? _lastUnloadUtc;
+    private DateTimeOffset? _lastInferenceUtc;
+    private bool _isVramUnloaded;
+    private string _lastUnloadBackend = string.Empty;
+    private string _lastWorkloadLabel = "None";
+
+    public event Action<VramUnloadResult>? VramUnloadCompleted;
 
     public LocalAiService(IProcessRunner processRunner)
+        : this(processRunner, httpMessageHandler: null)
+    {
+    }
+
+    public LocalAiService(IProcessRunner processRunner, HttpMessageHandler? httpMessageHandler)
     {
         _processRunner = processRunner;
-        _httpClient = new HttpClient
-        {
-            Timeout = Timeout.InfiniteTimeSpan
-        };
+        _httpClient = httpMessageHandler is null
+            ? new HttpClient { Timeout = Timeout.InfiniteTimeSpan }
+            : new HttpClient(httpMessageHandler, disposeHandler: true) { Timeout = Timeout.InfiniteTimeSpan };
     }
 
     public async Task<(bool Ok, string Message)> TestConnectionAsync(AppSettings settings, CancellationToken ct)
@@ -121,6 +164,7 @@ public sealed partial class LocalAiService : IDisposable
         AttachAuthHeader(request, settings.LocalAiApiKey);
 
         context.Log($"[LocalAI] Отправка запроса в {endpoint} (модель: {model}, VLM изображений: {(hasImages ? context.Manifest.PreviewRenders.Count(File.Exists) : 0)})");
+        MarkModelInferenceActivity();
 
         using var response = await _httpClient.SendAsync(request, cts.Token).ConfigureAwait(false);
         var rawBody = await response.Content.ReadAsStringAsync(cts.Token).ConfigureAwait(false);
@@ -198,6 +242,7 @@ public sealed partial class LocalAiService : IDisposable
             Content = new StringContent(JsonSerializer.Serialize(payload, JsonOptions), Encoding.UTF8, "application/json")
         };
         AttachAuthHeader(request, settings.LocalAiApiKey);
+        MarkModelInferenceActivity();
 
         using var response = await _httpClient.SendAsync(request, cts.Token).ConfigureAwait(false);
         var rawBody = await response.Content.ReadAsStringAsync(cts.Token).ConfigureAwait(false);
@@ -248,6 +293,7 @@ public sealed partial class LocalAiService : IDisposable
             Content = new StringContent(JsonSerializer.Serialize(payload, JsonOptions), Encoding.UTF8, "application/json")
         };
         AttachAuthHeader(request, settings.LocalAiApiKey);
+        MarkModelInferenceActivity();
 
         using var response = await _httpClient.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cts.Token).ConfigureAwait(false);
         if (!response.IsSuccessStatusCode)
@@ -372,81 +418,592 @@ public sealed partial class LocalAiService : IDisposable
         return CodeFenceRegex().Replace(text, $"[скрипт для {fromContext} выполнен и скрыт при переходе на другую станцию]");
     }
 
+    public void MarkModelInferenceActivity()
+    {
+        lock (_vramStateLock)
+        {
+            _isVramUnloaded = false;
+            _lastInferenceUtc = DateTimeOffset.UtcNow;
+        }
+    }
+
+    public VramBudgetSnapshot GetVramBudgetSnapshot(AppSettings settings)
+    {
+        ArgumentNullException.ThrowIfNull(settings);
+        lock (_vramStateLock)
+        {
+            return new VramBudgetSnapshot(
+                IsConstrainedVramProfile(settings),
+                _isVramUnloaded,
+                _lastUnloadUtc,
+                _lastInferenceUtc,
+                _lastUnloadBackend,
+                _lastWorkloadLabel);
+        }
+    }
+
+    public static bool IsConstrainedVramProfile(AppSettings settings)
+    {
+        ArgumentNullException.ThrowIfNull(settings);
+        return settings.UnloadModelBeforeHeavy3DStep;
+    }
+
+    public static VramWorkloadKind ClassifyHeavyWorkload(NodeType station, string? actionOrCode = null)
+    {
+        var token = (actionOrCode ?? string.Empty).Trim().ToLowerInvariant();
+        if (station == NodeType.LocalAI)
+        {
+            return VramWorkloadKind.Standard;
+        }
+
+        if (token is "ping" or "inspect_scene" or "search_morphs" or "get_active_morphs"
+            or "search_library" or "detect_generation" or "list_checkpoints" or "list_scene_checkpoints")
+        {
+            return VramWorkloadKind.Standard;
+        }
+
+        if (station == NodeType.Unreal)
+        {
+            if (string.IsNullOrWhiteSpace(token)
+                || token.Contains("import_fbx", StringComparison.Ordinal)
+                || token.Contains("import_animation", StringComparison.Ordinal)
+                || token.Contains("export_fbx", StringComparison.Ordinal)
+                || token.Contains("apply_materials_spec", StringComparison.Ordinal)
+                || token.Contains("capture_qa_views", StringComparison.Ordinal)
+                || token.Contains("validate_ue5_asset", StringComparison.Ordinal)
+                || token.Contains("save_checkpoint", StringComparison.Ordinal)
+                || token.Contains("restore_checkpoint", StringComparison.Ordinal)
+                || token.Contains("exec", StringComparison.Ordinal)
+                || token.Contains("unreal.", StringComparison.Ordinal))
+            {
+                return VramWorkloadKind.Ue5SceneStep;
+            }
+
+            return VramWorkloadKind.Standard;
+        }
+
+        if (station == NodeType.DAZ)
+        {
+            if (token.Contains("iray", StringComparison.Ordinal)
+                || token.Contains("dzrendermgr", StringComparison.Ordinal)
+                || token.Contains("render", StringComparison.Ordinal)
+                || token.Contains("export_fbx", StringComparison.Ordinal)
+                || token.Contains("preflight_export", StringComparison.Ordinal)
+                || token.Contains("apply_materials_spec", StringComparison.Ordinal)
+                || token.Contains("capture_qa_views", StringComparison.Ordinal)
+                || token.Contains("save_checkpoint", StringComparison.Ordinal)
+                || token.Contains("restore_checkpoint", StringComparison.Ordinal))
+            {
+                return VramWorkloadKind.DazIrayRender;
+            }
+
+            return string.IsNullOrWhiteSpace(token) || token == "exec"
+                ? VramWorkloadKind.Heavy3DStep
+                : VramWorkloadKind.Standard;
+        }
+
+        if (station is NodeType.Blender or NodeType.Max3ds or NodeType.Unity or NodeType.ModKit)
+        {
+            if (token.Contains("export", StringComparison.Ordinal)
+                || token.Contains("render", StringComparison.Ordinal)
+                || token.Contains("capture_qa_views", StringComparison.Ordinal)
+                || token.Contains("bake", StringComparison.Ordinal)
+                || token.Contains("generate_lods", StringComparison.Ordinal)
+                || token.Contains("generate_collision", StringComparison.Ordinal)
+                || token.Contains("apply_materials", StringComparison.Ordinal)
+                || token.Contains("pose_to_pose", StringComparison.Ordinal)
+                || token.Contains("fit_pose", StringComparison.Ordinal)
+                || token.Contains("optimize_mesh", StringComparison.Ordinal)
+                || token == "exec")
+            {
+                return VramWorkloadKind.BlenderBakeOrRender;
+            }
+        }
+
+        return VramWorkloadKind.Standard;
+    }
+
+    public static bool IsHeavyUe5OrDazIrayStep(NodeType station, string? actionOrCode = null)
+    {
+        var kind = ClassifyHeavyWorkload(station, actionOrCode);
+        return kind is VramWorkloadKind.Ue5SceneStep or VramWorkloadKind.DazIrayRender;
+    }
+
+    public static bool RequiresPreStepVramUnload(
+        AppSettings settings,
+        NodeType station,
+        string? actionOrCode = null,
+        VramWorkloadKind? workloadOverride = null)
+    {
+        ArgumentNullException.ThrowIfNull(settings);
+        var kind = workloadOverride ?? ClassifyHeavyWorkload(station, actionOrCode);
+
+        return kind switch
+        {
+            VramWorkloadKind.Standard => false,
+            VramWorkloadKind.StableDiffusionGeneration => settings.UnloadAiBeforeSdGeneration,
+            _ => settings.UnloadModelBeforeHeavy3DStep
+        };
+    }
+
     public async Task UnloadVramModelAsync(AppSettings settings, Action<string> log, CancellationToken ct, bool force = false)
     {
-        if (!force && !settings.UnloadModelBeforeHeavy3DStep)
+        _ = await UnloadVramWithReportAsync(
+            settings,
+            VramWorkloadKind.Heavy3DStep,
+            log,
+            ct,
+            force,
+            stepDetail: null).ConfigureAwait(false);
+    }
+
+    public Task<VramUnloadResult> PrepareVramForHeavyStepAsync(
+        AppSettings settings,
+        NodeType station,
+        string? actionOrCode = null,
+        Action<string>? log = null,
+        CancellationToken ct = default,
+        bool force = false)
+    {
+        ArgumentNullException.ThrowIfNull(settings);
+        var workload = ClassifyHeavyWorkload(station, actionOrCode);
+        if (!force && !RequiresPreStepVramUnload(settings, station, actionOrCode, workload))
+        {
+            var reason = settings.UnloadModelBeforeHeavy3DStep
+                ? $"[VRAM] Шаг {station} ({actionOrCode ?? "standard"}) не требует принудительной выгрузки LLM/VLM."
+                : "[VRAM] Выгрузка LLM/VLM перед 3D-шагом отключена в настройках.";
+            log?.Invoke(reason);
+            return Task.FromResult(new VramUnloadResult(
+                Ok: true,
+                Executed: false,
+                VerifiedEmpty: false,
+                BackendUsed: "Skipped",
+                Message: reason,
+                UnloadedModels: [],
+                TimestampUtc: DateTimeOffset.UtcNow));
+        }
+
+        var detail = string.IsNullOrWhiteSpace(actionOrCode)
+            ? station.ToString()
+            : $"{station}:{actionOrCode.Trim()}";
+        return UnloadVramWithReportAsync(settings, workload, log, ct, force, detail);
+    }
+
+    public async Task<VramUnloadResult> UnloadVramWithReportAsync(
+        AppSettings settings,
+        VramWorkloadKind workload = VramWorkloadKind.Heavy3DStep,
+        Action<string>? log = null,
+        CancellationToken ct = default,
+        bool force = false,
+        string? stepDetail = null)
+    {
+        ArgumentNullException.ThrowIfNull(settings);
+        var sink = log ?? (_ => { });
+
+        var enabledForWorkload = workload == VramWorkloadKind.StableDiffusionGeneration
+            ? settings.UnloadAiBeforeSdGeneration
+            : settings.UnloadModelBeforeHeavy3DStep;
+
+        if (!force && !enabledForWorkload)
+        {
+            return new VramUnloadResult(
+                Ok: true,
+                Executed: false,
+                VerifiedEmpty: false,
+                BackendUsed: "Disabled",
+                Message: "Автовыгрузка VRAM отключена в настройках.",
+                UnloadedModels: [],
+                TimestampUtc: DateTimeOffset.UtcNow);
+        }
+
+        await _vramGate.WaitAsync(ct).ConfigureAwait(false);
+        try
+        {
+            var now = DateTimeOffset.UtcNow;
+            lock (_vramStateLock)
+            {
+                var inferenceHappenedAfterUnload = _lastInferenceUtc.HasValue
+                    && (!_lastUnloadUtc.HasValue || _lastInferenceUtc.Value > _lastUnloadUtc.Value);
+
+                if (!force
+                    && _isVramUnloaded
+                    && !inferenceHappenedAfterUnload
+                    && _lastUnloadUtc.HasValue
+                    && (now - _lastUnloadUtc.Value) < UnloadDeduplicationWindow)
+                {
+                    var cachedMsg = $"[VRAM] Видеопамять уже освобождена ({_lastUnloadBackend}, шаг: {stepDetail ?? workload.ToString()}).";
+                    sink(cachedMsg);
+                    return new VramUnloadResult(
+                        Ok: true,
+                        Executed: false,
+                        VerifiedEmpty: true,
+                        BackendUsed: _lastUnloadBackend,
+                        Message: cachedMsg,
+                        UnloadedModels: [],
+                        TimestampUtc: now);
+                }
+            }
+
+            if (!string.IsNullOrWhiteSpace(stepDetail))
+            {
+                sink($"[VRAM] Профиль 8-12 ГБ VRAM: гарантированная выгрузка LLM/VLM перед тяжёлым шагом ({stepDetail})...");
+            }
+
+            var result = await ExecuteVramUnloadPipelineAsync(settings, workload, sink, ct).ConfigureAwait(false);
+
+            lock (_vramStateLock)
+            {
+                _lastUnloadUtc = result.TimestampUtc;
+                _lastUnloadBackend = result.BackendUsed;
+                _lastWorkloadLabel = string.IsNullOrWhiteSpace(stepDetail) ? workload.ToString() : stepDetail;
+                if (result.Ok)
+                {
+                    _isVramUnloaded = true;
+                }
+            }
+
+            VramUnloadCompleted?.Invoke(result);
+            return result;
+        }
+        finally
+        {
+            _vramGate.Release();
+        }
+    }
+
+    private async Task<VramUnloadResult> ExecuteVramUnloadPipelineAsync(
+        AppSettings settings,
+        VramWorkloadKind workload,
+        Action<string> log,
+        CancellationToken ct)
+    {
+        var unloadedModels = new List<string>();
+        var now = DateTimeOffset.UtcNow;
+
+        try
+        {
+            // 1. Пользовательский endpoint выгрузки (например Agent Orchestrator /v1/unload) с повтором при сбое
+            if (!string.IsNullOrWhiteSpace(settings.CustomUnloadEndpointUrl))
+            {
+                var customUrl = settings.CustomUnloadEndpointUrl.Trim();
+                Exception? lastEx = null;
+                for (var attempt = 1; attempt <= 2; attempt++)
+                {
+                    ct.ThrowIfCancellationRequested();
+                    try
+                    {
+                        using var customReq = new HttpRequestMessage(HttpMethod.Post, customUrl);
+                        AttachAuthHeader(customReq, settings.LocalAiApiKey);
+                        using var customCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                        customCts.CancelAfter(TimeSpan.FromSeconds(15));
+                        using var customRes = await _httpClient.SendAsync(customReq, customCts.Token).ConfigureAwait(false);
+                        var customBody = await customRes.Content.ReadAsStringAsync(customCts.Token).ConfigureAwait(false);
+
+                        if (customRes.IsSuccessStatusCode)
+                        {
+                            CollectCustomUnloadedModels(customBody, unloadedModels);
+                            var msg = $"[VRAM] Запрос выгрузки ({customUrl}): HTTP {(int)customRes.StatusCode}";
+                            log(msg);
+                            return new VramUnloadResult(true, true, true, "CustomEndpoint", msg, unloadedModels, DateTimeOffset.UtcNow);
+                        }
+
+                        var errMsg = $"[VRAM] Endpoint выгрузки {customUrl} вернул HTTP {(int)customRes.StatusCode}";
+                        if (attempt == 1)
+                        {
+                            await Task.Delay(150, ct).ConfigureAwait(false);
+                            continue;
+                        }
+
+                        log(errMsg);
+                        return new VramUnloadResult(false, true, false, "CustomEndpoint", errMsg, unloadedModels, DateTimeOffset.UtcNow);
+                    }
+                    catch (OperationCanceledException) when (ct.IsCancellationRequested)
+                    {
+                        throw;
+                    }
+                    catch (Exception ex)
+                    {
+                        lastEx = ex;
+                        if (attempt == 1)
+                        {
+                            await Task.Delay(150, ct).ConfigureAwait(false);
+                        }
+                    }
+                }
+
+                var failMsg = $"[VRAM] Ошибка выгрузки через {customUrl}: {lastEx?.Message}";
+                log(failMsg);
+                return new VramUnloadResult(false, true, false, "CustomEndpoint", failMsg, unloadedModels, DateTimeOffset.UtcNow);
+            }
+
+            if (Uri.TryCreate(NormalizeBaseUrl(settings.LocalAiBaseUrl), UriKind.Absolute, out var uri))
+            {
+                if (uri.Host.EndsWith(".openai.com", StringComparison.OrdinalIgnoreCase)
+                    || uri.Host.Equals("api.anthropic.com", StringComparison.OrdinalIgnoreCase))
+                {
+                    const string cloudMsg = "[VRAM] Облачный API не занимает локальную VRAM — выгрузка не требуется.";
+                    log(cloudMsg);
+                    return new VramUnloadResult(true, false, true, "CloudAPI", cloudMsg, [], DateTimeOffset.UtcNow);
+                }
+
+                var rootUrl = $"{uri.Scheme}://{uri.Authority}";
+
+                // 2. Попытка проверки /api/ps и выгрузки для Ollama (POST /api/generate с keep_alive = 0)
+                var (ollamaReachable, runningOllamaModels) = await ProbeOllamaRunningModelsAsync(rootUrl, ct).ConfigureAwait(false);
+                var ollamaTargets = runningOllamaModels
+                    .Concat([settings.TextModelName, settings.VlmModelName])
+                    .Where(m => !string.IsNullOrWhiteSpace(m))
+                    .Distinct(StringComparer.OrdinalIgnoreCase)
+                    .ToList();
+
+                var anyOllamaSuccess = false;
+                foreach (var modelName in ollamaTargets)
+                {
+                    try
+                    {
+                        var ollamaBody = JsonSerializer.Serialize(new { model = modelName, keep_alive = 0 });
+                        using var ollamaReq = new HttpRequestMessage(HttpMethod.Post, $"{rootUrl}/api/generate")
+                        {
+                            Content = new StringContent(ollamaBody, Encoding.UTF8, "application/json")
+                        };
+                        using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                        cts.CancelAfter(TimeSpan.FromSeconds(5));
+                        using var ollamaRes = await _httpClient.SendAsync(ollamaReq, cts.Token).ConfigureAwait(false);
+                        if (ollamaRes.IsSuccessStatusCode)
+                        {
+                            anyOllamaSuccess = true;
+                            if (!unloadedModels.Contains(modelName, StringComparer.OrdinalIgnoreCase))
+                            {
+                                unloadedModels.Add(modelName);
+                            }
+                            log($"[VRAM] Модель {modelName} выгружена через Ollama API (keep_alive=0).");
+                        }
+                    }
+                    catch (OperationCanceledException) when (ct.IsCancellationRequested)
+                    {
+                        throw;
+                    }
+                    catch
+                    {
+                        // Не Ollama или сервер недоступен — переходим к следующему кандидату / LM Studio CLI
+                    }
+                }
+
+                if (ollamaReachable || anyOllamaSuccess)
+                {
+                    await Task.Delay(120, ct).ConfigureAwait(false);
+                    var (postReachable, remainingOllama) = await ProbeOllamaRunningModelsAsync(rootUrl, ct).ConfigureAwait(false);
+                    if (postReachable && remainingOllama.Count == 0)
+                    {
+                        var msg = $"[VRAM] Ollama VRAM подтверждено пуста ({unloadedModels.Count} выгружено перед {workload}).";
+                        log(msg);
+                        return new VramUnloadResult(true, true, true, "Ollama", msg, unloadedModels, DateTimeOffset.UtcNow);
+                    }
+
+                    if (anyOllamaSuccess)
+                    {
+                        var msg = $"[VRAM] Команда keep_alive=0 для Ollama выполнена (осталось активных: {remainingOllama.Count}).";
+                        log(msg);
+                        return new VramUnloadResult(remainingOllama.Count == 0, true, remainingOllama.Count == 0, "Ollama", msg, unloadedModels, DateTimeOffset.UtcNow);
+                    }
+                }
+
+                // 2b. Проверяем LM Studio REST API (/api/v0/models), чтобы знать, какие модели реально загружены
+                var lmStudioLoaded = await ProbeLmStudioLoadedModelsAsync(rootUrl, settings.LocalAiApiKey, ct).ConfigureAwait(false);
+                foreach (var loadedModel in lmStudioLoaded)
+                {
+                    if (!unloadedModels.Contains(loadedModel, StringComparer.OrdinalIgnoreCase))
+                    {
+                        unloadedModels.Add(loadedModel);
+                    }
+                }
+            }
+
+            // 3. Best-effort гарантированная выгрузка для LM Studio CLI (`lms unload --all`)
+            var cmdExe = Path.Combine(Environment.SystemDirectory, "cmd.exe");
+            ProcessExecutionResult? lmsResult = null;
+            for (var attempt = 1; attempt <= 2; attempt++)
+            {
+                ct.ThrowIfCancellationRequested();
+                using var lmsCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                lmsCts.CancelAfter(TimeSpan.FromSeconds(10));
+
+                lmsResult = await _processRunner.RunAsync(
+                    cmdExe,
+                    ["/c", "lms", "unload", "--all"],
+                    Environment.CurrentDirectory,
+                    null,
+                    line => log($"[VRAM/lms] {line}"),
+                    null,
+                    lmsCts.Token).ConfigureAwait(false);
+
+                if (lmsResult.IsSuccess)
+                {
+                    break;
+                }
+
+                var combinedErr = $"{lmsResult.StandardError} {lmsResult.StandardOutput}";
+                if (attempt == 1
+                    && !combinedErr.Contains("not recognized", StringComparison.OrdinalIgnoreCase)
+                    && !combinedErr.Contains("не является внутренней", StringComparison.OrdinalIgnoreCase))
+                {
+                    await Task.Delay(200, ct).ConfigureAwait(false);
+                    continue;
+                }
+
+                break;
+            }
+
+            if (lmsResult is not null && lmsResult.IsSuccess)
+            {
+                const string okMsg = "[VRAM] Модели LM Studio успешно выгружены из видеопамяти (lms unload --all).";
+                log(okMsg);
+                return new VramUnloadResult(true, true, true, "LmStudioCli", okMsg, unloadedModels, DateTimeOffset.UtcNow);
+            }
+
+            const string warnMsg = "[VRAM] Предупреждение: автоматическая выгрузка не подтверждена (lms CLI недоступен или модели уже выгружены).";
+            log(warnMsg);
+            return new VramUnloadResult(false, true, false, "LmStudioCli", warnMsg, unloadedModels, DateTimeOffset.UtcNow);
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            var msg = $"[VRAM] Предупреждение при освобождении видеопамяти: {ex.Message}";
+            log(msg);
+            return new VramUnloadResult(false, true, false, "Error", msg, unloadedModels, now);
+        }
+    }
+
+    private async Task<(bool Reachable, List<string> RunningModels)> ProbeOllamaRunningModelsAsync(string rootUrl, CancellationToken ct)
+    {
+        var running = new List<string>();
+        try
+        {
+            using var req = new HttpRequestMessage(HttpMethod.Get, $"{rootUrl}/api/ps");
+            using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            cts.CancelAfter(TimeSpan.FromSeconds(2));
+            using var res = await _httpClient.SendAsync(req, cts.Token).ConfigureAwait(false);
+            if (!res.IsSuccessStatusCode)
+            {
+                return (false, running);
+            }
+
+            var body = await res.Content.ReadAsStringAsync(cts.Token).ConfigureAwait(false);
+            using var doc = JsonDocument.Parse(body);
+            if (!doc.RootElement.TryGetProperty("models", out var modelsProp) || modelsProp.ValueKind != JsonValueKind.Array)
+            {
+                return (false, running);
+            }
+
+            foreach (var item in modelsProp.EnumerateArray())
+            {
+                string? name = null;
+                if (item.TryGetProperty("name", out var nProp) && nProp.ValueKind == JsonValueKind.String)
+                {
+                    name = nProp.GetString();
+                }
+                else if (item.TryGetProperty("model", out var mProp) && mProp.ValueKind == JsonValueKind.String)
+                {
+                    name = mProp.GetString();
+                }
+
+                if (!string.IsNullOrWhiteSpace(name))
+                {
+                    running.Add(name);
+                }
+            }
+
+            return (true, running);
+        }
+        catch
+        {
+            return (false, running);
+        }
+    }
+
+    private async Task<List<string>> ProbeLmStudioLoadedModelsAsync(string rootUrl, string apiKey, CancellationToken ct)
+    {
+        var loaded = new List<string>();
+        try
+        {
+            using var req = new HttpRequestMessage(HttpMethod.Get, $"{rootUrl}/api/v0/models");
+            AttachAuthHeader(req, apiKey);
+            using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            cts.CancelAfter(TimeSpan.FromSeconds(2));
+            using var res = await _httpClient.SendAsync(req, cts.Token).ConfigureAwait(false);
+            if (!res.IsSuccessStatusCode)
+            {
+                return loaded;
+            }
+
+            var body = await res.Content.ReadAsStringAsync(cts.Token).ConfigureAwait(false);
+            using var doc = JsonDocument.Parse(body);
+            if (doc.RootElement.TryGetProperty("data", out var dataProp) && dataProp.ValueKind == JsonValueKind.Array)
+            {
+                foreach (var item in dataProp.EnumerateArray())
+                {
+                    var state = item.TryGetProperty("state", out var stProp) && stProp.ValueKind == JsonValueKind.String
+                        ? stProp.GetString()
+                        : null;
+                    if (!string.Equals(state, "loaded", StringComparison.OrdinalIgnoreCase))
+                    {
+                        continue;
+                    }
+
+                    var id = item.TryGetProperty("id", out var idProp) && idProp.ValueKind == JsonValueKind.String
+                        ? idProp.GetString()
+                        : null;
+                    if (!string.IsNullOrWhiteSpace(id))
+                    {
+                        loaded.Add(id);
+                    }
+                }
+            }
+        }
+        catch
+        {
+            // LM Studio v0 REST endpoint опционален
+        }
+
+        return loaded;
+    }
+
+    private static void CollectCustomUnloadedModels(string jsonBody, List<string> target)
+    {
+        if (string.IsNullOrWhiteSpace(jsonBody))
         {
             return;
         }
 
         try
         {
-            // 1. Пользовательский endpoint выгрузки, если задан (например Agent Orchestrator /v1/unload)
-            if (!string.IsNullOrWhiteSpace(settings.CustomUnloadEndpointUrl))
+            using var doc = JsonDocument.Parse(jsonBody);
+            if (doc.RootElement.ValueKind != JsonValueKind.Object)
             {
-                using var customReq = new HttpRequestMessage(HttpMethod.Post, settings.CustomUnloadEndpointUrl.Trim());
-                AttachAuthHeader(customReq, settings.LocalAiApiKey);
-                using var customCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
-                customCts.CancelAfter(TimeSpan.FromSeconds(15));
-                using var customRes = await _httpClient.SendAsync(customReq, customCts.Token).ConfigureAwait(false);
-                log($"[VRAM] Запрос выгрузки ({settings.CustomUnloadEndpointUrl}): HTTP {(int)customRes.StatusCode}");
                 return;
             }
 
-            var uri = new Uri(NormalizeBaseUrl(settings.LocalAiBaseUrl));
-            var rootUrl = $"{uri.Scheme}://{uri.Authority}";
-
-            // 2. Попытка выгрузки для Ollama (POST /api/generate с keep_alive = 0)
-            foreach (var modelName in new[] { settings.TextModelName, settings.VlmModelName }.Distinct())
+            foreach (var key in new[] { "unloaded", "models", "unloadedModels" })
             {
-                if (string.IsNullOrWhiteSpace(modelName)) continue;
-                try
+                if (doc.RootElement.TryGetProperty(key, out var arr) && arr.ValueKind == JsonValueKind.Array)
                 {
-                    var ollamaBody = JsonSerializer.Serialize(new { model = modelName, keep_alive = 0 });
-                    using var ollamaReq = new HttpRequestMessage(HttpMethod.Post, $"{rootUrl}/api/generate")
+                    foreach (var item in arr.EnumerateArray())
                     {
-                        Content = new StringContent(ollamaBody, Encoding.UTF8, "application/json")
-                    };
-                    using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
-                    cts.CancelAfter(TimeSpan.FromSeconds(5));
-                    using var ollamaRes = await _httpClient.SendAsync(ollamaReq, cts.Token).ConfigureAwait(false);
-                    if (ollamaRes.IsSuccessStatusCode)
-                    {
-                        log($"[VRAM] Модель {modelName} выгружена через Ollama API (keep_alive=0).");
+                        var val = item.ValueKind == JsonValueKind.String ? item.GetString() : null;
+                        if (!string.IsNullOrWhiteSpace(val) && !target.Contains(val, StringComparer.OrdinalIgnoreCase))
+                        {
+                            target.Add(val);
+                        }
                     }
                 }
-                catch
-                {
-                    // Не Ollama или модель не загружена — переходим к LM Studio CLI fallback
-                }
-            }
-
-            // 3. Best-effort выгрузка для LM Studio CLI (`lms unload --all`)
-            var cmdExe = Path.Combine(Environment.SystemDirectory, "cmd.exe");
-            using var lmsCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
-            lmsCts.CancelAfter(TimeSpan.FromSeconds(10));
-
-            var lmsResult = await _processRunner.RunAsync(
-                cmdExe,
-                ["/c", "lms", "unload", "--all"],
-                Environment.CurrentDirectory,
-                null,
-                line => log($"[VRAM/lms] {line}"),
-                null,
-                lmsCts.Token).ConfigureAwait(false);
-
-            if (lmsResult.IsSuccess)
-            {
-                log("[VRAM] Модели LM Studio успешно выгружены из видеопамяти (lms unload --all).");
-            }
-            else
-            {
-                log("[VRAM] Предупреждение: автоматическая выгрузка не подтверждена (lms CLI недоступен или модели уже выгружены).");
             }
         }
-        catch (Exception ex)
+        catch
         {
-            log($"[VRAM] Предупреждение при освобождении видеопамяти: {ex.Message}");
+            // Игнорируем не-JSON тело ответа
         }
     }
 
@@ -581,6 +1138,7 @@ public sealed partial class LocalAiService : IDisposable
     public void Dispose()
     {
         _httpClient.Dispose();
+        _vramGate.Dispose();
     }
 
     [GeneratedRegex(@"<think>[\s\S]*?</think>", RegexOptions.IgnoreCase)]

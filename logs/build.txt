@@ -1,28 +1,36 @@
-=== Baseline before AnimationSolverService stage (T-020..T-026) ===
-Previous stage (T-001..T-019b + T-009):
-- dotnet build Universal3DHub.sln -c Release: 0 warnings, 0 errors
-- dotnet test  Universal3DHub.sln -c Release: 200 passed, 0 failed, 0 skipped
-- py_compile Scripts/*.py & tools/*.py: OK
-- bone_mapping.json & handoff/STATE.json: OK
-STATUS: PASS
+=== Verify started: 2026-12-18 00:07:27 +03:00 ===
+== dotnet build ==
+  ╨Ю╨┐╤А╨╡╨┤╨╡╨╗╨╡╨╜╨╕╨╡ ╨┐╤А╨╛╨╡╨║╤В╨╛╨▓ ╨┤╨╗╤П ╨▓╨╛╤Б╤Б╤В╨░╨╜╨╛╨▓╨╗╨╡╨╜╨╕╤П...
+  ╨Т╤Б╨╡ ╨┐╤А╨╛╨╡╨║╤В╤Л ╨╛╨▒╨╜╨╛╨▓╨╗╨╡╨╜╤Л ╨┤╨╗╤П ╨▓╨╛╤Б╤Б╤В╨░╨╜╨╛╨▓╨╗╨╡╨╜╨╕╤П.
+  Universal3DHub -> D:\AAUniversal3DHub_GitHub\Universal3DHub\Universal3DHub\Universal3DHub\bin\Release\net9.0-windows\win-x64\Universal3DHub.dll
+  Universal3DHub.Tests -> D:\AAUniversal3DHub_GitHub\Universal3DHub\Universal3DHub\Universal3DHub.Tests\bin\Release\net9.0-windows\Universal3DHub.Tests.dll
 
-=== T-020 (Шаг 1): bone_mapping.json v3.1.0 + BoneMappingModels/Service ===
-- dotnet build Universal3DHub.sln -c Release: 0 warnings, 0 errors
-- dotnet test  Universal3DHub.sln -c Release: 220 passed, 0 failed, 0 skipped
-- py_compile Scripts/*.py & tools/*.py: OK
-- bone_mapping.json & handoff/STATE.json: OK
-STATUS: PASS
+╨б╨▒╨╛╤А╨║╨░ ╤Г╤Б╨┐╨╡╤И╨╜╨╛ ╨╖╨░╨▓╨╡╤А╤И╨╡╨╜╨░.
+    ╨Я╤А╨╡╨┤╤Г╨┐╤А╨╡╨╢╨┤╨╡╨╜╨╕╨╣: 0
+    ╨Ю╤И╨╕╨▒╨╛╨║: 0
 
-=== T-021 (Шаг 2): AnimationSolverModels + AnimationSolverService Core & Multi-Limb IK ===
-- dotnet build Universal3DHub.sln -c Release: 0 warnings, 0 errors
-- dotnet test  Universal3DHub.sln -c Release: 225 passed, 0 failed, 0 skipped
-- py_compile Scripts/*.py & tools/*.py: OK
-- bone_mapping.json & handoff/STATE.json: OK
-STATUS: PASS
+╨Я╤А╨╛╤И╨╗╨╛ ╨▓╤А╨╡╨╝╨╡╨╜╨╕ 00:00:03.59
+== dotnet test ==
+╨в╨╡╤Б╤В╨╛╨▓╤Л╨╣ ╨╖╨░╨┐╤Г╤Б╨║ ╨┤╨╗╤П D:\AAUniversal3DHub_GitHub\Universal3DHub\Universal3DHub\Universal3DHub.Tests\bin\Release\net9.0-windows\Universal3DHub.Tests.dll (.NETCoreApp,Version=v9.0)
+╨Ю╨▒╤Й╨╡╨╡ ╨║╨╛╨╗╨╕╤З╨╡╤Б╤В╨▓╨╛ ╤В╨╡╤Б╤В╨╛╨▓╤Л╤Е ╤Д╨░╨╣╨╗╨╛╨▓ (1), ╤Б╨╛╨╛╤В╨▓╨╡╤В╤Б╤В╨▓╤Г╤О╤Й╨╕╤Е ╤Г╨║╨░╨╖╨░╨╜╨╜╨╛╨╝╤Г ╤И╨░╨▒╨╗╨╛╨╜╤Г.
 
-=== T-022 (Шаг 3): Procedural Anatomy, Auto-JCM, Physics, Rigid Sockets & 5-Station Conversion ===
-- dotnet build Universal3DHub.sln -c Release: 0 errors (3 xUnit2012 warnings fixed in T-022 closeout)
-- dotnet test  Universal3DHub.sln -c Release: 231 passed, 0 failed, 0 skipped
-- py_compile Scripts/*.py & tools/*.py: OK
-- bone_mapping.json & handoff/STATE.json: OK
+╨Я╤А╨╛╨╣╨┤╨╡╨╜!   : ╨╜╨╡ ╨┐╤А╨╛╨╣╨┤╨╡╨╜╨╛     0, ╨┐╤А╨╛╨╣╨┤╨╡╨╜╨╛   250, ╨┐╤А╨╛╨┐╤Г╤Й╨╡╨╜╨╛     0, ╨▓╤Б╨╡╨│╨╛   250, ╨┤╨╗╨╕╤В╨╡╨╗╤М╨╜╨╛╤Б╤В╤М 3 s. - Universal3DHub.Tests.dll (net9.0)
+== py_compile: Scripts/*.py ==
+  py_compile blender_live_addon.py
+  py_compile blender_ops_hybrid.py
+  py_compile blender_ops_modeling.py
+  py_compile blender_worker.py
+  py_compile max_live_listener.py
+  py_compile max_manual_open.py
+  py_compile max_worker.py
+  py_compile ue5_live_bridge.py
+== py_compile: tools/*.py ==
+  py_compile apply_answer.py
+  py_compile make_bundle.py
+== json ==
+bone_mapping.json ok
+== state ==
+STATE.json ok, turn=agent
+
+Р’РЎРЃ Р—Р•Р›РЃРќРћР•
 STATUS: PASS

@@ -1250,6 +1250,264 @@ def process_static_prop_geometry(meshes: list[bpy.types.Object], user_prompt: st
 
 
 # ---------------------------------------------------------------------------
+# Сверка роста Zoi (165-175 см), углов A-позы, смещения каблука и дескриптор мода
+# ---------------------------------------------------------------------------
+
+ZOI_HEIGHT_MIN_CM = 165.0
+ZOI_HEIGHT_MAX_CM = 175.0
+ZOI_REF_UPPER_ARM_DOWN_DEG = -49.97
+ZOI_REF_ELBOW_BEND_DEG = 35.92
+ZOI_REF_THIGH_SPLAY_DEG = 2.50
+ZOI_TOL_UPPER_ARM_DEG = 6.0
+ZOI_TOL_ELBOW_DEG = 8.0
+ZOI_TOL_THIGH_DEG = 4.0
+
+
+def strip_ucx_collision_meshes(meshes: list[bpy.types.Object]) -> list[str]:
+    removed: list[str] = []
+    for obj in list(meshes):
+        if obj.name.startswith("UCX_"):
+            removed.append(obj.name)
+            bpy.data.objects.remove(obj, do_unlink=True)
+    if removed:
+        log(f"Обратный разбор: удалены служебные меши коллизий UCX ({len(removed)} шт.).")
+    return removed
+
+
+def _vec_angle_deg(v1: Vector, v2: Vector) -> float | None:
+    if v1.length < 1e-5 or v2.length < 1e-5:
+        return None
+    dot_val = max(-1.0, min(1.0, v1.normalized().dot(v2.normalized())))
+    return math.degrees(math.acos(dot_val))
+
+
+def _find_armature_bone_world(armature_obj: bpy.types.Object, names: tuple[str, ...]) -> Vector | None:
+    for n in names:
+        bone = armature_obj.data.bones.get(n)
+        if bone is not None:
+            return armature_obj.matrix_world @ bone.head_local
+    return None
+
+
+def measure_zoi_posture_and_heel(
+    armature_obj: bpy.types.Object | None,
+    meshes: list[bpy.types.Object],
+    heel_offset_cm: float = 0.0,
+) -> dict:
+    """
+    Измеряет габаритный рост (см), углы A-позы (плечи/локти/бёдра) в Z-Up и нижнюю точку MinZ (см)
+    для сверки с эталоном inZOI Zoi (165-175 см, плечи -49.97°, локти +35.92°, бёдра +2.50°).
+    """
+    visible_meshes = [m for m in meshes if not m.name.startswith("UCX_")]
+    min_z = None
+    max_z = None
+    for m in visible_meshes:
+        bbox = [m.matrix_world @ Vector(c) for c in m.bound_box]
+        if not bbox:
+            continue
+        cur_min = min(v.z for v in bbox)
+        cur_max = max(v.z for v in bbox)
+        min_z = cur_min if min_z is None else min(min_z, cur_min)
+        max_z = cur_max if max_z is None else max(max_z, cur_max)
+
+    if min_z is None or max_z is None:
+        if armature_obj is not None and armature_obj.data.bones:
+            pts = [armature_obj.matrix_world @ b.head_local for b in armature_obj.data.bones]
+            pts.extend([armature_obj.matrix_world @ b.tail_local for b in armature_obj.data.bones])
+            min_z = min(p.z for p in pts)
+            max_z = max(p.z for p in pts)
+        else:
+            min_z = 0.0
+            max_z = 0.0
+
+    total_height_cm = round(max(0.0, max_z - min_z), 3)
+    min_z_cm = round(min_z, 3)
+
+    pelvis_head_cm = None
+    skel_head_cm = None
+    upper_arm_deg = None
+    elbow_deg = None
+    thigh_splay_deg = None
+
+    if armature_obj is not None:
+        pelvis_pt = _find_armature_bone_world(armature_obj, ("pelvis", "hip"))
+        head_pt = _find_armature_bone_world(armature_obj, ("head",))
+        if pelvis_pt is not None:
+            pelvis_head_cm = round(pelvis_pt.z, 3)
+        if head_pt is not None:
+            skel_head_cm = round(head_pt.z, 3)
+
+        # Плечи и локти
+        ul = _find_armature_bone_world(armature_obj, ("upperarm_l", "l_upperarm", "lShldrBend", "lShldr"))
+        fl = _find_armature_bone_world(armature_obj, ("lowerarm_l", "l_forearm", "lForearmBend", "lForeArm"))
+        hl = _find_armature_bone_world(armature_obj, ("hand_l", "l_hand", "lHand"))
+        ur = _find_armature_bone_world(armature_obj, ("upperarm_r", "r_upperarm", "rShldrBend", "rShldr"))
+        fr = _find_armature_bone_world(armature_obj, ("lowerarm_r", "r_forearm", "rForearmBend", "rForeArm"))
+        hr = _find_armature_bone_world(armature_obj, ("hand_r", "r_hand", "rHand"))
+
+        arm_angles: list[float] = []
+        elbow_angles: list[float] = []
+        for u_pt, f_pt, h_pt in ((ul, fl, hl), (ur, fr, hr)):
+            if u_pt is not None and f_pt is not None:
+                v_arm = f_pt - u_pt
+                horiz_len = math.hypot(v_arm.x, v_arm.y)
+                if horiz_len > 1e-4 or abs(v_arm.z) > 1e-4:
+                    arm_angles.append(math.degrees(math.atan2(v_arm.z, max(horiz_len, 1e-5))))
+                if h_pt is not None:
+                    v_fore = h_pt - f_pt
+                    bend = _vec_angle_deg(v_arm, v_fore)
+                    if bend is not None:
+                        elbow_angles.append(bend)
+
+        if arm_angles:
+            upper_arm_deg = round(sum(arm_angles) / len(arm_angles), 2)
+        if elbow_angles:
+            elbow_deg = round(sum(elbow_angles) / len(elbow_angles), 2)
+
+        # Бёдра (отвод наружу от вертикали -Z)
+        tl = _find_armature_bone_world(armature_obj, ("thigh_l", "l_thigh", "lThighBend", "lThigh"))
+        cl = _find_armature_bone_world(armature_obj, ("calf_l", "l_shin", "lShin"))
+        tr = _find_armature_bone_world(armature_obj, ("thigh_r", "r_thigh", "rThighBend", "rThigh"))
+        cr = _find_armature_bone_world(armature_obj, ("calf_r", "r_shin", "rShin"))
+
+        splay_angles: list[float] = []
+        for t_pt, c_pt in ((tl, cl), (tr, cr)):
+            if t_pt is not None and c_pt is not None:
+                v_leg = c_pt - t_pt
+                if abs(v_leg.z) > 1e-4:
+                    splay_angles.append(math.degrees(math.atan2(abs(v_leg.x), abs(v_leg.z))))
+        if splay_angles:
+            thigh_splay_deg = round(sum(splay_angles) / len(splay_angles), 2)
+
+    deviations: dict[str, float] = {}
+    pose_ok = True
+    if upper_arm_deg is not None:
+        dev_arm = round(upper_arm_deg - ZOI_REF_UPPER_ARM_DOWN_DEG, 2)
+        deviations["upperArmDownDeg"] = dev_arm
+        if abs(dev_arm) > ZOI_TOL_UPPER_ARM_DEG:
+            pose_ok = False
+    if elbow_deg is not None:
+        dev_elbow = round(elbow_deg - ZOI_REF_ELBOW_BEND_DEG, 2)
+        deviations["elbowForwardBendDeg"] = dev_elbow
+        if abs(dev_elbow) > ZOI_TOL_ELBOW_DEG:
+            pose_ok = False
+    if thigh_splay_deg is not None:
+        dev_thigh = round(thigh_splay_deg - ZOI_REF_THIGH_SPLAY_DEG, 2)
+        deviations["thighOutwardSplayDeg"] = dev_thigh
+        if abs(dev_thigh) > ZOI_TOL_THIGH_DEG:
+            pose_ok = False
+
+    height_ok = (ZOI_HEIGHT_MIN_CM <= total_height_cm <= ZOI_HEIGHT_MAX_CM) if total_height_cm > 1.0 else False
+    grounded_at_zero = abs(min_z_cm - heel_offset_cm) <= 1.0 or abs(min_z_cm) <= 1.0
+
+    return {
+        "totalHeightCm": total_height_cm,
+        "expectedHeightMinCm": ZOI_HEIGHT_MIN_CM,
+        "expectedHeightMaxCm": ZOI_HEIGHT_MAX_CM,
+        "heightWithinZoiRange": height_ok,
+        "skeletonHeadHeightCm": skel_head_cm,
+        "pelvisHeightCm": pelvis_head_cm,
+        "upperArmDownDeg": upper_arm_deg,
+        "elbowForwardBendDeg": elbow_deg,
+        "thighOutwardSplayDeg": thigh_splay_deg,
+        "aPoseDeviationsDeg": deviations,
+        "aPoseMatchesZoi": pose_ok,
+        "minZCm": min_z_cm,
+        "heelOffsetCm": round(float(heel_offset_cm), 3),
+        "groundedAtZero": grounded_at_zero,
+    }
+
+
+def apply_heel_offset_grounding(
+    armature_obj: bpy.types.Object | None,
+    meshes: list[bpy.types.Object],
+    heel_offset_cm: float,
+    auto_ground: bool = False,
+) -> float:
+    """
+    Применяет выравнивание по полу/каблуку (heelOffsetCm) с сохранением корневой кости root в (0,0,0):
+    - при auto_ground выравнивает нижнюю границу мешей к Z=0 (или Z=heel_offset_cm для обуви без рига);
+    - при heel_offset_cm != 0 у скелетного персонажа поднимает таз/меши без смещения 'root'.
+    """
+    visible_meshes = [m for m in meshes if not m.name.startswith("UCX_")]
+    if not visible_meshes:
+        return 0.0
+
+    cur_min_z = min(
+        min((m.matrix_world @ Vector(c)).z for c in m.bound_box)
+        for m in visible_meshes
+    )
+
+    shift_z = 0.0
+    if auto_ground:
+        target_floor = float(heel_offset_cm) if armature_obj is None else 0.0
+        shift_z = target_floor - cur_min_z
+    elif abs(heel_offset_cm) > 1e-4 and armature_obj is not None:
+        shift_z = float(heel_offset_cm)
+
+    if abs(shift_z) <= 1e-4:
+        return 0.0
+
+    if armature_obj is None:
+        for m in visible_meshes:
+            m.location.z += shift_z
+            apply_object_transforms(m, location=True, rotation=False, scale=False)
+        log(f"Grounding / HeelOffset (Static/Mesh): сдвиг Z={shift_z:+.2f} см (MinZ {cur_min_z:.2f} -> {cur_min_z + shift_z:.2f}).")
+        return round(shift_z, 3)
+
+    # Для скелета оставляем root в (0,0,0), смещая меши и тазовую цепочку (pelvis/hip) в Edit Mode
+    activate_object(armature_obj)
+    bpy.ops.object.mode_set(mode="EDIT")
+    root_eb = armature_obj.data.edit_bones.get("root")
+    for eb in armature_obj.data.edit_bones:
+        if eb.name == "root":
+            eb.head = Vector((0.0, 0.0, 0.0))
+            if (eb.tail - eb.head).length < 1e-4:
+                eb.tail = Vector((0.0, 0.0, 10.0))
+            continue
+        eb.head.z += shift_z
+        eb.tail.z += shift_z
+    bpy.ops.object.mode_set(mode="OBJECT")
+
+    for m in visible_meshes:
+        m.location.z += shift_z
+        apply_object_transforms(m, location=True, rotation=False, scale=False)
+
+    log(f"HeelOffset / Grounding (Skeleton): сдвиг +{shift_z:.2f} см при фиксированном root=(0,0,0).")
+    return round(shift_z, 3)
+
+
+def build_mod_descriptor_payload(
+    manifest: dict,
+    posture_metrics: dict,
+    material_slots: list[str],
+    meshes: list[bpy.types.Object],
+    fbx_path: Path,
+) -> dict:
+    clean_name = re.sub(r"[^A-Za-z0-9_\-]+", "_", str(manifest.get("assetName", "ModKit_Asset")).strip()) or "ModKit_Asset"
+    ucx_names = sorted({m.name for m in meshes if m.name.startswith("UCX_")})
+    return {
+        "schemaVersion": "1.0",
+        "modId": f"hub_{clean_name.lower()}",
+        "displayName": str(manifest.get("assetName", clean_name)),
+        "cleanAssetName": clean_name,
+        "assetType": str(manifest.get("assetType", "Clothing")),
+        "targetSkeleton": str(manifest.get("targetSkeleton", "InzoiBase")),
+        "entryFbx": fbx_path.name,
+        "texturesDir": "Textures",
+        "coordinateSystem": {
+            "upAxis": "+Z",
+            "forwardAxis": "+X",
+            "unitScaleCm": 1.0,
+            "normalFormat": "DirectX",
+        },
+        "zoiSpec": posture_metrics,
+        "materialSlots": material_slots,
+        "ucxCollisionMeshes": ucx_names,
+    }
+
+
+# ---------------------------------------------------------------------------
 # Нормализация слотов материалов (ModKit требует латиницу без пробелов)
 # ---------------------------------------------------------------------------
 
@@ -1507,23 +1765,33 @@ def main() -> int:
     is_cross_gen = is_genesis_skeleton_key(profile_key) and target_gen_key is not None and target_gen_key in mapping_doc.get("profiles", {})
     export_morphs = bool(rigging_opts.get("exportMorphs", False))
     preserve_custom_proportions = bool(rigging_opts.get("preserveCustomProportions", False))
+    heel_offset_cm = float(rigging_opts.get("heelOffsetCm", manifest.get("heelOffsetCm", 0.0)) or 0.0)
+    auto_ground = bool(rigging_opts.get("autoGroundFloor", False))
+    is_unpack_op = (operation == "unpack_modkit")
 
     # Применяем отложенные модификаторы перед обработкой геометрии и весов (кроме случаев сохранения Shape Keys)
     if not export_morphs:
         for m in meshes:
             apply_all_mesh_modifiers_except_armature(m)
 
-    # 1. Выравнивание координатных осей (+90° ToModKit/UE5 / -90° ToDaz / Z-Up для промежуточной обработки Genesis <-> Genesis)
-    align_coordinate_axes("ToModKit" if is_cross_gen else direction, primary_armature, meshes, mapping_profile)
+    # При обратном разборе из ModKit (unpack_modkit или ToDaz с UCX) убираем коллизии UCX_*
+    if (is_unpack_op or direction == "ToDaz") and not bool(rigging_opts.get("keepUcxCollisions", False)):
+        strip_ucx_collision_meshes(meshes)
+        meshes = get_meshes()
+
+    # 1. Выравниваем сцену в Z-Up для всех промежуточных операций (поза, рост, каблук, перенос весов)
+    # Финальный разворот Z-Up -> Y-Up (ToDaz) выполняется строго перед экспортом DAZ FBX.
+    align_coordinate_axes("ToModKit", primary_armature, meshes, mapping_profile)
 
     # 2. Обработка StaticProp vs Skeletal (Clothing / Hair / Character / Animation / Genesis <-> Genesis)
     if asset_type == "StaticProp":
-        process_static_prop_geometry(meshes, str(manifest.get("aiDirectives", {}).get("userPrompt", "")))
+        if not is_unpack_op and direction != "ToDaz":
+            process_static_prop_geometry(meshes, str(manifest.get("aiDirectives", {}).get("userPrompt", "")))
         manifest["unmappedBones"] = []
     elif is_cross_gen:
         target_gen_profile = mapping_doc["profiles"][target_gen_key]
         if primary_armature is not None:
-            apply_cross_genesis_pose_correction_result = apply_a_pose_correction(
+            apply_a_pose_correction(
                 primary_armature,
                 meshes,
                 mapping_profile,
@@ -1557,12 +1825,24 @@ def main() -> int:
             unmapped_all.update(unmapped_arm)
 
         manifest["unmappedBones"] = sorted(unmapped_all)
-        # Переводим обратно в Y-Up для экспорта FBX обратно в DAZ Studio
-        align_coordinate_axes("ToDaz", primary_armature, meshes, target_gen_profile)
     else:
         # Коррекция дельты T/A-позы из выбранного профиля (G1/G2/G3/G8/G9 <-> InzoiBase/UE5)
         if primary_armature is not None and not export_morphs:
             apply_a_pose_correction(primary_armature, meshes, mapping_profile, direction, asset_type)
+
+        # Обратное масштабирование роста InzoiBase -> DAZ при обратном переносе (ToDaz)
+        if direction == "ToDaz" and not preserve_custom_proportions:
+            coord_cfg = mapping_profile.get("coordinateSystem", {})
+            daz_scale = float(coord_cfg.get("uniformHeightScaleToDaz", 1.0593))
+            if abs(daz_scale - 1.0) > 5e-3:
+                log(f"Обратное масштабирование роста InzoiBase -> DAZ: {daz_scale:.4f}.")
+                if primary_armature is not None:
+                    primary_armature.scale = primary_armature.scale * daz_scale
+                    apply_object_transforms(primary_armature, location=False, rotation=False, scale=True)
+                for m in meshes:
+                    if m.parent != primary_armature:
+                        m.scale = m.scale * daz_scale
+                    apply_object_transforms(m, location=False, rotation=False, scale=True)
 
         # Авто-посадка одежды по референсу Zoi (ToModKit и только для целевого скелета InzoiBase)
         if direction != "ToDaz" and target_skeleton == "InzoiBase" and asset_type in ("Clothing", "Hair"):
@@ -1605,6 +1885,22 @@ def main() -> int:
 
         manifest["unmappedBones"] = sorted(unmapped_all)
 
+    # 2b. Смещение каблука (heelOffsetCm) / заземление пола и замер Zoi роста + углов A-позы (строго в Z-Up)
+    ground_shift_cm = 0.0
+    if abs(heel_offset_cm) > 1e-4 or auto_ground:
+        ground_shift_cm = apply_heel_offset_grounding(primary_armature, meshes, heel_offset_cm, auto_ground=auto_ground)
+
+    zoi_posture_metrics = measure_zoi_posture_and_heel(primary_armature, meshes, heel_offset_cm=heel_offset_cm)
+    zoi_posture_metrics["groundShiftAppliedCm"] = ground_shift_cm
+    manifest["zoiPostureMetrics"] = zoi_posture_metrics
+    save_json(job_dir / "zoi_posture_metrics.json", zoi_posture_metrics)
+    log(
+        f"Zoi QA (Z-Up): height={zoi_posture_metrics['totalHeightCm']}cm "
+        f"(ok={zoi_posture_metrics['heightWithinZoiRange']}), "
+        f"aPoseOk={zoi_posture_metrics['aPoseMatchesZoi']}, "
+        f"minZ={zoi_posture_metrics['minZCm']}cm, heel={heel_offset_cm}cm."
+    )
+
     # 3. Анимация: ресемплинг FPS (30 fps) и удаление мешей для целевого Animation FBX
     if asset_type == "Animation":
         bpy.context.scene.render.fps = target_fps
@@ -1614,16 +1910,33 @@ def main() -> int:
             meshes = []
 
     # 4. Санитизация слотов материалов и экспорт спецификации Principled BSDF (materials_spec.json)
-    manifest["materialSlots"] = sanitize_material_slots(meshes)
+    if direction == "ToDaz" or is_unpack_op:
+        # При обратном переносе в Blender/DAZ не навязываем префикс MI_
+        manifest["materialSlots"] = [
+            s.material.name
+            for m in meshes if not m.name.startswith("UCX_")
+            for s in m.material_slots if s.material is not None
+        ]
+    else:
+        manifest["materialSlots"] = sanitize_material_slots(meshes)
     manifest["materialSpecsPath"] = extract_and_save_material_specs(job_dir, meshes)
+
+    # Сохраняем дескриптор мода для ModKit (при ToModKit)
+    if direction != "ToDaz" and not is_cross_gen and target_skeleton == "InzoiBase":
+        descriptor_payload = build_mod_descriptor_payload(manifest, zoi_posture_metrics, manifest["materialSlots"], meshes, fbx_path)
+        descriptor_path = job_dir / "mod_descriptor.json"
+        save_json(descriptor_path, descriptor_payload)
+        manifest["modDescriptorPath"] = str(descriptor_path)
 
     # 5. Рендер 2–3 превью-скриншотов для VLM-инспектора (LocalAiService)
     if meshes:
         manifest["previewRenders"] = render_vlm_previews(job_dir, meshes)
 
-    # 6. Финальный экспорт FBX обратно в current.fbx
+    # 6. Финальный разворот осей (для ToDaz -> Y-Up) и экспорт FBX обратно в current.fbx
     is_anim = asset_type == "Animation"
     if direction == "ToDaz" or is_cross_gen:
+        target_daz_prof = mapping_doc.get("profiles", {}).get(target_gen_key, mapping_profile) if target_gen_key else mapping_profile
+        align_coordinate_axes("ToDaz", primary_armature, meshes, target_daz_prof)
         export_fbx_for_daz(fbx_path, export_anim=is_anim, use_selection=False)
     elif target_skeleton == "UnityHumanoid":
         export_fbx_for_unity(fbx_path, export_anim=is_anim, bake_anim=is_anim, use_selection=False, use_mesh_modifiers=False)

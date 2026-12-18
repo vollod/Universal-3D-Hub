@@ -4,6 +4,7 @@ using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using System.Text.RegularExpressions;
+using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using Universal3DHub.Models;
 
@@ -19,13 +20,94 @@ public sealed record ModKitPrepareOptions(
     bool? KnownHasUv1 = null,
     bool? KnownWeightsNormalized = null,
     int? KnownMaxBoneInfluences = null,
-    double[]? KnownRootPosition = null);
+    double[]? KnownRootPosition = null,
+    double? KnownHeightCm = null,
+    double? KnownUpperArmDownDeg = null,
+    double? KnownElbowForwardBendDeg = null,
+    double? KnownThighOutwardSplayDeg = null,
+    double? KnownHeelOffsetCm = null,
+    double? KnownMinZCm = null,
+    bool GenerateModDescriptor = true,
+    string ModVersion = "1.0.0",
+    bool RequireZoiHeightAndPoseCheck = false);
 
 public sealed record ModKitQaIssue(
     [property: JsonPropertyName("code")] string Code,
     [property: JsonPropertyName("severity")] string Severity,
     [property: JsonPropertyName("category")] string Category,
     [property: JsonPropertyName("detail")] string Detail);
+
+public sealed record ModKitZoiPostureMetrics(
+    [property: JsonPropertyName("heightCm")] double? HeightCm,
+    [property: JsonPropertyName("expectedMinHeightCm")] double ExpectedMinHeightCm,
+    [property: JsonPropertyName("expectedMaxHeightCm")] double ExpectedMaxHeightCm,
+    [property: JsonPropertyName("heightWithinRange")] bool? HeightWithinRange,
+    [property: JsonPropertyName("upperArmDownDeg")] double? UpperArmDownDeg,
+    [property: JsonPropertyName("elbowForwardBendDeg")] double? ElbowForwardBendDeg,
+    [property: JsonPropertyName("thighOutwardSplayDeg")] double? ThighOutwardSplayDeg,
+    [property: JsonPropertyName("aPoseWithinTolerance")] bool? APoseWithinTolerance,
+    [property: JsonPropertyName("aPoseDeviationsDeg")] IReadOnlyDictionary<string, double> APoseDeviations,
+    [property: JsonPropertyName("heelOffsetCm")] double HeelOffsetCm,
+    [property: JsonPropertyName("minZCm")] double? MinZCm,
+    [property: JsonPropertyName("groundedAtZero")] bool? GroundedAtZero,
+    [property: JsonPropertyName("postureVerified")] bool PostureVerified);
+
+public sealed record ModKitCoordinateDescriptor(
+    [property: JsonPropertyName("upAxis")] string UpAxis,
+    [property: JsonPropertyName("forwardAxis")] string ForwardAxis,
+    [property: JsonPropertyName("unitScaleCm")] double UnitScaleCm,
+    [property: JsonPropertyName("normalFormat")] string NormalFormat);
+
+public sealed record ModKitTextureMapEntry(
+    [property: JsonPropertyName("materialSlot")] string MaterialSlot,
+    [property: JsonPropertyName("diffuse")] string? Diffuse,
+    [property: JsonPropertyName("normal")] string? Normal,
+    [property: JsonPropertyName("orm")] string? Orm,
+    [property: JsonPropertyName("mask")] string? Mask);
+
+public sealed record ModKitModDescriptor(
+    [property: JsonPropertyName("schemaVersion")] string SchemaVersion,
+    [property: JsonPropertyName("modId")] string ModId,
+    [property: JsonPropertyName("displayName")] string DisplayName,
+    [property: JsonPropertyName("cleanAssetName")] string CleanAssetName,
+    [property: JsonPropertyName("assetType")] string AssetType,
+    [property: JsonPropertyName("targetSkeleton")] string TargetSkeleton,
+    [property: JsonPropertyName("version")] string Version,
+    [property: JsonPropertyName("createdUtc")] string CreatedUtc,
+    [property: JsonPropertyName("entryFbx")] string EntryFbx,
+    [property: JsonPropertyName("texturesDir")] string TexturesDir,
+    [property: JsonPropertyName("qaReportFile")] string QaReportFile,
+    [property: JsonPropertyName("coordinateSystem")] ModKitCoordinateDescriptor CoordinateSystem,
+    [property: JsonPropertyName("zoiSpec")] ModKitZoiPostureMetrics ZoiSpec,
+    [property: JsonPropertyName("materialSlots")] IReadOnlyList<string> MaterialSlots,
+    [property: JsonPropertyName("textureMaps")] IReadOnlyList<ModKitTextureMapEntry> TextureMaps,
+    [property: JsonPropertyName("ucxCollisionMeshes")] IReadOnlyList<string> UcxCollisionMeshes,
+    [property: JsonPropertyName("qaPassed")] bool QaPassed,
+    [property: JsonPropertyName("tags")] IReadOnlyList<string> Tags);
+
+public sealed record ModKitUnpackProvenance(
+    [property: JsonPropertyName("sourceStation")] string SourceStation,
+    [property: JsonPropertyName("targetStation")] string TargetStation,
+    [property: JsonPropertyName("normalConvention")] string NormalConvention,
+    [property: JsonPropertyName("upAxis")] string UpAxis,
+    [property: JsonPropertyName("forwardAxis")] string ForwardAxis,
+    [property: JsonPropertyName("unitScaleCm")] double UnitScaleCm,
+    [property: JsonPropertyName("inverseScaleToDaz")] double InverseScaleToDaz,
+    [property: JsonPropertyName("unpackedAtUtc")] string UnpackedAtUtc);
+
+public sealed record ModKitUnpackResult(
+    bool Ok,
+    string Summary,
+    string Error,
+    string SourcePackageDir,
+    string SourceFbxPath,
+    string WorkingFbxPath,
+    string UnpackedTexturesDir,
+    string MaterialsSpecPath,
+    string? DescriptorPath,
+    IReadOnlyList<string> ConvertedTextures,
+    ModKitZoiPostureMetrics? ZoiMetrics = null,
+    ModKitUnpackProvenance? Provenance = null);
 
 public sealed record ModKitQaChecks(
     [property: JsonPropertyName("skeletonTarget")] string SkeletonTarget,
@@ -49,7 +131,8 @@ public sealed record ModKitQaChecks(
     [property: JsonPropertyName("nonPowerOfTwoTextures")] IReadOnlyList<string> NonPowerOfTwoTextures,
     [property: JsonPropertyName("materialSlotCount")] int MaterialSlotCount,
     [property: JsonPropertyName("invalidMaterialSlots")] IReadOnlyList<string> InvalidMaterialSlots,
-    [property: JsonPropertyName("usedBlenderHeadless")] bool UsedBlenderHeadless);
+    [property: JsonPropertyName("usedBlenderHeadless")] bool UsedBlenderHeadless,
+    [property: JsonPropertyName("zoiPosture")] ModKitZoiPostureMetrics? ZoiPosture = null);
 
 public sealed record ModKitQaReport(
     [property: JsonPropertyName("assetName")] string AssetName,
@@ -66,7 +149,8 @@ public sealed record ModKitQaReport(
     [property: JsonPropertyName("checks")] ModKitQaChecks Checks,
     [property: JsonPropertyName("copiedTextures")] IReadOnlyList<string> CopiedTextures,
     [property: JsonPropertyName("issues")] IReadOnlyList<ModKitQaIssue> Issues,
-    [property: JsonPropertyName("summary")] string Summary);
+    [property: JsonPropertyName("summary")] string Summary,
+    [property: JsonPropertyName("modDescriptorPath")] string? ModDescriptorPath = null);
 
 public sealed record ModKitPackageResult(
     bool Ok,
@@ -77,10 +161,22 @@ public sealed record ModKitPackageResult(
     string TexturesDir,
     string ReportPath,
     ModKitQaReport? Report,
-    string? ReportJson = null);
+    string? ReportJson = null,
+    string? ModDescriptorPath = null,
+    ModKitModDescriptor? Descriptor = null);
 
 public sealed partial class ModKitAdapter : IBidirectionalNode
 {
+    public const double ZoiHeightMinCm = 165.0;
+    public const double ZoiHeightMaxCm = 175.0;
+    public const double ZoiRefUpperArmDownDeg = -49.97;
+    public const double ZoiRefElbowBendDeg = 35.92;
+    public const double ZoiRefThighSplayDeg = 2.50;
+    public const double ZoiUpperArmToleranceDeg = 6.0;
+    public const double ZoiElbowToleranceDeg = 8.0;
+    public const double ZoiThighToleranceDeg = 4.0;
+    public const double InverseScaleToDaz = 1.0593;
+
     private static readonly JsonSerializerOptions ReportJsonOptions = new()
     {
         WriteIndented = true
@@ -90,56 +186,45 @@ public sealed partial class ModKitAdapter : IBidirectionalNode
 
     public NodeType NodeType => NodeType.ModKit;
 
-    public Task<NodeExecutionResult> ExportToWorkspaceAsync(
+    public async Task<NodeExecutionResult> ExportToWorkspaceAsync(
         JobContext context,
         StepExecutionMode mode,
         CancellationToken ct)
     {
-        return Task.Run(() =>
+        ct.ThrowIfCancellationRequested();
+        var projectAssetDir = Path.Combine(context.Settings.ModKitProjectsDir, SanitizeName(context.Manifest.AssetName));
+
+        if (mode == StepExecutionMode.Manual)
         {
-            ct.ThrowIfCancellationRequested();
-            var projectAssetDir = Path.Combine(context.Settings.ModKitProjectsDir, SanitizeName(context.Manifest.AssetName));
-
-            if (mode == StepExecutionMode.Manual)
+            Directory.CreateDirectory(projectAssetDir);
+            Process.Start(new ProcessStartInfo("explorer.exe", ProcessRunnerService.QuoteArgument(projectAssetDir))
             {
-                Directory.CreateDirectory(projectAssetDir);
-                Process.Start(new ProcessStartInfo("explorer.exe", ProcessRunnerService.QuoteArgument(projectAssetDir))
-                {
-                    UseShellExecute = true
-                });
+                UseShellExecute = true
+            });
 
-                context.Log($"[ModKit/Manual] Открыта папка ModKit ({projectAssetDir}). Поместите FBX в {context.Manifest.FbxFilePath} и нажмите «Продолжить».");
-                return new NodeExecutionResult(
-                    true,
-                    RequiresManualPause: true,
-                    Message: "Ожидание экспорта ассета из inZOI ModKit в буфер.");
-            }
+            context.Log($"[ModKit/Manual] Открыта папка ModKit ({projectAssetDir}). Поместите FBX в {context.Manifest.FbxFilePath} и нажмите «Продолжить».");
+            return new NodeExecutionResult(
+                true,
+                RequiresManualPause: true,
+                Message: "Ожидание экспорта ассета из inZOI ModKit в буфер.");
+        }
 
-            if (!Directory.Exists(projectAssetDir))
-            {
-                var err = $"Папка проекта inZOI ModKit не найдена: {projectAssetDir}";
-                context.ReportCliError(err);
-                return new NodeExecutionResult(false, false, err, err);
-            }
+        var unpackResult = await UnpackModKitAssetAsync(
+            context,
+            sourcePackageDirOverride: projectAssetDir,
+            convertTexturesToOpenGl: true,
+            runBlenderHeadlessPass: false,
+            liveBridgeService: null,
+            ct: ct).ConfigureAwait(false);
 
-            var fbxCandidate = Directory.GetFiles(projectAssetDir, "*.fbx", SearchOption.AllDirectories).FirstOrDefault();
-            if (fbxCandidate is null)
-            {
-                var err = $"В папке ModKit не найден исходный FBX для обратного переноса: {projectAssetDir}";
-                context.ReportCliError(err);
-                return new NodeExecutionResult(false, false, err, err);
-            }
+        if (!unpackResult.Ok)
+        {
+            context.ReportCliError(unpackResult.Error);
+            return new NodeExecutionResult(false, false, unpackResult.Error, unpackResult.Error);
+        }
 
-            var targetDir = Path.GetDirectoryName(context.Manifest.FbxFilePath);
-            if (!string.IsNullOrWhiteSpace(targetDir))
-            {
-                Directory.CreateDirectory(targetDir);
-            }
-
-            File.Copy(fbxCandidate, context.Manifest.FbxFilePath, overwrite: true);
-            context.Log($"[ModKit/Auto] FBX из ModKit скопирован в буфер: {context.Manifest.FbxFilePath}");
-            return new NodeExecutionResult(true, false, "Ассет выгружен из ModKit.");
-        }, ct);
+        context.Log($"[ModKit/Auto] {unpackResult.Summary}");
+        return new NodeExecutionResult(true, false, unpackResult.Summary);
     }
 
     public async Task<NodeExecutionResult> ImportFromWorkspaceAsync(
@@ -183,8 +268,9 @@ public sealed partial class ModKitAdapter : IBidirectionalNode
     /// <summary>
     /// Полный конвейер подготовки и QA-аудита пакета под inZOI ModKit (prepare_modkit_package):
     /// проверка/подготовка костей InzoiBase, ограничение весов <= 4 + Normalize All,
-    /// проверка root в (0,0,0), UV1 (Lightmap), UCX_ коллизий для StaticProp,
-    /// конвертация и аудит PBR-текстур (_D, DirectX _N, _ORM, _M) и запись modkit_qa_report.json.
+    /// проверка root в (0,0,0), роста Zoi (165-175 см), углов A-позы и смещения каблука,
+    /// UV1 (Lightmap), UCX_ коллизий для StaticProp, конвертация и аудит PBR-текстур (_D, DirectX _N, _ORM, _M)
+    /// и запись modkit_qa_report.json + mod_descriptor.json.
     /// </summary>
     public async Task<ModKitPackageResult> PrepareModKitPackageAsync(
         JobContext context,
@@ -211,6 +297,7 @@ public sealed partial class ModKitAdapter : IBidirectionalNode
 
         var destFbx = Path.Combine(targetProjectDir, $"{assetFolder}.fbx");
         var reportPath = Path.Combine(targetProjectDir, "modkit_qa_report.json");
+        var descriptorPath = Path.Combine(targetProjectDir, "mod_descriptor.json");
 
         var issues = new List<ModKitQaIssue>();
         void AddIssue(string code, string severity, string category, string detail)
@@ -484,6 +571,10 @@ public sealed partial class ModKitAdapter : IBidirectionalNode
             }
         }
 
+        // 3b. Сверка роста Zoi (165-175 см), углов A-позы и смещения каблука (heelOffsetCm)
+        var workerMetrics = TryLoadZoiPostureMetrics(context.JobDirectory, Path.GetDirectoryName(fbxPath), targetProjectDir);
+        var zoiPosture = EvaluateZoiPostureAndHeel(context.Manifest.AssetType, options, workerMetrics, AddIssue);
+
         // 4. Слоты материалов
         var materialSlots = context.Manifest.MaterialSlots ?? [];
         var invalidSlots = materialSlots.Where(s => !ValidMaterialSlotRegex().IsMatch(s)).ToList();
@@ -522,11 +613,32 @@ public sealed partial class ModKitAdapter : IBidirectionalNode
             NonPowerOfTwoTextures: nonPotTextures,
             MaterialSlotCount: materialSlots.Count,
             InvalidMaterialSlots: invalidSlots,
-            UsedBlenderHeadless: usedBlenderHeadless);
+            UsedBlenderHeadless: usedBlenderHeadless,
+            ZoiPosture: zoiPosture);
 
         var summary = passed
             ? $"inZOI ModKit пакет готов [{assetFolder}]: FBX={Path.GetFileName(destFbx)}, DirectX _N={hasNormalN}, _ORM={hasOrm}, UCX={ucxMeshes.Count}, ошибок=0 (предупреждений={warningCount})."
             : $"inZOI ModKit QA [{assetFolder}]: найдено ошибок={errorCount}, предупреждений={warningCount}.";
+
+        ModKitModDescriptor? descriptor = null;
+        string? writtenDescriptorPath = null;
+        if (options.GenerateModDescriptor)
+        {
+            descriptor = BuildModDescriptor(
+                context,
+                assetFolder,
+                destFbx,
+                stagedTexturePaths,
+                materialSlots,
+                ucxMeshes,
+                zoiPosture,
+                passed,
+                options.ModVersion);
+            var descriptorJson = JsonSerializer.Serialize(descriptor, ReportJsonOptions);
+            await File.WriteAllTextAsync(descriptorPath, descriptorJson, Encoding.UTF8, ct).ConfigureAwait(false);
+            writtenDescriptorPath = descriptorPath;
+            context.Log($"[ModKit] Дескриптор мода сохранён: {descriptorPath}");
+        }
 
         var report = new ModKitQaReport(
             AssetName: context.Manifest.AssetName,
@@ -543,7 +655,8 @@ public sealed partial class ModKitAdapter : IBidirectionalNode
             Checks: checks,
             CopiedTextures: copiedTextures,
             Issues: issues,
-            Summary: summary);
+            Summary: summary,
+            ModDescriptorPath: writtenDescriptorPath);
 
         var reportJson = JsonSerializer.Serialize(report, ReportJsonOptions);
         await File.WriteAllTextAsync(reportPath, reportJson, Encoding.UTF8, ct).ConfigureAwait(false);
@@ -554,6 +667,10 @@ public sealed partial class ModKitAdapter : IBidirectionalNode
             Directory.CreateDirectory(outboxDir);
             File.Copy(destFbx, Path.Combine(outboxDir, $"{assetFolder}.fbx"), overwrite: true);
             await File.WriteAllTextAsync(Path.Combine(outboxDir, "modkit_qa_report.json"), reportJson, Encoding.UTF8, ct).ConfigureAwait(false);
+            if (writtenDescriptorPath is not null && File.Exists(writtenDescriptorPath))
+            {
+                File.Copy(writtenDescriptorPath, Path.Combine(outboxDir, "mod_descriptor.json"), overwrite: true);
+            }
         }
 
         context.Log($"[ModKit] Пакет подготовлен в {targetProjectDir} | QA-отчёт сохранён: {reportPath}");
@@ -569,7 +686,660 @@ public sealed partial class ModKitAdapter : IBidirectionalNode
             targetTexturesDir,
             reportPath,
             report,
-            reportJson);
+            reportJson,
+            writtenDescriptorPath,
+            descriptor);
+    }
+
+    /// <summary>
+    /// Обратный разбор (unpack) пакета inZOI ModKit (.fbx + mod_descriptor.json + Textures _D/_N/_ORM/_M)
+    /// обратно в формат Blender/DAZ: копирует FBX, инвертирует DirectX _N -> OpenGL Normal (Y-flip),
+    /// распаковывает _ORM в отдельные карты _AO / _Roughness / _Metallic, сохраняет materials_spec.json (OpenGL)
+    /// и при наличии Blender headless прогоняет очистку UCX_ / ре-таргетинг InzoiBase -> DAZ.
+    /// </summary>
+    public async Task<ModKitUnpackResult> UnpackModKitAssetAsync(
+        JobContext context,
+        string? sourcePackageDirOverride = null,
+        bool convertTexturesToOpenGl = true,
+        bool runBlenderHeadlessPass = false,
+        LiveBridgeService? liveBridgeService = null,
+        CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(context);
+        ct.ThrowIfCancellationRequested();
+
+        var packageDir = !string.IsNullOrWhiteSpace(sourcePackageDirOverride)
+            ? sourcePackageDirOverride
+            : Path.Combine(context.Settings.ModKitProjectsDir, SanitizeName(context.Manifest.AssetName));
+
+        if (!Directory.Exists(packageDir))
+        {
+            var err = $"Папка проекта inZOI ModKit не найдена: {packageDir}";
+            return new ModKitUnpackResult(false, string.Empty, err, packageDir, string.Empty, string.Empty, string.Empty, string.Empty, null, []);
+        }
+
+        var fbxCandidate = Directory.GetFiles(packageDir, "*.fbx", SearchOption.AllDirectories)
+            .OrderBy(p => p.Length)
+            .FirstOrDefault();
+        if (fbxCandidate is null)
+        {
+            var err = $"В папке ModKit не найден исходный FBX для обратного переноса: {packageDir}";
+            return new ModKitUnpackResult(false, string.Empty, err, packageDir, string.Empty, string.Empty, string.Empty, string.Empty, null, []);
+        }
+
+        var workingFbx = string.IsNullOrWhiteSpace(context.Manifest.FbxFilePath)
+            ? Path.Combine(context.JobDirectory, $"{SanitizeName(context.Manifest.AssetName)}_unpacked.fbx")
+            : context.Manifest.FbxFilePath;
+
+        var fbxTargetDir = Path.GetDirectoryName(workingFbx);
+        if (!string.IsNullOrWhiteSpace(fbxTargetDir))
+        {
+            Directory.CreateDirectory(fbxTargetDir);
+        }
+
+        File.Copy(fbxCandidate, workingFbx, overwrite: true);
+        context.Manifest.FbxFilePath = workingFbx;
+
+        // Читаем mod_descriptor.json при наличии
+        string? descriptorPath = Path.Combine(packageDir, "mod_descriptor.json");
+        ModKitModDescriptor? loadedDescriptor = null;
+        if (File.Exists(descriptorPath))
+        {
+            try
+            {
+                var descJson = await File.ReadAllTextAsync(descriptorPath, ct).ConfigureAwait(false);
+                loadedDescriptor = JsonSerializer.Deserialize<ModKitModDescriptor>(descJson, ReportJsonOptions);
+                if (loadedDescriptor is not null)
+                {
+                    if (loadedDescriptor.MaterialSlots.Count > 0 && context.Manifest.MaterialSlots.Count == 0)
+                    {
+                        context.Manifest.MaterialSlots = [.. loadedDescriptor.MaterialSlots];
+                    }
+                    if (Enum.TryParse<AssetType>(loadedDescriptor.AssetType, ignoreCase: true, out var parsedType))
+                    {
+                        context.Manifest.AssetType = parsedType;
+                    }
+                }
+            }
+            catch (Exception ex)
+            {
+                context.Log($"[ModKit/Unpack] Предупреждение чтения mod_descriptor.json: {ex.Message}");
+            }
+        }
+        else
+        {
+            descriptorPath = null;
+        }
+
+        // Опциональный обратный проход в Blender headless (удаление UCX_, InzoiBase -> DAZ/Blender)
+        if (runBlenderHeadlessPass
+            && liveBridgeService is not null
+            && LiveBridgeService.IsBlenderHeadlessAvailable(context.Settings))
+        {
+            var headlessCtx = new BlenderHeadlessContext(SeedFbxPath: workingFbx);
+            var targetProfile = context.Manifest.Direction == TransferDirection.ToDaz
+                ? context.Manifest.TargetSkeleton.ToString()
+                : "Blender";
+            var unpackBridgeRes = await liveBridgeService.ExecuteBlenderStructuredActionAsync(
+                new Dictionary<string, object?>
+                {
+                    ["action"] = "unpack_modkit",
+                    ["targetSkeleton"] = targetProfile
+                },
+                context.Settings,
+                ct,
+                timeoutMs: 120000,
+                headlessContext: headlessCtx).ConfigureAwait(false);
+            if (!unpackBridgeRes.Ok)
+            {
+                context.Log($"[ModKit/Unpack] Blender headless предупреждение: {unpackBridgeRes.Error}");
+            }
+        }
+
+        // Сбор и обратная распаковка PBR-текстур: _D -> Diffuse, DirectX _N -> OpenGL Normal (Y-invert), _ORM -> AO/Roughness/Metallic, _M -> Opacity
+        var unpackedTexDir = !string.IsNullOrWhiteSpace(context.Manifest.TexturesDir)
+            ? context.Manifest.TexturesDir
+            : Path.Combine(context.JobDirectory, "UnpackedTextures");
+        Directory.CreateDirectory(unpackedTexDir);
+        context.Manifest.TexturesDir = unpackedTexDir;
+
+        var sourceTexDirs = new List<string>();
+        var pkgTex = Path.Combine(packageDir, "Textures");
+        if (Directory.Exists(pkgTex)) sourceTexDirs.Add(pkgTex);
+        var fbxStem = Path.GetFileNameWithoutExtension(fbxCandidate);
+        var fbxDir = Path.GetDirectoryName(fbxCandidate);
+        if (!string.IsNullOrWhiteSpace(fbxDir))
+        {
+            var fbmDir = Path.Combine(fbxDir, $"{fbxStem}.fbm");
+            if (Directory.Exists(fbmDir)) sourceTexDirs.Add(fbmDir);
+        }
+        if (sourceTexDirs.Count == 0) sourceTexDirs.Add(packageDir);
+
+        var sourceTextures = sourceTexDirs
+            .SelectMany(d => Directory.GetFiles(d, "*.*", SearchOption.TopDirectoryOnly))
+            .Where(f =>
+            {
+                var ext = Path.GetExtension(f).ToLowerInvariant();
+                return ext is ".png" or ".tga" or ".jpg" or ".jpeg";
+            })
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToList();
+
+        var convertedTextures = new List<string>();
+        var specMaterials = new List<Dictionary<string, object?>>();
+        var groupedByTag = new Dictionary<string, Dictionary<string, string>>(StringComparer.OrdinalIgnoreCase);
+
+        foreach (var srcTex in sourceTextures)
+        {
+            ct.ThrowIfCancellationRequested();
+            var stem = Path.GetFileNameWithoutExtension(srcTex);
+            var ext = Path.GetExtension(srcTex);
+            var (baseKey, role) = ClassifyModKitPackedTexture(stem);
+
+            if (!groupedByTag.TryGetValue(baseKey, out var slotMap))
+            {
+                slotMap = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+                groupedByTag[baseKey] = slotMap;
+            }
+
+            if (!convertTexturesToOpenGl || ext.Equals(".tga", StringComparison.OrdinalIgnoreCase))
+            {
+                var dstRaw = Path.Combine(unpackedTexDir, Path.GetFileName(srcTex));
+                File.Copy(srcTex, dstRaw, overwrite: true);
+                convertedTextures.Add(dstRaw);
+                slotMap[role] = dstRaw;
+                continue;
+            }
+
+            switch (role)
+            {
+                case "diffuse":
+                {
+                    var dst = Path.Combine(unpackedTexDir, $"{baseKey}_Diffuse.png");
+                    File.Copy(srcTex, dst, overwrite: true);
+                    convertedTextures.Add(dst);
+                    slotMap["baseColor"] = dst;
+                    break;
+                }
+                case "normal_dx":
+                {
+                    var dst = Path.Combine(unpackedTexDir, $"{baseKey}_Normal_OpenGL.png");
+                    ConvertDirectXNormalToOpenGlPng(srcTex, dst);
+                    convertedTextures.Add(dst);
+                    slotMap["normal"] = dst;
+                    break;
+                }
+                case "orm":
+                {
+                    var aoPath = Path.Combine(unpackedTexDir, $"{baseKey}_AO.png");
+                    var roughPath = Path.Combine(unpackedTexDir, $"{baseKey}_Roughness.png");
+                    var metalPath = Path.Combine(unpackedTexDir, $"{baseKey}_Metallic.png");
+                    UnpackOrmChannelsToPng(srcTex, aoPath, roughPath, metalPath);
+                    convertedTextures.Add(aoPath);
+                    convertedTextures.Add(roughPath);
+                    convertedTextures.Add(metalPath);
+                    slotMap["ao"] = aoPath;
+                    slotMap["roughness"] = roughPath;
+                    slotMap["metallic"] = metalPath;
+                    break;
+                }
+                case "mask":
+                {
+                    var dst = Path.Combine(unpackedTexDir, $"{baseKey}_Opacity.png");
+                    File.Copy(srcTex, dst, overwrite: true);
+                    convertedTextures.Add(dst);
+                    slotMap["opacity"] = dst;
+                    break;
+                }
+                default:
+                {
+                    var dst = Path.Combine(unpackedTexDir, Path.GetFileName(srcTex));
+                    File.Copy(srcTex, dst, overwrite: true);
+                    convertedTextures.Add(dst);
+                    slotMap["extra"] = dst;
+                    break;
+                }
+            }
+        }
+
+        // Формируем OpenGL materials_spec.json для автоматического импорта в Blender/DAZ
+        var slotNames = context.Manifest.MaterialSlots.Count > 0
+            ? context.Manifest.MaterialSlots
+            : groupedByTag.Keys.ToList();
+        if (slotNames.Count == 0 && groupedByTag.Count > 0)
+        {
+            slotNames = [.. groupedByTag.Keys];
+        }
+
+        var tagEntries = groupedByTag.Values.ToList();
+        for (var i = 0; i < slotNames.Count; i++)
+        {
+            var slotName = slotNames[i];
+            var maps = i < tagEntries.Count
+                ? tagEntries[i]
+                : (tagEntries.Count > 0 ? tagEntries[0] : new Dictionary<string, string>());
+
+            specMaterials.Add(new Dictionary<string, object?>
+            {
+                ["name"] = slotName,
+                ["normalFormat"] = "OpenGL",
+                ["workflow"] = "MetalRough",
+                ["baseColorTexture"] = maps.GetValueOrDefault("baseColor"),
+                ["normalTexture"] = maps.GetValueOrDefault("normal"),
+                ["roughnessTexture"] = maps.GetValueOrDefault("roughness"),
+                ["metallicTexture"] = maps.GetValueOrDefault("metallic"),
+                ["aoTexture"] = maps.GetValueOrDefault("ao"),
+                ["opacityTexture"] = maps.GetValueOrDefault("opacity"),
+                ["alphaMode"] = maps.ContainsKey("opacity") ? "MASK" : "OPAQUE"
+            });
+        }
+
+        var targetStationLabel = context.Manifest.Direction == TransferDirection.ToDaz ? "DAZ" : "Blender";
+        var specPath = Path.Combine(context.JobDirectory, "materials_spec.json");
+        var specPayload = new Dictionary<string, object?>
+        {
+            ["schemaVersion"] = "1.0",
+            ["sourceStation"] = "ModKit",
+            ["targetStation"] = targetStationLabel,
+            ["normalFormat"] = "OpenGL",
+            ["workflow"] = "MetalRough",
+            ["materials"] = specMaterials
+        };
+        await File.WriteAllTextAsync(specPath, JsonSerializer.Serialize(specPayload, ReportJsonOptions), Encoding.UTF8, ct).ConfigureAwait(false);
+        context.Manifest.MaterialSpecsPath = specPath;
+
+        var zoiMetrics = loadedDescriptor?.ZoiSpec;
+        if (zoiMetrics is null)
+        {
+            var localMetrics = TryLoadZoiPostureMetrics(context.JobDirectory, packageDir, Path.GetDirectoryName(workingFbx));
+            if (localMetrics is not null)
+            {
+                zoiMetrics = EvaluateZoiPostureAndHeel(context.Manifest.AssetType, new ModKitPrepareOptions(), localMetrics, null);
+            }
+        }
+
+        var provenance = new ModKitUnpackProvenance(
+            SourceStation: "ModKit",
+            TargetStation: targetStationLabel,
+            NormalConvention: "OpenGL",
+            UpAxis: context.Manifest.Direction == TransferDirection.ToDaz ? "+Y" : "+Z",
+            ForwardAxis: context.Manifest.Direction == TransferDirection.ToDaz ? "+Z" : "-Y",
+            UnitScaleCm: 1.0,
+            InverseScaleToDaz: context.Manifest.Direction == TransferDirection.ToDaz ? InverseScaleToDaz : 1.0,
+            UnpackedAtUtc: DateTime.UtcNow.ToString("O"));
+
+        var provPath = Path.Combine(context.JobDirectory, "modkit_unpack_provenance.json");
+        await File.WriteAllTextAsync(provPath, JsonSerializer.Serialize(provenance, ReportJsonOptions), Encoding.UTF8, ct).ConfigureAwait(false);
+
+        context.Manifest.CreativeContext?.StationWorkLog.Add(
+            $"[ModKit Unpack -> {targetStationLabel}] FBX={Path.GetFileName(workingFbx)}, текстур={convertedTextures.Count}, materials_spec=OpenGL");
+
+        var summary = $"Обратный разбор ModKit -> {targetStationLabel}: FBX={Path.GetFileName(workingFbx)}, сконвертировано текстур={convertedTextures.Count}, materials_spec={Path.GetFileName(specPath)}.";
+        return new ModKitUnpackResult(
+            Ok: true,
+            Summary: summary,
+            Error: string.Empty,
+            SourcePackageDir: packageDir,
+            SourceFbxPath: fbxCandidate,
+            WorkingFbxPath: workingFbx,
+            UnpackedTexturesDir: unpackedTexDir,
+            MaterialsSpecPath: specPath,
+            DescriptorPath: descriptorPath,
+            ConvertedTextures: convertedTextures,
+            ZoiMetrics: zoiMetrics,
+            Provenance: provenance);
+    }
+
+    private static ModKitZoiPostureMetrics EvaluateZoiPostureAndHeel(
+        AssetType assetType,
+        ModKitPrepareOptions options,
+        ZoiWorkerPostureMetrics? workerMetrics,
+        Action<string, string, string, string>? addIssue)
+    {
+        var heightCm = options.KnownHeightCm ?? workerMetrics?.TotalHeightCm;
+        var upperArmDeg = options.KnownUpperArmDownDeg ?? workerMetrics?.UpperArmDownDeg;
+        var elbowDeg = options.KnownElbowForwardBendDeg ?? workerMetrics?.ElbowForwardBendDeg;
+        var thighDeg = options.KnownThighOutwardSplayDeg ?? workerMetrics?.ThighOutwardSplayDeg;
+        var heelOffsetCm = options.KnownHeelOffsetCm ?? workerMetrics?.HeelOffsetCm ?? 0.0;
+        var minZCm = options.KnownMinZCm ?? workerMetrics?.MinZCm;
+
+        bool? heightWithinRange = heightCm.HasValue
+            ? heightCm.Value >= ZoiHeightMinCm && heightCm.Value <= ZoiHeightMaxCm
+            : null;
+
+        var isHumanSkeletal = assetType is AssetType.Character or AssetType.Clothing or AssetType.Hair;
+        if (heightCm.HasValue && isHumanSkeletal)
+        {
+            if (heightCm.Value is > 0.05 and < 5.0)
+            {
+                addIssue?.Invoke(
+                    "zoi_meter_scale_detected",
+                    "error",
+                    "scale",
+                    $"Обнаружен метровый масштаб ({heightCm.Value:F2} ед.) вместо сантиметров inZOI ModKit (ожидается 165-175 см).");
+            }
+            else if (heightWithinRange == false)
+            {
+                var sev = options.RequireZoiHeightAndPoseCheck && assetType == AssetType.Character ? "error" : "warning";
+                addIssue?.Invoke(
+                    "zoi_height_out_of_range",
+                    sev,
+                    "proportion",
+                    $"Рост модели {heightCm.Value:F1} см выходит за референсный коридор inZOI Zoi ({ZoiHeightMinCm:F0}-{ZoiHeightMaxCm:F0} см).");
+            }
+        }
+
+        var deviations = new Dictionary<string, double>(StringComparer.Ordinal);
+        bool? aPoseOk = null;
+        if (upperArmDeg.HasValue || elbowDeg.HasValue || thighDeg.HasValue)
+        {
+            var within = true;
+            if (upperArmDeg.HasValue)
+            {
+                var devArm = Math.Round(upperArmDeg.Value - ZoiRefUpperArmDownDeg, 2);
+                deviations["upperArmDownDeg"] = devArm;
+                if (Math.Abs(devArm) > ZoiUpperArmToleranceDeg) within = false;
+            }
+            if (elbowDeg.HasValue)
+            {
+                var devElbow = Math.Round(elbowDeg.Value - ZoiRefElbowBendDeg, 2);
+                deviations["elbowForwardBendDeg"] = devElbow;
+                if (Math.Abs(devElbow) > ZoiElbowToleranceDeg) within = false;
+            }
+            if (thighDeg.HasValue)
+            {
+                var devThigh = Math.Round(thighDeg.Value - ZoiRefThighSplayDeg, 2);
+                deviations["thighOutwardSplayDeg"] = devThigh;
+                if (Math.Abs(devThigh) > ZoiThighToleranceDeg) within = false;
+            }
+            aPoseOk = within;
+
+            if (!within && isHumanSkeletal)
+            {
+                var sev = options.RequireZoiHeightAndPoseCheck ? "error" : "warning";
+                var devParts = deviations.Select(kv => $"{kv.Key}={kv.Value:+0.00;-0.00;0.00}°");
+                addIssue?.Invoke(
+                    "zoi_apose_mismatch",
+                    sev,
+                    "pose",
+                    $"Углы A-позы отклоняются от эталона InzoiBase (плечо {ZoiRefUpperArmDownDeg:F2}°, локоть +{ZoiRefElbowBendDeg:F2}°, бедро +{ZoiRefThighSplayDeg:F2}°): {string.Join(", ", devParts)}.");
+            }
+        }
+
+        if (heelOffsetCm < 0 || heelOffsetCm > 25.0)
+        {
+            addIssue?.Invoke(
+                "invalid_heel_offset",
+                "warning",
+                "rigging",
+                $"Подозрительное смещение каблука heelOffsetCm={heelOffsetCm:F2} см (ожидается диапазон 0..25 см).");
+        }
+
+        bool? groundedAtZero = minZCm.HasValue
+            ? (Math.Abs(minZCm.Value - heelOffsetCm) <= 1.0 || Math.Abs(minZCm.Value) <= 1.0)
+            : null;
+        if (groundedAtZero == false)
+        {
+            addIssue?.Invoke(
+                "ungrounded_floor_or_heel",
+                "warning",
+                "rigging",
+                $"Нижняя точка меша MinZ={minZCm!.Value:F2} см не согласована с полом/каблуком (heelOffsetCm={heelOffsetCm:F2} см).");
+        }
+
+        var postureVerified = (heightWithinRange ?? true) && (aPoseOk ?? true) && (groundedAtZero ?? true);
+        return new ModKitZoiPostureMetrics(
+            HeightCm: heightCm.HasValue ? Math.Round(heightCm.Value, 2) : null,
+            ExpectedMinHeightCm: ZoiHeightMinCm,
+            ExpectedMaxHeightCm: ZoiHeightMaxCm,
+            HeightWithinRange: heightWithinRange,
+            UpperArmDownDeg: upperArmDeg.HasValue ? Math.Round(upperArmDeg.Value, 2) : null,
+            ElbowForwardBendDeg: elbowDeg.HasValue ? Math.Round(elbowDeg.Value, 2) : null,
+            ThighOutwardSplayDeg: thighDeg.HasValue ? Math.Round(thighDeg.Value, 2) : null,
+            APoseWithinTolerance: aPoseOk,
+            APoseDeviations: deviations,
+            HeelOffsetCm: Math.Round(heelOffsetCm, 2),
+            MinZCm: minZCm.HasValue ? Math.Round(minZCm.Value, 2) : null,
+            GroundedAtZero: groundedAtZero,
+            PostureVerified: postureVerified);
+    }
+
+    private static ModKitModDescriptor BuildModDescriptor(
+        JobContext context,
+        string assetFolder,
+        string destFbx,
+        List<string> stagedTexturePaths,
+        IReadOnlyList<string> materialSlots,
+        IReadOnlyList<string> ucxMeshes,
+        ModKitZoiPostureMetrics zoiPosture,
+        bool passed,
+        string modVersion)
+    {
+        var texGroups = new Dictionary<string, (string? D, string? N, string? Orm, string? M)>(StringComparer.OrdinalIgnoreCase);
+        foreach (var path in stagedTexturePaths)
+        {
+            var stem = Path.GetFileNameWithoutExtension(path);
+            var fileName = Path.GetFileName(path);
+            var (baseKey, role) = ClassifyModKitPackedTexture(stem);
+            texGroups.TryGetValue(baseKey, out var cur);
+            cur = role switch
+            {
+                "diffuse" => (fileName, cur.N, cur.Orm, cur.M),
+                "normal_dx" => (cur.D, fileName, cur.Orm, cur.M),
+                "orm" => (cur.D, cur.N, fileName, cur.M),
+                "mask" => (cur.D, cur.N, cur.Orm, fileName),
+                _ => cur
+            };
+            texGroups[baseKey] = cur;
+        }
+
+        var mapEntries = new List<ModKitTextureMapEntry>();
+        var texList = texGroups.ToList();
+        if (materialSlots.Count > 0)
+        {
+            for (var i = 0; i < materialSlots.Count; i++)
+            {
+                var entry = i < texList.Count ? texList[i].Value : (texList.Count > 0 ? texList[0].Value : default);
+                mapEntries.Add(new ModKitTextureMapEntry(materialSlots[i], entry.D, entry.N, entry.Orm, entry.M));
+            }
+        }
+        else
+        {
+            foreach (var kv in texList)
+            {
+                mapEntries.Add(new ModKitTextureMapEntry(kv.Key, kv.Value.D, kv.Value.N, kv.Value.Orm, kv.Value.M));
+            }
+        }
+
+        var tags = new List<string>
+        {
+            context.Manifest.AssetType.ToString(),
+            context.Manifest.TargetSkeleton.ToString(),
+            "UE5",
+            "inZOI"
+        };
+        if (zoiPosture.HeelOffsetCm > 0.1)
+        {
+            tags.Add("HeelOffset");
+        }
+
+        return new ModKitModDescriptor(
+            SchemaVersion: "1.0",
+            ModId: $"hub_{assetFolder.ToLowerInvariant()}",
+            DisplayName: context.Manifest.AssetName,
+            CleanAssetName: assetFolder,
+            AssetType: context.Manifest.AssetType.ToString(),
+            TargetSkeleton: context.Manifest.TargetSkeleton.ToString(),
+            Version: string.IsNullOrWhiteSpace(modVersion) ? "1.0.0" : modVersion,
+            CreatedUtc: DateTime.UtcNow.ToString("O"),
+            EntryFbx: Path.GetFileName(destFbx),
+            TexturesDir: "Textures",
+            QaReportFile: "modkit_qa_report.json",
+            CoordinateSystem: new ModKitCoordinateDescriptor("+Z", "+X", 1.0, "DirectX"),
+            ZoiSpec: zoiPosture,
+            MaterialSlots: materialSlots,
+            TextureMaps: mapEntries,
+            UcxCollisionMeshes: ucxMeshes,
+            QaPassed: passed,
+            Tags: tags);
+    }
+
+    private sealed class ZoiWorkerPostureMetrics
+    {
+        [JsonPropertyName("totalHeightCm")]
+        public double? TotalHeightCm { get; set; }
+
+        [JsonPropertyName("upperArmDownDeg")]
+        public double? UpperArmDownDeg { get; set; }
+
+        [JsonPropertyName("elbowForwardBendDeg")]
+        public double? ElbowForwardBendDeg { get; set; }
+
+        [JsonPropertyName("thighOutwardSplayDeg")]
+        public double? ThighOutwardSplayDeg { get; set; }
+
+        [JsonPropertyName("minZCm")]
+        public double? MinZCm { get; set; }
+
+        [JsonPropertyName("heelOffsetCm")]
+        public double? HeelOffsetCm { get; set; }
+    }
+
+    private static ZoiWorkerPostureMetrics? TryLoadZoiPostureMetrics(params string?[] candidateDirs)
+    {
+        foreach (var dir in candidateDirs)
+        {
+            if (string.IsNullOrWhiteSpace(dir)) continue;
+            var candidate = Path.Combine(dir, "zoi_posture_metrics.json");
+            if (!File.Exists(candidate)) continue;
+            try
+            {
+                var json = File.ReadAllText(candidate, Encoding.UTF8);
+                var parsed = JsonSerializer.Deserialize<ZoiWorkerPostureMetrics>(json, ReportJsonOptions);
+                if (parsed is not null)
+                {
+                    return parsed;
+                }
+            }
+            catch
+            {
+                // Игнорируем поврежденный кэш метрик
+            }
+        }
+
+        return null;
+    }
+
+    private static (string BaseKey, string Role) ClassifyModKitPackedTexture(string stem)
+    {
+        if (stem.EndsWith("_ORM", StringComparison.OrdinalIgnoreCase))
+            return (CleanBaseKey(stem[..^4]), "orm");
+        if (stem.EndsWith("_N_DX", StringComparison.OrdinalIgnoreCase))
+            return (CleanBaseKey(stem[..^5]), "normal_dx");
+        if (stem.EndsWith("_N", StringComparison.OrdinalIgnoreCase))
+            return (CleanBaseKey(stem[..^2]), "normal_dx");
+        if (stem.EndsWith("_D", StringComparison.OrdinalIgnoreCase))
+            return (CleanBaseKey(stem[..^2]), "diffuse");
+        if (stem.EndsWith("_M", StringComparison.OrdinalIgnoreCase) || stem.EndsWith("_O", StringComparison.OrdinalIgnoreCase))
+            return (CleanBaseKey(stem[..^2]), "mask");
+
+        return (CleanBaseKey(stem), "other");
+    }
+
+    private static string CleanBaseKey(string raw)
+    {
+        var cleaned = raw.StartsWith("T_", StringComparison.OrdinalIgnoreCase) ? raw[2..] : raw;
+        return string.IsNullOrWhiteSpace(cleaned) ? "Material" : cleaned;
+    }
+
+    private static void ConvertDirectXNormalToOpenGlPng(string srcPath, string dstPath)
+    {
+        var bmp = LoadAsBgra32(srcPath);
+        var w = bmp.PixelWidth;
+        var h = bmp.PixelHeight;
+        var stride = w * 4;
+        var pixels = new byte[h * stride];
+        bmp.CopyPixels(pixels, stride, 0);
+
+        for (var i = 0; i < pixels.Length; i += 4)
+        {
+            pixels[i + 1] = (byte)(255 - pixels[i + 1]);
+        }
+
+        var outBmp = BitmapSource.Create(w, h, 96, 96, PixelFormats.Bgra32, null, pixels, stride);
+        outBmp.Freeze();
+        SaveBitmapPng(dstPath, outBmp);
+    }
+
+    private static void UnpackOrmChannelsToPng(string ormPath, string aoPath, string roughPath, string metalPath)
+    {
+        var bmp = LoadAsBgra32(ormPath);
+        var w = bmp.PixelWidth;
+        var h = bmp.PixelHeight;
+        var stride = w * 4;
+        var src = new byte[h * stride];
+        bmp.CopyPixels(src, stride, 0);
+
+        var aoPixels = new byte[h * stride];
+        var roughPixels = new byte[h * stride];
+        var metalPixels = new byte[h * stride];
+
+        for (var i = 0; i < src.Length; i += 4)
+        {
+            // Bgra32: [0]=B (Metallic), [1]=G (Roughness), [2]=R (AO)
+            var m = src[i];
+            var r = src[i + 1];
+            var a = src[i + 2];
+
+            aoPixels[i] = aoPixels[i + 1] = aoPixels[i + 2] = a;
+            aoPixels[i + 3] = 255;
+
+            roughPixels[i] = roughPixels[i + 1] = roughPixels[i + 2] = r;
+            roughPixels[i + 3] = 255;
+
+            metalPixels[i] = metalPixels[i + 1] = metalPixels[i + 2] = m;
+            metalPixels[i + 3] = 255;
+        }
+
+        SaveGrayscaleChannel(aoPath, w, h, stride, aoPixels);
+        SaveGrayscaleChannel(roughPath, w, h, stride, roughPixels);
+        SaveGrayscaleChannel(metalPath, w, h, stride, metalPixels);
+    }
+
+    private static void SaveGrayscaleChannel(string path, int w, int h, int stride, byte[] bgraPixels)
+    {
+        var bmp = BitmapSource.Create(w, h, 96, 96, PixelFormats.Bgra32, null, bgraPixels, stride);
+        bmp.Freeze();
+        SaveBitmapPng(path, bmp);
+    }
+
+    private static BitmapSource LoadAsBgra32(string path)
+    {
+        using var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read);
+        var decoder = BitmapDecoder.Create(fs, BitmapCreateOptions.PreservePixelFormat, BitmapCacheOption.OnLoad);
+        var frame = decoder.Frames[0];
+        if (frame.Format != PixelFormats.Bgra32)
+        {
+            var converted = new FormatConvertedBitmap(frame, PixelFormats.Bgra32, null, 0);
+            converted.Freeze();
+            return converted;
+        }
+        frame.Freeze();
+        return frame;
+    }
+
+    private static void SaveBitmapPng(string path, BitmapSource bitmap)
+    {
+        var dir = Path.GetDirectoryName(path);
+        if (!string.IsNullOrWhiteSpace(dir))
+        {
+            Directory.CreateDirectory(dir);
+        }
+
+        var encoder = new PngBitmapEncoder();
+        encoder.Frames.Add(BitmapFrame.Create(bitmap));
+        using var fs = new FileStream(path, FileMode.Create, FileAccess.Write);
+        encoder.Save(fs);
     }
 
     private sealed record FbxInspectionResult(

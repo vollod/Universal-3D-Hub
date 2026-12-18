@@ -49,6 +49,31 @@ public sealed record AssetProvenanceValidationResult(
     IReadOnlyList<string> Warnings,
     string Summary);
 
+public sealed record StationCommandProgress(
+    NodeType Station,
+    string Operation,
+    string Phase,
+    double? ProgressPercent,
+    string Message,
+    bool IsHeartbeat,
+    DateTimeOffset TimestampUtc);
+
+public sealed record CommandHeartbeatPolicy(
+    int InactivityTimeoutSeconds,
+    int MaxWallClockSeconds,
+    int PollIntervalMs = 200,
+    int? InactivityTimeoutMs = null,
+    int? MaxWallClockMs = null)
+{
+    public TimeSpan EffectiveInactivityTimeout =>
+        TimeSpan.FromMilliseconds(Math.Max(50, InactivityTimeoutMs ?? Math.Max(1, InactivityTimeoutSeconds) * 1000L));
+
+    public TimeSpan EffectiveMaxWallClock =>
+        TimeSpan.FromMilliseconds(Math.Max(
+            Math.Max(50, MaxWallClockMs ?? Math.Max(1, MaxWallClockSeconds) * 1000L),
+            (long)EffectiveInactivityTimeout.TotalMilliseconds));
+}
+
 /// <summary>
 /// Живой мост команд (Live Command Bridge) для всех 6 станций:
 /// - Blender 4.x/5.x (TCP 127.0.0.1:17346 -> Scripts/blender_live_addon.py)
@@ -76,9 +101,23 @@ public sealed partial class LiveBridgeService
     private readonly DazLibraryIndexService _dazLibraryIndex;
     private readonly string? _customDazIndexPath;
     private readonly TexturePipelineService _texturePipeline = new();
+    private readonly AsyncLocal<IProgress<StationCommandProgress>?> _scopedProgress = new();
+    private readonly AsyncLocal<CommandHeartbeatPolicy?> _scopedHeartbeatPolicy = new();
+    private LocalAiService? _vramDispatcher;
+    private LocalAiService? _ownedVramDispatcher;
+
+    public string? DazBridgeDirectoryOverride { get; set; }
+    public bool AutoEnsureVramBeforeHeavySteps { get; set; } = true;
+
+    public event Action<StationCommandProgress>? CommandProgressChanged;
 
     public LiveBridgeService(IProcessRunner processRunner)
-        : this(processRunner, new DazLibraryIndexService(), null)
+        : this(processRunner, new DazLibraryIndexService(), null, null)
+    {
+    }
+
+    public LiveBridgeService(IProcessRunner processRunner, LocalAiService vramDispatcher)
+        : this(processRunner, new DazLibraryIndexService(), null, vramDispatcher)
     {
     }
 
@@ -86,10 +125,245 @@ public sealed partial class LiveBridgeService
         IProcessRunner processRunner,
         DazLibraryIndexService dazLibraryIndex,
         string? customDazIndexPath = null)
+        : this(processRunner, dazLibraryIndex, customDazIndexPath, null)
+    {
+    }
+
+    public LiveBridgeService(
+        IProcessRunner processRunner,
+        DazLibraryIndexService dazLibraryIndex,
+        string? customDazIndexPath,
+        LocalAiService? vramDispatcher)
     {
         _processRunner = processRunner;
         _dazLibraryIndex = dazLibraryIndex;
         _customDazIndexPath = customDazIndexPath;
+        _vramDispatcher = vramDispatcher;
+    }
+
+    public void AttachVramBudgetDispatcher(LocalAiService vramDispatcher)
+    {
+        ArgumentNullException.ThrowIfNull(vramDispatcher);
+        _vramDispatcher = vramDispatcher;
+    }
+
+    public static CommandHeartbeatPolicy ResolveHeartbeatPolicy(
+        NodeType station,
+        string? operationName,
+        int baseTimeoutSeconds)
+    {
+        var inactivitySec = Math.Max(15, baseTimeoutSeconds);
+        var token = (operationName ?? string.Empty).Trim().ToLowerInvariant();
+        var isHeavy = LocalAiService.ClassifyHeavyWorkload(station, token) != VramWorkloadKind.Standard
+            || token.Contains("checkpoint", StringComparison.Ordinal)
+            || token.Contains("apply_baked", StringComparison.Ordinal);
+
+        var maxWallClockSec = isHeavy
+            ? Math.Max(inactivitySec * 6, 900)
+            : Math.Max(inactivitySec * 3, 180);
+
+        return new CommandHeartbeatPolicy(inactivitySec, maxWallClockSec, PollIntervalMs: 200);
+    }
+
+    public async Task<LiveExecutionResult> ExecuteStationCommandWithProgressAsync(
+        NodeType station,
+        Dictionary<string, object?> actionPayload,
+        AppSettings settings,
+        IProgress<StationCommandProgress>? progress = null,
+        CommandHeartbeatPolicy? heartbeatPolicyOverride = null,
+        CancellationToken ct = default,
+        int timeoutMs = 120000,
+        BlenderHeadlessContext? headlessContext = null,
+        bool fallbackToBlenderIfUnavailable = true)
+    {
+        var prevProgress = _scopedProgress.Value;
+        var prevPolicy = _scopedHeartbeatPolicy.Value;
+        _scopedProgress.Value = progress;
+        _scopedHeartbeatPolicy.Value = heartbeatPolicyOverride;
+        try
+        {
+            return await ExecuteStationStructuredActionAsync(
+                station,
+                actionPayload,
+                settings,
+                ct,
+                timeoutMs,
+                headlessContext,
+                fallbackToBlenderIfUnavailable).ConfigureAwait(false);
+        }
+        finally
+        {
+            _scopedProgress.Value = prevProgress;
+            _scopedHeartbeatPolicy.Value = prevPolicy;
+        }
+    }
+
+    private void NotifyCommandProgress(StationCommandProgress progress)
+    {
+        try
+        {
+            _scopedProgress.Value?.Report(progress);
+            CommandProgressChanged?.Invoke(progress);
+        }
+        catch
+        {
+            // Не позволяем сбою UI-подписчика прервать 3D-операцию
+        }
+    }
+
+    private async Task EnsurePreStepVramBudgetAsync(
+        NodeType station,
+        string? actionOrCode,
+        AppSettings settings,
+        CancellationToken ct)
+    {
+        if (!LocalAiService.RequiresPreStepVramUnload(settings, station, actionOrCode))
+        {
+            return;
+        }
+
+        var dispatcher = _vramDispatcher;
+        if (dispatcher is null)
+        {
+            if (!AutoEnsureVramBeforeHeavySteps || !LocalAiService.IsHeavyUe5OrDazIrayStep(station, actionOrCode))
+            {
+                return;
+            }
+
+            dispatcher = _ownedVramDispatcher ??= new LocalAiService(_processRunner);
+        }
+
+        var opName = string.IsNullOrWhiteSpace(actionOrCode) ? "heavy_step" : actionOrCode.Trim();
+        NotifyCommandProgress(new StationCommandProgress(
+            station,
+            opName,
+            "vram_unload",
+            0,
+            $"Подготовка VRAM (профиль 8-12 ГБ) перед {station}...",
+            IsHeartbeat: false,
+            DateTimeOffset.UtcNow));
+
+        var unloadResult = await dispatcher.PrepareVramForHeavyStepAsync(
+            settings,
+            station,
+            actionOrCode,
+            msg => NotifyCommandProgress(new StationCommandProgress(
+                station,
+                opName,
+                "vram_unload",
+                null,
+                msg,
+                IsHeartbeat: false,
+                DateTimeOffset.UtcNow)),
+            ct).ConfigureAwait(false);
+
+        if (!string.IsNullOrWhiteSpace(unloadResult.Message))
+        {
+            NotifyCommandProgress(new StationCommandProgress(
+                station,
+                opName,
+                "vram_ready",
+                5,
+                unloadResult.Message,
+                IsHeartbeat: false,
+                DateTimeOffset.UtcNow));
+        }
+    }
+
+    public static bool TryParseStreamProgressFrame(
+        string rawLine,
+        NodeType station,
+        string operation,
+        out StationCommandProgress? progress)
+    {
+        progress = null;
+        if (string.IsNullOrWhiteSpace(rawLine))
+        {
+            return false;
+        }
+
+        try
+        {
+            using var doc = JsonDocument.Parse(rawLine);
+            if (doc.RootElement.ValueKind != JsonValueKind.Object)
+            {
+                return false;
+            }
+
+            var root = doc.RootElement;
+            var typeToken = root.TryGetProperty("type", out var tProp) && tProp.ValueKind == JsonValueKind.String
+                ? tProp.GetString()?.Trim().ToLowerInvariant()
+                : null;
+            var statusToken = root.TryGetProperty("status", out var sProp) && sProp.ValueKind == JsonValueKind.String
+                ? sProp.GetString()?.Trim().ToLowerInvariant()
+                : null;
+            var hasExplicitOk = root.TryGetProperty("ok", out _);
+            var isFinalFlag = root.TryGetProperty("isFinal", out var fProp) && fProp.ValueKind == JsonValueKind.True;
+            if (isFinalFlag)
+            {
+                return false;
+            }
+
+            var isHeartbeatProp = root.TryGetProperty("heartbeat", out var hbProp) && hbProp.ValueKind == JsonValueKind.True;
+            var isProgressType = typeToken is "progress" or "heartbeat" or "status";
+            var isRunningStatus = statusToken is "running" or "in_progress" or "progress" or "heartbeat" or "working";
+
+            if (!isProgressType && !(isHeartbeatProp && !hasExplicitOk) && !(isRunningStatus && !hasExplicitOk))
+            {
+                return false;
+            }
+
+            double? percent = null;
+            foreach (var pKey in new[] { "progress", "percent", "progressPercent" })
+            {
+                if (root.TryGetProperty(pKey, out var valProp) && valProp.TryGetDouble(out var dVal))
+                {
+                    percent = Math.Clamp(dVal, 0.0, 100.0);
+                    break;
+                }
+            }
+
+            var phase = root.TryGetProperty("phase", out var phProp) && phProp.ValueKind == JsonValueKind.String
+                ? phProp.GetString() ?? (isHeartbeatProp ? "heartbeat" : "running")
+                : (root.TryGetProperty("step", out var stProp) && stProp.ValueKind == JsonValueKind.String
+                    ? stProp.GetString() ?? "running"
+                    : (typeToken == "heartbeat" || isHeartbeatProp ? "heartbeat" : "running"));
+
+            var message = string.Empty;
+            foreach (var mKey in new[] { "message", "output", "detail", "statusText" })
+            {
+                if (root.TryGetProperty(mKey, out var mProp) && mProp.ValueKind == JsonValueKind.String)
+                {
+                    message = mProp.GetString() ?? string.Empty;
+                    if (!string.IsNullOrWhiteSpace(message))
+                    {
+                        break;
+                    }
+                }
+            }
+
+            if (string.IsNullOrWhiteSpace(message))
+            {
+                message = percent.HasValue
+                    ? $"{station}/{operation}: {phase} ({percent.Value:F0}%)"
+                    : $"{station}/{operation}: {phase}";
+            }
+
+            var isHb = isHeartbeatProp || typeToken == "heartbeat" || statusToken == "heartbeat";
+            progress = new StationCommandProgress(
+                station,
+                operation,
+                phase,
+                percent,
+                message,
+                isHb,
+                DateTimeOffset.UtcNow);
+            return true;
+        }
+        catch
+        {
+            return false;
+        }
     }
 
     private sealed class BridgeWireResponse
@@ -171,15 +445,17 @@ public sealed partial class LiveBridgeService
                 $"Прямое выполнение скриптов (exec) не поддерживается для {caps.DisplayName} ({targetTool}) — используйте структурированные action или Blender headless fallback.");
         }
 
+        await EnsurePreStepVramBudgetAsync(targetTool, scriptCode, settings, ct).ConfigureAwait(false);
+
         return targetTool switch
         {
             NodeType.Blender => await ExecuteBlenderCommandAsync(new { cmd = "exec", code = scriptCode }, settings, blenderHeadlessContext, ct, timeoutMs: 120000).ConfigureAwait(false),
-            NodeType.Max3ds => await SendTcpCommandAsync(settings.MaxLivePort, new { cmd = "exec", code = scriptCode }, ct).ConfigureAwait(false),
-            NodeType.Unreal => await SendTcpCommandAsync(settings.UnrealLivePort, new { cmd = "exec", code = scriptCode }, ct).ConfigureAwait(false),
+            NodeType.Max3ds => await SendTcpCommandAsync(NodeType.Max3ds, settings.MaxLivePort, new { cmd = "exec", code = scriptCode }, ct, operationName: "exec").ConfigureAwait(false),
+            NodeType.Unreal => await SendTcpCommandAsync(NodeType.Unreal, settings.UnrealLivePort, new { cmd = "exec", code = scriptCode }, ct, timeoutMs: 120000, operationName: "exec").ConfigureAwait(false),
             NodeType.DAZ => await SendDazBridgePayloadAsync(
                 new { action = "exec", code = scriptCode },
                 settings,
-                timeoutSeconds: 60,
+                timeoutSeconds: 90,
                 ct).ConfigureAwait(false),
             _ => new LiveExecutionResult(false, string.Empty, $"Прямое выполнение скриптов через живой мост не поддерживается для {targetTool}.")
         };
@@ -706,13 +982,19 @@ public sealed partial class LiveBridgeService
         CancellationToken ct,
         int timeoutMs)
     {
+        var opName = ExtractOperationToken(payload);
+        if (_vramDispatcher is not null)
+        {
+            await EnsurePreStepVramBudgetAsync(NodeType.Blender, opName, settings, ct).ConfigureAwait(false);
+        }
+
         var headlessReady = IsBlenderHeadlessAvailable(settings);
         if (settings.PreferBlenderHeadless && headlessReady)
         {
             return await ExecuteBlenderHeadlessAsync(payload, settings, headlessContext, ct, timeoutMs).ConfigureAwait(false);
         }
 
-        var tcpResult = await SendTcpCommandAsync(settings.BlenderLivePort, payload, ct, timeoutMs).ConfigureAwait(false);
+        var tcpResult = await SendTcpCommandAsync(NodeType.Blender, settings.BlenderLivePort, payload, ct, timeoutMs, opName).ConfigureAwait(false);
         if (tcpResult.Ok || !headlessReady)
         {
             return tcpResult;
@@ -744,6 +1026,15 @@ public sealed partial class LiveBridgeService
             return new LiveExecutionResult(false, string.Empty, $"Скрипт Blender не найден: {addonScript}");
         }
 
+        var opName = ExtractOperationToken(payload);
+        var policy = _scopedHeartbeatPolicy.Value ?? ResolveHeartbeatPolicy(NodeType.Blender, opName, Math.Max(15, timeoutMs / 1000));
+        var inactivitySpan = _scopedHeartbeatPolicy.Value is not null
+            ? policy.EffectiveInactivityTimeout
+            : TimeSpan.FromMilliseconds(Math.Max(15000, timeoutMs));
+        var maxWallSpan = _scopedHeartbeatPolicy.Value is not null
+            ? policy.EffectiveMaxWallClock
+            : TimeSpan.FromMilliseconds(Math.Max((long)inactivitySpan.TotalMilliseconds * 5, 900_000));
+
         var tempDir = Path.Combine(
             Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
             "Universal3DHub",
@@ -772,17 +1063,64 @@ public sealed partial class LiveBridgeService
                 ? settings.WorkspaceRoot
                 : Path.GetDirectoryName(addonScript);
 
-            using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
-            timeoutCts.CancelAfter(Math.Max(15000, timeoutMs));
+            using var inactivityCts = new CancellationTokenSource(inactivitySpan);
+            using var maxWallCts = new CancellationTokenSource(maxWallSpan);
+            using var linkedCts = CancellationTokenSource.CreateLinkedTokenSource(ct, inactivityCts.Token, maxWallCts.Token);
 
-            var procResult = await _processRunner.RunAsync(
-                settings.BlenderExePath,
-                args,
-                workingDir,
-                environmentVariables: null,
-                onOutputLine: null,
-                onErrorLine: null,
-                timeoutCts.Token).ConfigureAwait(false);
+            void HandleHeadlessLine(string line)
+            {
+                if (string.IsNullOrWhiteSpace(line))
+                {
+                    return;
+                }
+
+                try
+                {
+                    inactivityCts.CancelAfter(inactivitySpan);
+                }
+                catch (ObjectDisposedException)
+                {
+                }
+
+                if (TryParseStreamProgressFrame(line, NodeType.Blender, opName, out var jsonProgress) && jsonProgress is not null)
+                {
+                    NotifyCommandProgress(jsonProgress);
+                }
+                else if (line.Contains("[PROGRESS]", StringComparison.OrdinalIgnoreCase)
+                         || line.Contains("Fra:", StringComparison.OrdinalIgnoreCase)
+                         || line.Contains("Sample ", StringComparison.OrdinalIgnoreCase)
+                         || line.Contains("[HUB]", StringComparison.OrdinalIgnoreCase))
+                {
+                    NotifyCommandProgress(new StationCommandProgress(
+                        NodeType.Blender,
+                        opName,
+                        "headless_activity",
+                        null,
+                        line.Trim(),
+                        IsHeartbeat: true,
+                        DateTimeOffset.UtcNow));
+                }
+            }
+
+            ProcessExecutionResult procResult;
+            try
+            {
+                procResult = await _processRunner.RunAsync(
+                    settings.BlenderExePath,
+                    args,
+                    workingDir,
+                    environmentVariables: null,
+                    onOutputLine: HandleHeadlessLine,
+                    onErrorLine: null,
+                    linkedCts.Token).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+            {
+                var reason = maxWallCts.IsCancellationRequested
+                    ? $"Таймаут общего лимита Blender headless ({(int)maxWallSpan.TotalSeconds} с) для '{opName}'."
+                    : $"Таймаут бездействия Blender headless ({(int)inactivitySpan.TotalSeconds} с без вывода прогресса) для '{opName}'.";
+                return new LiveExecutionResult(false, string.Empty, reason);
+            }
 
             if (File.Exists(resPath))
             {
@@ -1683,56 +2021,71 @@ public sealed partial class LiveBridgeService
 
     public Task<LiveExecutionResult> InspectMaxSceneAsync(AppSettings settings, CancellationToken ct, int maxObjects = 60)
     {
-        return SendTcpCommandAsync(settings.MaxLivePort, new { cmd = "inspect_scene", maxObjects }, ct, timeoutMs: 20000);
+        return SendTcpCommandAsync(NodeType.Max3ds, settings.MaxLivePort, new { cmd = "inspect_scene", maxObjects }, ct, timeoutMs: 20000, operationName: "inspect_scene");
     }
 
-    public Task<LiveExecutionResult> ExecuteMaxStructuredActionAsync(
+    public async Task<LiveExecutionResult> ExecuteMaxStructuredActionAsync(
         Dictionary<string, object?> actionPayload,
         AppSettings settings,
         CancellationToken ct,
         int timeoutMs = 120000)
     {
+        var actionName = GetOptionalString(actionPayload, "action") ?? "action";
+        if (_vramDispatcher is not null)
+        {
+            await EnsurePreStepVramBudgetAsync(NodeType.Max3ds, actionName, settings, ct).ConfigureAwait(false);
+        }
+
         var payload = new Dictionary<string, object?>(actionPayload, StringComparer.OrdinalIgnoreCase)
         {
             ["cmd"] = "action"
         };
-        return SendTcpCommandAsync(settings.MaxLivePort, payload, ct, timeoutMs);
+        return await SendTcpCommandAsync(NodeType.Max3ds, settings.MaxLivePort, payload, ct, timeoutMs, actionName).ConfigureAwait(false);
     }
 
     public Task<LiveExecutionResult> InspectUnrealSceneAsync(AppSettings settings, CancellationToken ct, int maxObjects = 60)
     {
-        return SendTcpCommandAsync(settings.UnrealLivePort, new { cmd = "inspect_scene", maxObjects }, ct, timeoutMs: 20000);
+        return SendTcpCommandAsync(NodeType.Unreal, settings.UnrealLivePort, new { cmd = "inspect_scene", maxObjects }, ct, timeoutMs: 20000, operationName: "inspect_scene");
     }
 
-    public Task<LiveExecutionResult> ExecuteUnrealStructuredActionAsync(
+    public async Task<LiveExecutionResult> ExecuteUnrealStructuredActionAsync(
         Dictionary<string, object?> actionPayload,
         AppSettings settings,
         CancellationToken ct,
         int timeoutMs = 120000)
     {
+        var actionName = GetOptionalString(actionPayload, "action") ?? "action";
+        await EnsurePreStepVramBudgetAsync(NodeType.Unreal, actionName, settings, ct).ConfigureAwait(false);
+
         var payload = new Dictionary<string, object?>(actionPayload, StringComparer.OrdinalIgnoreCase)
         {
             ["cmd"] = "action"
         };
-        return SendTcpCommandAsync(settings.UnrealLivePort, payload, ct, timeoutMs);
+        return await SendTcpCommandAsync(NodeType.Unreal, settings.UnrealLivePort, payload, ct, timeoutMs, actionName).ConfigureAwait(false);
     }
 
     public Task<LiveExecutionResult> InspectUnitySceneAsync(AppSettings settings, CancellationToken ct, int maxObjects = 60)
     {
-        return SendTcpCommandAsync(settings.UnityLivePort, new { cmd = "inspect_scene", maxObjects }, ct, timeoutMs: 20000);
+        return SendTcpCommandAsync(NodeType.Unity, settings.UnityLivePort, new { cmd = "inspect_scene", maxObjects }, ct, timeoutMs: 20000, operationName: "inspect_scene");
     }
 
-    public Task<LiveExecutionResult> ExecuteUnityStructuredActionAsync(
+    public async Task<LiveExecutionResult> ExecuteUnityStructuredActionAsync(
         Dictionary<string, object?> actionPayload,
         AppSettings settings,
         CancellationToken ct,
         int timeoutMs = 120000)
     {
+        var actionName = GetOptionalString(actionPayload, "action") ?? "action";
+        if (_vramDispatcher is not null)
+        {
+            await EnsurePreStepVramBudgetAsync(NodeType.Unity, actionName, settings, ct).ConfigureAwait(false);
+        }
+
         var payload = new Dictionary<string, object?>(actionPayload, StringComparer.OrdinalIgnoreCase)
         {
             ["cmd"] = "action"
         };
-        return SendTcpCommandAsync(settings.UnityLivePort, payload, ct, timeoutMs);
+        return await SendTcpCommandAsync(NodeType.Unity, settings.UnityLivePort, payload, ct, timeoutMs, actionName).ConfigureAwait(false);
     }
 
     public static Dictionary<string, object?> BuildCaptureScenePoseHierarchyPayload(
@@ -2140,51 +2493,155 @@ public sealed partial class LiveBridgeService
         return new LiveExecutionResult(true, summary, string.Empty, JsonSerializer.Serialize(diskReport, JsonOptions));
     }
 
-    private static async Task<(bool Ok, string Detail)> PingTcpBridgeAsync(int port, CancellationToken ct)
+    private async Task<(bool Ok, string Detail)> PingTcpBridgeAsync(int port, CancellationToken ct)
     {
-        var res = await SendTcpCommandAsync(port, new { cmd = "ping" }, ct, timeoutMs: 1200).ConfigureAwait(false);
+        var res = await SendTcpCommandAsync(NodeType.LocalAI, port, new { cmd = "ping" }, ct, timeoutMs: 1200, operationName: "ping").ConfigureAwait(false);
         return res.Ok
             ? (true, string.IsNullOrWhiteSpace(res.Output) ? $"Online (:{port})" : res.Output)
             : (false, $"Offline (:{port})");
     }
 
-    private static async Task<LiveExecutionResult> SendTcpCommandAsync(
+    private Task<LiveExecutionResult> SendTcpCommandAsync(
         int port,
         object payload,
         CancellationToken ct,
         int timeoutMs = 60000)
+        => SendTcpCommandAsync(NodeType.LocalAI, port, payload, ct, timeoutMs, ExtractOperationToken(payload));
+
+    private async Task<LiveExecutionResult> SendTcpCommandAsync(
+        NodeType station,
+        int port,
+        object payload,
+        CancellationToken ct,
+        int timeoutMs = 60000,
+        string? operationName = null)
     {
+        var opName = string.IsNullOrWhiteSpace(operationName) ? ExtractOperationToken(payload) : operationName.Trim();
+        var policyOverride = _scopedHeartbeatPolicy.Value;
+        var inactivitySpan = policyOverride is not null
+            ? policyOverride.EffectiveInactivityTimeout
+            : TimeSpan.FromMilliseconds(Math.Max(500, timeoutMs));
+        var maxWallSpan = policyOverride is not null
+            ? policyOverride.EffectiveMaxWallClock
+            : (timeoutMs >= 5000
+                ? TimeSpan.FromMilliseconds(Math.Max((long)timeoutMs * 6, 900_000))
+                : TimeSpan.FromMilliseconds(Math.Max(500, timeoutMs)));
+
         try
         {
-            using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
-            cts.CancelAfter(timeoutMs);
-
             using var client = new TcpClient();
-            await client.ConnectAsync("127.0.0.1", port, cts.Token).ConfigureAwait(false);
+            using (var connectCts = CancellationTokenSource.CreateLinkedTokenSource(ct))
+            {
+                connectCts.CancelAfter(inactivitySpan);
+                await client.ConnectAsync("127.0.0.1", port, connectCts.Token).ConfigureAwait(false);
+            }
 
             await using var stream = client.GetStream();
             var requestLine = JsonSerializer.Serialize(payload) + "\n";
             var reqBytes = Encoding.UTF8.GetBytes(requestLine);
-            await stream.WriteAsync(reqBytes, cts.Token).ConfigureAwait(false);
-            await stream.FlushAsync(cts.Token).ConfigureAwait(false);
+
+            using (var writeCts = CancellationTokenSource.CreateLinkedTokenSource(ct))
+            {
+                writeCts.CancelAfter(inactivitySpan);
+                await stream.WriteAsync(reqBytes, writeCts.Token).ConfigureAwait(false);
+                await stream.FlushAsync(writeCts.Token).ConfigureAwait(false);
+            }
+
+            if (station != NodeType.LocalAI)
+            {
+                NotifyCommandProgress(new StationCommandProgress(
+                    station,
+                    opName,
+                    "dispatched",
+                    10,
+                    $"{station}/{opName}: команда отправлена на :{port}, ожидание ответа/heartbeat...",
+                    IsHeartbeat: false,
+                    DateTimeOffset.UtcNow));
+            }
 
             using var reader = new StreamReader(stream, Encoding.UTF8);
-            var responseLine = await reader.ReadLineAsync(cts.Token).ConfigureAwait(false);
-            if (string.IsNullOrWhiteSpace(responseLine))
-            {
-                return new LiveExecutionResult(false, string.Empty, $"Пустой ответ от порта {port}.");
-            }
+            var startUtc = DateTime.UtcNow;
+            var lastActivityUtc = startUtc;
+            var maxDeadlineUtc = startUtc + maxWallSpan;
 
-            var parsed = JsonSerializer.Deserialize<BridgeWireResponse>(responseLine, JsonOptions);
-            if (parsed is null)
+            while (true)
             {
-                return new LiveExecutionResult(false, string.Empty, "Некорректный JSON от Live Bridge.");
-            }
+                ct.ThrowIfCancellationRequested();
+                var nowUtc = DateTime.UtcNow;
+                var inactivityDeadlineUtc = lastActivityUtc + inactivitySpan;
+                var effectiveDeadlineUtc = inactivityDeadlineUtc < maxDeadlineUtc ? inactivityDeadlineUtc : maxDeadlineUtc;
+                var remaining = effectiveDeadlineUtc - nowUtc;
+                if (remaining <= TimeSpan.Zero)
+                {
+                    var timeoutReason = nowUtc >= maxDeadlineUtc
+                        ? $"Таймаут общего лимита ожидания от порта 127.0.0.1:{port} ({(int)maxWallSpan.TotalSeconds} с) для '{opName}'."
+                        : $"Таймаут ожидания heartbeat/ответа от порта 127.0.0.1:{port} ({(int)inactivitySpan.TotalMilliseconds} мс без активности).";
+                    return new LiveExecutionResult(false, string.Empty, timeoutReason);
+                }
 
-            var dataJson = parsed.Data.HasValue && parsed.Data.Value.ValueKind != JsonValueKind.Null
-                ? JsonSerializer.Serialize(parsed.Data.Value, JsonOptions)
-                : null;
-            return new LiveExecutionResult(parsed.Ok, parsed.Output, parsed.Error, dataJson);
+                using var readCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                readCts.CancelAfter(remaining);
+
+                string? responseLine;
+                try
+                {
+                    responseLine = await reader.ReadLineAsync(readCts.Token).ConfigureAwait(false);
+                }
+                catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+                {
+                    var nowCancel = DateTime.UtcNow;
+                    var timeoutReason = nowCancel >= maxDeadlineUtc
+                        ? $"Таймаут общего лимита ожидания от порта 127.0.0.1:{port} ({(int)maxWallSpan.TotalSeconds} с) для '{opName}'."
+                        : $"Таймаут ожидания heartbeat/ответа от порта 127.0.0.1:{port} ({(int)inactivitySpan.TotalMilliseconds} мс без активности).";
+                    return new LiveExecutionResult(false, string.Empty, timeoutReason);
+                }
+
+                if (responseLine is null)
+                {
+                    return new LiveExecutionResult(false, string.Empty, $"Пустой ответ от порта {port}.");
+                }
+
+                if (string.IsNullOrWhiteSpace(responseLine))
+                {
+                    lastActivityUtc = DateTime.UtcNow;
+                    continue;
+                }
+
+                if (TryParseStreamProgressFrame(responseLine, station, opName, out var progressFrame) && progressFrame is not null)
+                {
+                    lastActivityUtc = DateTime.UtcNow;
+                    NotifyCommandProgress(progressFrame);
+                    continue;
+                }
+
+                var parsed = JsonSerializer.Deserialize<BridgeWireResponse>(responseLine, JsonOptions);
+                if (parsed is null)
+                {
+                    return new LiveExecutionResult(false, string.Empty, "Некорректный JSON от Live Bridge.");
+                }
+
+                var dataJson = parsed.Data.HasValue && parsed.Data.Value.ValueKind != JsonValueKind.Null
+                    ? JsonSerializer.Serialize(parsed.Data.Value, JsonOptions)
+                    : null;
+
+                if (station != NodeType.LocalAI)
+                {
+                    NotifyCommandProgress(new StationCommandProgress(
+                        station,
+                        opName,
+                        parsed.Ok ? "completed" : "failed",
+                        parsed.Ok ? 100 : null,
+                        parsed.Ok ? (string.IsNullOrWhiteSpace(parsed.Output) ? "Выполнено" : parsed.Output) : parsed.Error,
+                        IsHeartbeat: false,
+                        DateTimeOffset.UtcNow));
+                }
+
+                return new LiveExecutionResult(parsed.Ok, parsed.Output, parsed.Error, dataJson);
+            }
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            throw;
         }
         catch (Exception ex)
         {
@@ -2195,6 +2652,17 @@ public sealed partial class LiveBridgeService
         }
     }
 
+    private string GetEffectiveDazBridgeDir()
+    {
+        if (!string.IsNullOrWhiteSpace(DazBridgeDirectoryOverride))
+        {
+            Directory.CreateDirectory(DazBridgeDirectoryOverride);
+            return DazBridgeDirectoryOverride;
+        }
+
+        return GetDazBridgeDir();
+    }
+
     private static string GetDazBridgeDir()
     {
         var appData = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
@@ -2203,9 +2671,9 @@ public sealed partial class LiveBridgeService
         return dir;
     }
 
-    private static (bool Ok, string Detail) CheckDazWatchStatus()
+    private (bool Ok, string Detail) CheckDazWatchStatus()
     {
-        var hbPath = Path.Combine(GetDazBridgeDir(), "daz_heartbeat.txt");
+        var hbPath = Path.Combine(GetEffectiveDazBridgeDir(), "daz_heartbeat.txt");
         if (!File.Exists(hbPath))
         {
             return (false, "Queue / CLI (daz_live_exec.dsa)");
@@ -2223,9 +2691,20 @@ public sealed partial class LiveBridgeService
         int timeoutSeconds,
         CancellationToken ct)
     {
-        var bridgeDir = GetDazBridgeDir();
+        var rawDict = JsonSerializer.Deserialize<Dictionary<string, object?>>(JsonSerializer.Serialize(commandPayload)) ?? [];
+        var actionName = GetOptionalString(rawDict, "action") ?? "exec";
+        var codeSnippet = GetOptionalString(rawDict, "code");
+        var vramCheckToken = string.Equals(actionName, "exec", StringComparison.OrdinalIgnoreCase) && !string.IsNullOrWhiteSpace(codeSnippet)
+            ? codeSnippet
+            : actionName;
+
+        await EnsurePreStepVramBudgetAsync(NodeType.DAZ, vramCheckToken, settings, ct).ConfigureAwait(false);
+
+        var bridgeDir = GetEffectiveDazBridgeDir();
         var cmdPath = Path.Combine(bridgeDir, "daz_command.json");
         var resPath = Path.Combine(bridgeDir, "daz_result.json");
+        var progressPath = Path.Combine(bridgeDir, "daz_progress.json");
+        var hbPath = Path.Combine(bridgeDir, "daz_heartbeat.txt");
         var cmdId = Guid.NewGuid().ToString("N");
 
         if (File.Exists(resPath))
@@ -2233,7 +2712,17 @@ public sealed partial class LiveBridgeService
             File.Delete(resPath);
         }
 
-        var rawDict = JsonSerializer.Deserialize<Dictionary<string, object?>>(JsonSerializer.Serialize(commandPayload)) ?? [];
+        if (File.Exists(progressPath))
+        {
+            try
+            {
+                File.Delete(progressPath);
+            }
+            catch (IOException)
+            {
+            }
+        }
+
         rawDict["id"] = cmdId;
         var payloadJson = JsonSerializer.Serialize(rawDict, JsonOptions);
         await File.WriteAllTextAsync(cmdPath, payloadJson, ct).ConfigureAwait(false);
@@ -2274,10 +2763,34 @@ public sealed partial class LiveBridgeService
             }
         }
 
-        var deadline = DateTime.UtcNow.AddSeconds(Math.Max(15, timeoutSeconds));
-        while (DateTime.UtcNow < deadline)
+        var policy = _scopedHeartbeatPolicy.Value ?? ResolveHeartbeatPolicy(NodeType.DAZ, vramCheckToken, timeoutSeconds);
+        var inactivitySpan = policy.EffectiveInactivityTimeout;
+        var maxWallSpan = policy.EffectiveMaxWallClock;
+        var pollDelayMs = Math.Clamp(policy.PollIntervalMs, 20, 1000);
+
+        var dispatchUtc = DateTime.UtcNow;
+        var lastActivityUtc = dispatchUtc;
+        var maxDeadlineUtc = dispatchUtc + maxWallSpan;
+
+        var lastSeenHbWriteUtc = File.Exists(hbPath) ? File.GetLastWriteTimeUtc(hbPath) : DateTime.MinValue;
+        var lastSeenHbText = ReadSmallFileTrimmed(hbPath);
+        var lastSeenProgressWriteUtc = DateTime.MinValue;
+        var lastSeenProgressRaw = string.Empty;
+        var lastHbNotificationUtc = DateTime.MinValue;
+
+        NotifyCommandProgress(new StationCommandProgress(
+            NodeType.DAZ,
+            actionName,
+            "dispatched",
+            10,
+            $"DAZ Studio ({actionName}): ожидание выполнения и heartbeat...",
+            IsHeartbeat: false,
+            DateTimeOffset.UtcNow));
+
+        while (true)
         {
             ct.ThrowIfCancellationRequested();
+
             if (File.Exists(resPath))
             {
                 try
@@ -2289,6 +2802,16 @@ public sealed partial class LiveBridgeService
                         var dataJson = parsed.Data.HasValue && parsed.Data.Value.ValueKind != JsonValueKind.Null
                             ? JsonSerializer.Serialize(parsed.Data.Value, JsonOptions)
                             : null;
+
+                        NotifyCommandProgress(new StationCommandProgress(
+                            NodeType.DAZ,
+                            actionName,
+                            parsed.Ok ? "completed" : "failed",
+                            parsed.Ok ? 100 : null,
+                            parsed.Ok ? (string.IsNullOrWhiteSpace(parsed.Output) ? "Выполнено" : parsed.Output) : parsed.Error,
+                            IsHeartbeat: false,
+                            DateTimeOffset.UtcNow));
+
                         return new LiveExecutionResult(parsed.Ok, parsed.Output, parsed.Error, dataJson);
                     }
                 }
@@ -2297,13 +2820,169 @@ public sealed partial class LiveBridgeService
                     // Файл еще дописывается DAZ Studio — подождем следующую итерацию
                 }
             }
-            await Task.Delay(200, ct).ConfigureAwait(false);
+
+            var nowUtc = DateTime.UtcNow;
+
+            if (File.Exists(progressPath))
+            {
+                var progWriteUtc = File.GetLastWriteTimeUtc(progressPath);
+                var progRaw = ReadSmallFileTrimmed(progressPath);
+                if (!string.IsNullOrWhiteSpace(progRaw)
+                    && (progWriteUtc > lastSeenProgressWriteUtc || !string.Equals(progRaw, lastSeenProgressRaw, StringComparison.Ordinal)))
+                {
+                    lastSeenProgressWriteUtc = progWriteUtc;
+                    lastSeenProgressRaw = progRaw;
+
+                    if (TryParseDazProgressPayload(progRaw, cmdId, actionName, out var dazProgress) && dazProgress is not null)
+                    {
+                        lastActivityUtc = nowUtc;
+                        NotifyCommandProgress(dazProgress);
+                    }
+                }
+            }
+
+            if (File.Exists(hbPath))
+            {
+                var hbWriteUtc = File.GetLastWriteTimeUtc(hbPath);
+                var hbText = ReadSmallFileTrimmed(hbPath);
+                var hbChanged = hbWriteUtc > lastSeenHbWriteUtc
+                    || (!string.IsNullOrWhiteSpace(hbText) && !string.Equals(hbText, lastSeenHbText, StringComparison.Ordinal));
+
+                if (hbChanged)
+                {
+                    lastSeenHbWriteUtc = hbWriteUtc;
+                    lastSeenHbText = hbText;
+                    lastActivityUtc = nowUtc;
+
+                    if ((nowUtc - lastHbNotificationUtc).TotalSeconds >= 2.0)
+                    {
+                        lastHbNotificationUtc = nowUtc;
+                        NotifyCommandProgress(new StationCommandProgress(
+                            NodeType.DAZ,
+                            actionName,
+                            "heartbeat",
+                            null,
+                            $"DAZ Studio ({actionName}): получен свежий heartbeat, выполнение продолжается...",
+                            IsHeartbeat: true,
+                            DateTimeOffset.UtcNow));
+                    }
+                }
+            }
+
+            var inactivityDeadlineUtc = lastActivityUtc + inactivitySpan;
+            var effectiveDeadlineUtc = inactivityDeadlineUtc < maxDeadlineUtc ? inactivityDeadlineUtc : maxDeadlineUtc;
+            if (nowUtc >= effectiveDeadlineUtc)
+            {
+                var reason = nowUtc >= maxDeadlineUtc
+                    ? $"Таймаут общего лимита ожидания ответа от DAZ Studio ({(int)maxWallSpan.TotalSeconds} с) для '{actionName}'."
+                    : $"Таймаут ожидания ответа/heartbeat от DAZ Studio ({(int)inactivitySpan.TotalSeconds} с без активности). Запустите Scripts/daz_live_exec.dsa в открытом окне DAZ.";
+                return new LiveExecutionResult(false, string.Empty, reason);
+            }
+
+            await Task.Delay(pollDelayMs, ct).ConfigureAwait(false);
+        }
+    }
+
+    private static string ReadSmallFileTrimmed(string path)
+    {
+        try
+        {
+            return File.Exists(path) ? File.ReadAllText(path).Trim() : string.Empty;
+        }
+        catch
+        {
+            return string.Empty;
+        }
+    }
+
+    private static bool TryParseDazProgressPayload(
+        string rawJson,
+        string cmdId,
+        string actionName,
+        out StationCommandProgress? progress)
+    {
+        progress = null;
+        try
+        {
+            using var doc = JsonDocument.Parse(rawJson);
+            if (doc.RootElement.ValueKind != JsonValueKind.Object)
+            {
+                return false;
+            }
+
+            var root = doc.RootElement;
+            if (root.TryGetProperty("id", out var idProp) && idProp.ValueKind == JsonValueKind.String)
+            {
+                var msgId = idProp.GetString();
+                if (!string.IsNullOrWhiteSpace(msgId) && !string.Equals(msgId, cmdId, StringComparison.Ordinal))
+                {
+                    return false;
+                }
+            }
+
+            double? percent = null;
+            foreach (var key in new[] { "progress", "percent", "progressPercent" })
+            {
+                if (root.TryGetProperty(key, out var pProp) && pProp.TryGetDouble(out var dVal))
+                {
+                    percent = Math.Clamp(dVal, 0.0, 100.0);
+                    break;
+                }
+            }
+
+            var phase = root.TryGetProperty("phase", out var phProp) && phProp.ValueKind == JsonValueKind.String
+                ? phProp.GetString() ?? "running"
+                : "running";
+
+            var message = root.TryGetProperty("message", out var mProp) && mProp.ValueKind == JsonValueKind.String
+                ? mProp.GetString() ?? string.Empty
+                : $"DAZ Studio ({actionName}): {phase}";
+
+            var isHb = root.TryGetProperty("heartbeat", out var hbProp) && hbProp.ValueKind == JsonValueKind.True;
+            progress = new StationCommandProgress(
+                NodeType.DAZ,
+                actionName,
+                phase,
+                percent,
+                message,
+                isHb,
+                DateTimeOffset.UtcNow);
+            return true;
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    private static string ExtractOperationToken(object payload)
+    {
+        if (payload is IDictionary<string, object?> dict)
+        {
+            return GetOptionalString(new Dictionary<string, object?>(dict, StringComparer.OrdinalIgnoreCase), "action", "cmd") ?? "command";
         }
 
-        return new LiveExecutionResult(
-            false,
-            string.Empty,
-            $"Таймаут ожидания ответа от DAZ Studio ({timeoutSeconds} с). Запустите Scripts/daz_live_exec.dsa в открытом окне DAZ.");
+        try
+        {
+            var json = JsonSerializer.Serialize(payload);
+            using var doc = JsonDocument.Parse(json);
+            if (doc.RootElement.ValueKind == JsonValueKind.Object)
+            {
+                if (doc.RootElement.TryGetProperty("action", out var aProp) && aProp.ValueKind == JsonValueKind.String)
+                {
+                    return aProp.GetString() ?? "command";
+                }
+                if (doc.RootElement.TryGetProperty("cmd", out var cProp) && cProp.ValueKind == JsonValueKind.String)
+                {
+                    return cProp.GetString() ?? "command";
+                }
+            }
+        }
+        catch
+        {
+        }
+
+        return "command";
     }
 
     public MaterialSpecConversionResult ConvertMaterialsSpecForStation(
