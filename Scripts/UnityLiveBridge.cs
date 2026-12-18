@@ -1,4 +1,4 @@
-// Universal 3D Hub — Live Command Bridge for Unity Editor (Stage 5)
+// Universal 3D Hub — Live Bridge for Unity Editor (Stage 5)
 //
 // Установка в проекте Unity:
 //   Скопируйте этот файл в папку Assets/Editor/UnityLiveBridge.cs вашего Unity-проекта.
@@ -7,7 +7,11 @@
 // Возможности:
 //   - Слушает TCP JSON-команды на 127.0.0.1:17349 (без конфликта с UE5 на 17348).
 //   - Выполняет все операции Unity API строго в главном потоке через EditorApplication.update.
-//   - Поддерживает: ping, inspect_scene, import_fbx_humanoid, setup_urp_hdrp_material, set_blendshapes.
+//   - Поддерживает: ping, inspect_scene, import_fbx_humanoid (bone_mapping.json -> HumanDescription),
+//     import_animation_clip, create_prefab_from_selection (Collider + LODGroup),
+//     setup_urp_hdrp_material / apply_materials_spec / setup_material_profile (Alpha Clip / Double-Sided / Skin),
+//     set_blendshapes, capture_scene_pose_hierarchy, apply_baked_animation,
+//     capture_qa_views, export_fbx, validate_unity_asset.
 
 #if UNITY_EDITOR
 using System;
@@ -244,42 +248,22 @@ namespace Universal3DHub.UnityBridge
         {
             if (action == "import_fbx_humanoid")
             {
-                var srcFbx = GetStr(dict, "path", "");
-                var assetTarget = GetStr(dict, "assetPath", "Assets/Imported/Character.fbx");
-                var setupAvatar = !dict.ContainsKey("humanoid") || Convert.ToBoolean(dict["humanoid"]);
-                var globalScale = dict.ContainsKey("globalScale") ? Convert.ToSingle(dict["globalScale"]) : 0.01f;
+                return ImportFbxHumanoid(dict);
+            }
 
-                if (!string.IsNullOrWhiteSpace(srcFbx) && File.Exists(srcFbx))
-                {
-                    var fullDest = Path.GetFullPath(assetTarget);
-                    Directory.CreateDirectory(Path.GetDirectoryName(fullDest) ?? "Assets/Imported");
-                    File.Copy(srcFbx, fullDest, true);
-                    AssetDatabase.Refresh(ImportAssetOptions.ForceSynchronousImport);
-                }
+            if (action == "import_animation_clip" || action == "import_animation_fbx")
+            {
+                return ImportAnimationClip(dict);
+            }
 
-                var importer = AssetImporter.GetAtPath(assetTarget) as ModelImporter;
-                if (importer == null)
-                {
-                    return BuildResponse(false, "", $"ModelImporter не найден по пути {assetTarget}");
-                }
+            if (action == "create_prefab_from_selection" || action == "create_prefab")
+            {
+                return CreatePrefabFromSelection(dict);
+            }
 
-                importer.globalScale = globalScale;
-                importer.useFileScale = false;
-                importer.importBlendShapes = true;
-                importer.importNormals = ModelImporterNormals.Import;
-                importer.importTangents = ModelImporterTangents.CalculateMikk;
-                if (setupAvatar)
-                {
-                    importer.animationType = ModelImporterAnimationType.Human;
-                    importer.avatarSetup = ModelImporterAvatarSetup.CreateFromThisModel;
-                }
-                else
-                {
-                    importer.animationType = ModelImporterAnimationType.Generic;
-                }
-
-                importer.SaveAndReimport();
-                return BuildResponse(true, $"FBX настроен в Unity ({(setupAvatar ? "Humanoid" : "Generic")}, scale={globalScale}): {assetTarget}", "");
+            if (action == "setup_material_profile" || action == "apply_material_profile")
+            {
+                return SetupMaterialProfileAction(dict);
             }
 
             if (action == "setup_urp_hdrp_material")
@@ -294,11 +278,7 @@ namespace Universal3DHub.UnityBridge
                 EnsureTextureImport(maskMapPath, isNormal: false, srgb: false);
 
                 var pipeline = DetectRenderPipeline();
-                Shader shader = Shader.Find(
-                    pipeline == "HDRP" ? "HDRP/Lit"
-                    : pipeline == "URP" ? "Universal Render Pipeline/Lit"
-                    : "Standard");
-                if (shader == null) shader = Shader.Find("Standard");
+                Shader shader = FindBestMaterialShader(pipeline);
 
                 var mat = AssetDatabase.LoadAssetAtPath<Material>(matPath);
                 if (mat == null)
@@ -317,27 +297,33 @@ namespace Universal3DHub.UnityBridge
                 var normal = string.IsNullOrEmpty(normalPath) ? null : AssetDatabase.LoadAssetAtPath<Texture2D>(normalPath);
                 var mask = string.IsNullOrEmpty(maskMapPath) ? null : AssetDatabase.LoadAssetAtPath<Texture2D>(maskMapPath);
 
-                if (albedo != null)
+                BindUnityMaterialTextures(mat, albedo, normal, mask, null);
+
+                var profile = GetStr(dict, "materialProfile", GetStr(dict, "profile", ""));
+                var alphaMode = GetStr(dict, "alphaMode", "");
+                var alphaClip = GetBool(dict, "alphaClip", false);
+                var alphaCutoff = Mathf.Clamp01(GetFloat(dict, "alphaCutoff", GetFloat(dict, "opacityMaskClipValue", 0.35f)));
+                var doubleSided = GetBool(dict, "doubleSided", false) || GetBool(dict, "twoSided", false);
+                var subsurface = GetFloat(dict, "subsurfaceWeight", 0f);
+
+                if (string.IsNullOrEmpty(alphaMode))
                 {
-                    if (mat.HasProperty("_BaseMap")) mat.SetTexture("_BaseMap", albedo);
-                    if (mat.HasProperty("_BaseColorMap")) mat.SetTexture("_BaseColorMap", albedo);
-                    if (mat.HasProperty("_MainTex")) mat.SetTexture("_MainTex", albedo);
+                    alphaMode = alphaClip ? "MASK" : "OPAQUE";
                 }
-                if (normal != null)
-                {
-                    if (mat.HasProperty("_BumpMap")) mat.SetTexture("_BumpMap", normal);
-                    if (mat.HasProperty("_NormalMap")) mat.SetTexture("_NormalMap", normal);
-                    mat.EnableKeyword("_NORMALMAP");
-                }
-                if (mask != null)
-                {
-                    if (mat.HasProperty("_MaskMap")) mat.SetTexture("_MaskMap", mask);
-                    if (mat.HasProperty("_MetallicGlossMap")) mat.SetTexture("_MetallicGlossMap", mask);
-                }
+
+                var appliedProfile = ApplyMaterialProfileAndRenderState(
+                    mat,
+                    pipeline,
+                    profile,
+                    alphaMode,
+                    alphaCutoff,
+                    doubleSided,
+                    subsurface,
+                    dict.ContainsKey("roughness") ? GetFloat(dict, "roughness", 0.5f) : (float?)null);
 
                 EditorUtility.SetDirty(mat);
                 AssetDatabase.SaveAssets();
-                return BuildResponse(true, $"Материал Unity ({pipeline}) создан/обновлен: {matPath}", "");
+                return BuildResponse(true, $"Материал Unity ({pipeline}, profile={appliedProfile}) создан/обновлен: {matPath}", "");
             }
 
             if (action == "apply_materials_spec")
@@ -358,19 +344,17 @@ namespace Universal3DHub.UnityBridge
                 }
 
                 var pipeline = DetectRenderPipeline();
-                Shader shader = Shader.Find(
-                    pipeline == "HDRP" ? "HDRP/Lit"
-                    : pipeline == "URP" ? "Universal Render Pipeline/Lit"
-                    : "Standard");
-                if (shader == null) shader = Shader.Find("Standard");
+                Shader shader = FindBestMaterialShader(pipeline);
 
                 Directory.CreateDirectory(Path.GetFullPath(materialsFolder));
-                var albedoAsset = FindUnityTextureBySuffix(texturesFolder, "_Albedo");
-                var normalAsset = FindUnityTextureBySuffix(texturesFolder, "_Normal");
-                var maskAsset = FindUnityTextureBySuffix(texturesFolder, "_MaskMap")
+                var fallbackAlbedo = FindUnityTextureBySuffix(texturesFolder, "_Albedo");
+                var fallbackNormal = FindUnityTextureBySuffix(texturesFolder, "_Normal");
+                var fallbackMask = FindUnityTextureBySuffix(texturesFolder, "_MaskMap")
                     ?? FindUnityTextureBySuffix(texturesFolder, "_MetallicSmoothness");
 
                 var updated = 0;
+                var hairOrClipCount = 0;
+                var skinCount = 0;
                 foreach (var item in matList)
                 {
                     if (!(item is Dictionary<string, object> m)) continue;
@@ -407,37 +391,38 @@ namespace Universal3DHub.UnityBridge
                         if (mat.HasProperty("_EmissionColor")) mat.SetColor("_EmissionColor", ec);
                     }
 
-                    var alphaMode = GetStr(m, "alphaMode", "OPAQUE").ToUpperInvariant();
-                    if (alphaMode == "MASK" && mat.HasProperty("_AlphaClip"))
-                    {
-                        mat.SetFloat("_AlphaClip", 1f);
-                        mat.EnableKeyword("_ALPHATEST_ON");
-                    }
+                    var albedoAsset = ResolveSpecTexture(m, "diffuse", "albedo", texturesFolder, fallbackAlbedo, isNormal: false, srgb: true);
+                    var normalAsset = ResolveSpecTexture(m, "normal", "bump", texturesFolder, fallbackNormal, isNormal: true, srgb: false);
+                    var maskAsset = ResolveSpecTexture(m, "orm", "mask", texturesFolder, fallbackMask, isNormal: false, srgb: false);
+                    var emissiveAsset = ResolveSpecTexture(m, "emission", "emissive", texturesFolder, null, isNormal: false, srgb: true);
 
-                    if (albedoAsset != null)
-                    {
-                        if (mat.HasProperty("_BaseMap")) mat.SetTexture("_BaseMap", albedoAsset);
-                        if (mat.HasProperty("_BaseColorMap")) mat.SetTexture("_BaseColorMap", albedoAsset);
-                        if (mat.HasProperty("_MainTex")) mat.SetTexture("_MainTex", albedoAsset);
-                    }
-                    if (normalAsset != null)
-                    {
-                        if (mat.HasProperty("_BumpMap")) mat.SetTexture("_BumpMap", normalAsset);
-                        if (mat.HasProperty("_NormalMap")) mat.SetTexture("_NormalMap", normalAsset);
-                        mat.EnableKeyword("_NORMALMAP");
-                    }
-                    if (maskAsset != null)
-                    {
-                        if (mat.HasProperty("_MaskMap")) mat.SetTexture("_MaskMap", maskAsset);
-                        if (mat.HasProperty("_MetallicGlossMap")) mat.SetTexture("_MetallicGlossMap", maskAsset);
-                    }
+                    BindUnityMaterialTextures(mat, albedoAsset, normalAsset, maskAsset, emissiveAsset);
+
+                    var matProfile = GetStr(m, "materialProfile", GetStr(m, "profile", ""));
+                    var alphaMode = GetStr(m, "alphaMode", "OPAQUE").ToUpperInvariant();
+                    var clipCutoff = Mathf.Clamp01(GetFloat(m, "opacityMaskClipValue", GetFloat(m, "alphaCutoff", 0.35f)));
+                    var twoSided = GetBool(m, "twoSided", false) || GetBool(m, "doubleSided", false);
+                    var subsurface = GetFloat(m, "subsurfaceWeight", 0f);
+
+                    var appliedProfile = ApplyMaterialProfileAndRenderState(
+                        mat,
+                        pipeline,
+                        matProfile,
+                        alphaMode,
+                        clipCutoff,
+                        twoSided,
+                        subsurface,
+                        roughness);
+
+                    if (appliedProfile == "hair" || alphaMode == "MASK") hairOrClipCount++;
+                    if (appliedProfile == "skin") skinCount++;
 
                     EditorUtility.SetDirty(mat);
                     updated++;
                 }
 
                 AssetDatabase.SaveAssets();
-                return BuildResponse(true, $"Собрано материалов Unity ({pipeline}) по materials_spec.json: {updated} шт.", "");
+                return BuildResponse(true, $"Собрано материалов Unity ({pipeline}) по materials_spec.json: {updated} шт. (AlphaClip/Hair={hairOrClipCount}, Skin={skinCount}).", "");
             }
 
             if (action == "set_blendshapes")
@@ -486,6 +471,973 @@ namespace Universal3DHub.UnityBridge
             }
 
             return BuildResponse(false, "", $"Неизвестное действие Unity: {action}");
+        }
+
+        private static string ImportFbxHumanoid(Dictionary<string, object> dict)
+        {
+            var srcFbx = GetStr(dict, "path", "");
+            var assetTarget = GetStr(dict, "assetPath", "Assets/Imported/Character.fbx");
+            var setupAvatar = !dict.ContainsKey("humanoid") || Convert.ToBoolean(dict["humanoid"]);
+            var globalScale = dict.ContainsKey("globalScale") ? Convert.ToSingle(dict["globalScale"], CultureInfo.InvariantCulture) : 0.01f;
+            var skeletonHint = GetStr(dict, "skeletonType", GetStr(dict, "profile", "auto"));
+            var mappingPath = GetStr(dict, "boneMappingPath", "");
+            var remapBones = !dict.ContainsKey("remapBones") || Convert.ToBoolean(dict["remapBones"]);
+
+            if (!string.IsNullOrWhiteSpace(srcFbx) && File.Exists(srcFbx))
+            {
+                var fullDest = Path.GetFullPath(assetTarget);
+                Directory.CreateDirectory(Path.GetDirectoryName(fullDest) ?? "Assets/Imported");
+                File.Copy(srcFbx, fullDest, true);
+                AssetDatabase.Refresh(ImportAssetOptions.ForceSynchronousImport);
+            }
+
+            var importer = AssetImporter.GetAtPath(assetTarget) as ModelImporter;
+            if (importer == null)
+            {
+                return BuildResponse(false, "", $"ModelImporter не найден по пути {assetTarget}");
+            }
+
+            importer.globalScale = globalScale;
+            importer.useFileScale = false;
+            importer.importBlendShapes = true;
+            importer.importNormals = ModelImporterNormals.Import;
+            importer.importTangents = ModelImporterTangents.CalculateMikk;
+
+            if (setupAvatar)
+            {
+                importer.animationType = ModelImporterAnimationType.Human;
+                importer.avatarSetup = ModelImporterAvatarSetup.CreateFromThisModel;
+            }
+            else
+            {
+                importer.animationType = ModelImporterAnimationType.Generic;
+            }
+
+            importer.SaveAndReimport();
+
+            var mappedCount = 0;
+            var mappingSource = "none";
+            var mappedPairsJson = new List<string>();
+            var avatarValid = false;
+            var isHuman = false;
+
+            if (setupAvatar && remapBones)
+            {
+                Dictionary<string, object> explicitMap = null;
+                if (dict.TryGetValue("boneMap", out var bmObj) && bmObj is Dictionary<string, object> bmDict)
+                {
+                    explicitMap = bmDict;
+                }
+
+                var resolvedMappingFile = ResolveBoneMappingJsonPath(mappingPath);
+                var candidateRules = BuildSourceToHumanRules(resolvedMappingFile, skeletonHint, explicitMap, out mappingSource);
+
+                var importedGo = AssetDatabase.LoadAssetAtPath<GameObject>(assetTarget);
+                if (importedGo != null)
+                {
+                    var transforms = importedGo.GetComponentsInChildren<Transform>(true);
+                    var bestMatchByHuman = new Dictionary<string, (string TransformName, int Score)>(StringComparer.OrdinalIgnoreCase);
+
+                    foreach (var tr in transforms)
+                    {
+                        if (tr == null || tr == importedGo.transform) continue;
+                        var normalized = NormalizeBoneLookupKey(tr.name);
+                        if (string.IsNullOrEmpty(normalized)) continue;
+
+                        if (candidateRules.TryGetValue(normalized, out var rule))
+                        {
+                            var score = rule.Priority + ComputeBonePenalty(tr.name);
+                            if (!bestMatchByHuman.TryGetValue(rule.HumanBone, out var existing) || score < existing.Score)
+                            {
+                                bestMatchByHuman[rule.HumanBone] = (tr.name, score);
+                            }
+                        }
+                    }
+
+                    if (bestMatchByHuman.Count >= 6)
+                    {
+                        var humanDesc = importer.humanDescription;
+                        if (humanDesc.skeleton == null || humanDesc.skeleton.Length == 0)
+                        {
+                            var skelBones = new List<SkeletonBone>();
+                            foreach (var tr in transforms)
+                            {
+                                if (tr == null) continue;
+                                skelBones.Add(new SkeletonBone
+                                {
+                                    name = tr.name,
+                                    position = tr.localPosition,
+                                    rotation = tr.localRotation,
+                                    scale = tr.localScale
+                                });
+                            }
+                            humanDesc.skeleton = skelBones.ToArray();
+                        }
+
+                        var validHumanTraits = new HashSet<string>(HumanTrait.BoneName, StringComparer.OrdinalIgnoreCase);
+                        var assignedBones = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                        var humanList = new List<HumanBone>();
+
+                        foreach (var kv in bestMatchByHuman)
+                        {
+                            if (!validHumanTraits.Contains(kv.Key)) continue;
+                            if (!assignedBones.Add(kv.Value.TransformName)) continue;
+
+                            humanList.Add(new HumanBone
+                            {
+                                humanName = kv.Key,
+                                boneName = kv.Value.TransformName,
+                                limit = new HumanLimit { useDefaultValues = true }
+                            });
+                            mappedPairsJson.Add(JsonEscape(kv.Key) + ":" + JsonEscape(kv.Value.TransformName));
+                        }
+
+                        if (humanList.Count > 0)
+                        {
+                            humanDesc.human = humanList.ToArray();
+                            humanDesc.upperArmTwist = 0.5f;
+                            humanDesc.lowerArmTwist = 0.5f;
+                            humanDesc.upperLegTwist = 0.5f;
+                            humanDesc.lowerLegTwist = 0.5f;
+                            humanDesc.armStretch = 0.05f;
+                            humanDesc.legStretch = 0.05f;
+                            humanDesc.feetSpacing = 0f;
+                            humanDesc.hasTranslationDoF = false;
+                            importer.humanDescription = humanDesc;
+                            importer.SaveAndReimport();
+                            mappedCount = humanList.Count;
+                        }
+                    }
+                }
+
+                foreach (var sub in AssetDatabase.LoadAllAssetsAtPath(assetTarget))
+                {
+                    if (sub is Avatar av)
+                    {
+                        avatarValid = av.isValid;
+                        isHuman = av.isHuman;
+                        break;
+                    }
+                }
+            }
+
+            var dataJson = "{"
+                + "\"assetPath\":" + JsonEscape(assetTarget) + ","
+                + "\"humanoid\":" + (setupAvatar ? "true" : "false") + ","
+                + "\"globalScale\":" + F4(globalScale) + ","
+                + "\"boneMappingSource\":" + JsonEscape(mappingSource) + ","
+                + "\"mappedBoneCount\":" + mappedCount.ToString(CultureInfo.InvariantCulture) + ","
+                + "\"avatarValid\":" + (avatarValid ? "true" : "false") + ","
+                + "\"isHuman\":" + (isHuman ? "true" : "false") + ","
+                + "\"mappedBones\":{" + string.Join(",", mappedPairsJson) + "},"
+                + "\"coordinateSystem\":{\"upAxis\":\"+Y\",\"forwardAxis\":\"+Z\",\"unitScaleCm\":100.0}"
+                + "}";
+
+            var msg = setupAvatar
+                ? $"FBX настроен в Unity Humanoid (scale={F4(globalScale)}, mappedBones={mappedCount}, source={mappingSource}, avatarValid={avatarValid}): {assetTarget}"
+                : $"FBX настроен в Unity Generic (scale={F4(globalScale)}): {assetTarget}";
+            return BuildResponse(true, msg, "", dataJson);
+        }
+
+        private static string ImportAnimationClip(Dictionary<string, object> dict)
+        {
+            var srcFbx = GetStr(dict, "path", "");
+            var assetTarget = GetStr(dict, "assetPath", "Assets/Imported/Animations/AnimClip.fbx");
+            var humanoid = !dict.ContainsKey("humanoid") || Convert.ToBoolean(dict["humanoid"]);
+            var globalScale = dict.ContainsKey("globalScale") ? Convert.ToSingle(dict["globalScale"], CultureInfo.InvariantCulture) : 0.01f;
+            var loopTime = GetBool(dict, "loopTime", false);
+            var clipName = GetStr(dict, "clipName", "");
+            var lockRootRotation = GetBool(dict, "lockRootRotation", false);
+            var lockRootHeightY = GetBool(dict, "lockRootHeightY", false);
+            var lockRootPositionXZ = GetBool(dict, "lockRootPositionXZ", false);
+            var targetName = GetStr(dict, "target", "");
+            var avatarAssetPath = GetStr(dict, "avatarPath", GetStr(dict, "sourceAvatarAssetPath", ""));
+
+            if (!string.IsNullOrWhiteSpace(srcFbx) && File.Exists(srcFbx))
+            {
+                var fullDest = Path.GetFullPath(assetTarget);
+                Directory.CreateDirectory(Path.GetDirectoryName(fullDest) ?? "Assets/Imported/Animations");
+                File.Copy(srcFbx, fullDest, true);
+                AssetDatabase.Refresh(ImportAssetOptions.ForceSynchronousImport);
+            }
+
+            var importer = AssetImporter.GetAtPath(assetTarget) as ModelImporter;
+            if (importer == null)
+            {
+                return BuildResponse(false, "", $"ModelImporter не найден для анимации по пути {assetTarget}");
+            }
+
+            Avatar sourceAvatar = null;
+            if (!string.IsNullOrWhiteSpace(avatarAssetPath))
+            {
+                sourceAvatar = AssetDatabase.LoadAssetAtPath<Avatar>(avatarAssetPath);
+                if (sourceAvatar == null)
+                {
+                    foreach (var sub in AssetDatabase.LoadAllAssetsAtPath(avatarAssetPath))
+                    {
+                        if (sub is Avatar av) { sourceAvatar = av; break; }
+                    }
+                }
+            }
+            if (sourceAvatar == null)
+            {
+                var rigRoot = ResolveTargetRigRoot(targetName);
+                if (rigRoot != null)
+                {
+                    var anim = rigRoot.GetComponentInChildren<Animator>(true);
+                    if (anim != null && anim.avatar != null) sourceAvatar = anim.avatar;
+                }
+            }
+
+            importer.globalScale = globalScale;
+            importer.useFileScale = false;
+            importer.importAnimation = true;
+            importer.importBlendShapes = true;
+
+            if (humanoid)
+            {
+                importer.animationType = ModelImporterAnimationType.Human;
+                if (sourceAvatar != null && sourceAvatar.isHuman)
+                {
+                    importer.avatarSetup = ModelImporterAvatarSetup.CopyFromOther;
+                    importer.sourceAvatar = sourceAvatar;
+                }
+                else
+                {
+                    importer.avatarSetup = ModelImporterAvatarSetup.CreateFromThisModel;
+                }
+            }
+            else
+            {
+                importer.animationType = ModelImporterAnimationType.Generic;
+            }
+
+            importer.SaveAndReimport();
+
+            var defaultClips = importer.defaultClipAnimations;
+            if (defaultClips != null && defaultClips.Length > 0)
+            {
+                var updatedClips = new ModelImporterClipAnimation[defaultClips.Length];
+                for (int i = 0; i < defaultClips.Length; i++)
+                {
+                    var c = defaultClips[i];
+                    if (i == 0 && !string.IsNullOrWhiteSpace(clipName))
+                    {
+                        c.name = clipName;
+                    }
+                    c.loopTime = loopTime;
+                    c.lockRootRotation = lockRootRotation;
+                    c.lockRootHeightY = lockRootHeightY;
+                    c.lockRootPositionXZ = lockRootPositionXZ;
+                    updatedClips[i] = c;
+                }
+                importer.clipAnimations = updatedClips;
+                importer.SaveAndReimport();
+            }
+
+            var clipsJson = new List<string>();
+            var clipNames = new List<string>();
+            foreach (var sub in AssetDatabase.LoadAllAssetsAtPath(assetTarget))
+            {
+                if (sub is AnimationClip clip && !clip.name.StartsWith("__preview__", StringComparison.OrdinalIgnoreCase))
+                {
+                    clipNames.Add(clip.name);
+                    clipsJson.Add("{"
+                        + "\"name\":" + JsonEscape(clip.name) + ","
+                        + "\"length\":" + F3(clip.length) + ","
+                        + "\"frameRate\":" + F3(clip.frameRate) + ","
+                        + "\"isHumanMotion\":" + (clip.isHumanMotion ? "true" : "false") + ","
+                        + "\"looping\":" + (clip.isLooping ? "true" : "false")
+                        + "}");
+                }
+            }
+
+            var dataJson = "{"
+                + "\"assetPath\":" + JsonEscape(assetTarget) + ","
+                + "\"animationType\":" + JsonEscape(importer.animationType.ToString()) + ","
+                + "\"sourceAvatar\":" + JsonEscape(sourceAvatar != null ? sourceAvatar.name : "CreateFromThisModel") + ","
+                + "\"clipCount\":" + clipNames.Count.ToString(CultureInfo.InvariantCulture) + ","
+                + "\"clips\":[" + string.Join(",", clipsJson) + "],"
+                + "\"coordinateSystem\":{\"upAxis\":\"+Y\",\"forwardAxis\":\"+Z\",\"unitScaleCm\":100.0}"
+                + "}";
+
+            return BuildResponse(
+                true,
+                $"Анимация Unity импортирована ({importer.animationType}, clips={clipNames.Count}, avatar={(sourceAvatar != null ? sourceAvatar.name : "auto")}): {assetTarget}",
+                "",
+                dataJson);
+        }
+
+        private static string CreatePrefabFromSelection(Dictionary<string, object> dict)
+        {
+            var targetName = GetStr(dict, "target", "");
+            var go = ResolveTargetRigRoot(targetName);
+            if (go == null)
+            {
+                return BuildResponse(false, "", "Не найден GameObject (или Selection.activeGameObject) для create_prefab_from_selection.");
+            }
+
+            var safeName = SanitizeAssetName(go.name);
+            var prefabPath = GetStr(dict, "prefabPath", GetStr(dict, "assetPath", $"Assets/Imported/Prefabs/{safeName}.prefab"));
+            if (!prefabPath.EndsWith(".prefab", StringComparison.OrdinalIgnoreCase))
+            {
+                prefabPath += ".prefab";
+            }
+
+            var addCollider = !dict.ContainsKey("addCollider") || Convert.ToBoolean(dict["addCollider"]);
+            var colliderType = GetStr(dict, "colliderType", "auto").ToLowerInvariant();
+            var isTrigger = GetBool(dict, "isTrigger", false);
+            var addLodGroup = !dict.ContainsKey("addLodGroup") || Convert.ToBoolean(dict["addLodGroup"]);
+            var cullRatio = Mathf.Clamp(GetFloat(dict, "cullRatio", 0.02f), 0.001f, 0.5f);
+
+            var dir = Path.GetDirectoryName(Path.GetFullPath(prefabPath));
+            if (!string.IsNullOrWhiteSpace(dir)) Directory.CreateDirectory(dir);
+
+            Undo.IncrementCurrentGroup();
+            var undoGroup = Undo.GetCurrentGroup();
+            Undo.SetCurrentGroupName("Universal3DHub Create Prefab");
+
+            var colliderAdded = false;
+            var resolvedColliderType = "none";
+            var lodGroupAdded = false;
+            var lodCount = 0;
+            var renderers = go.GetComponentsInChildren<Renderer>(true);
+
+            try
+            {
+                Bounds localBounds = ComputeLocalBounds(go, renderers);
+
+                if (addCollider && go.GetComponent<Collider>() == null)
+                {
+                    var hasCharacter = go.GetComponentInChildren<Animator>(true) != null
+                        || go.GetComponentInChildren<SkinnedMeshRenderer>(true) != null;
+                    if (colliderType == "auto")
+                    {
+                        resolvedColliderType = hasCharacter ? "capsule" : "box";
+                    }
+                    else
+                    {
+                        resolvedColliderType = colliderType;
+                    }
+
+                    if (resolvedColliderType == "box")
+                    {
+                        var bc = Undo.AddComponent<BoxCollider>(go);
+                        bc.center = localBounds.center;
+                        bc.size = new Vector3(
+                            Mathf.Max(0.05f, localBounds.size.x),
+                            Mathf.Max(0.05f, localBounds.size.y),
+                            Mathf.Max(0.05f, localBounds.size.z));
+                        bc.isTrigger = isTrigger;
+                        colliderAdded = true;
+                    }
+                    else
+                    {
+                        var cc = Undo.AddComponent<CapsuleCollider>(go);
+                        cc.direction = 1; // Y-up
+                        cc.center = localBounds.center;
+                        cc.height = Mathf.Max(0.3f, localBounds.size.y);
+                        cc.radius = Mathf.Clamp(Mathf.Max(localBounds.extents.x, localBounds.extents.z), 0.1f, cc.height * 0.5f);
+                        cc.isTrigger = isTrigger;
+                        resolvedColliderType = "capsule";
+                        colliderAdded = true;
+                    }
+                }
+                else if (go.GetComponent<Collider>() != null)
+                {
+                    resolvedColliderType = go.GetComponent<Collider>().GetType().Name;
+                }
+
+                if (addLodGroup)
+                {
+                    var lodGroup = go.GetComponent<LODGroup>();
+                    if (lodGroup == null)
+                    {
+                        lodGroup = Undo.AddComponent<LODGroup>(go);
+                        lodGroupAdded = true;
+                    }
+                    else
+                    {
+                        Undo.RecordObject(lodGroup, "Update LODGroup");
+                    }
+
+                    var lodBuckets = new SortedDictionary<int, List<Renderer>>();
+                    var fallbackRenderers = new List<Renderer>();
+                    foreach (var r in renderers)
+                    {
+                        if (r == null) continue;
+                        var lodIdx = ExtractLodIndexFromName(r.gameObject.name);
+                        if (lodIdx >= 0)
+                        {
+                            if (!lodBuckets.TryGetValue(lodIdx, out var list))
+                            {
+                                list = new List<Renderer>();
+                                lodBuckets[lodIdx] = list;
+                            }
+                            list.Add(r);
+                        }
+                        else
+                        {
+                            fallbackRenderers.Add(r);
+                        }
+                    }
+
+                    var lods = new List<LOD>();
+                    if (lodBuckets.Count > 0)
+                    {
+                        int total = lodBuckets.Count;
+                        int step = 0;
+                        foreach (var kv in lodBuckets)
+                        {
+                            float threshold = (step == total - 1)
+                                ? cullRatio
+                                : Mathf.Max(cullRatio + 0.05f, 0.55f - step * 0.22f);
+                            lods.Add(new LOD(threshold, kv.Value.ToArray()));
+                            step++;
+                        }
+                    }
+                    else if (fallbackRenderers.Count > 0)
+                    {
+                        lods.Add(new LOD(cullRatio, fallbackRenderers.ToArray()));
+                    }
+
+                    if (lods.Count > 0)
+                    {
+                        lodGroup.SetLODs(lods.ToArray());
+                        lodGroup.RecalculateBounds();
+                        lodCount = lods.Count;
+                    }
+                }
+
+                bool saved;
+                var prefabAsset = PrefabUtility.SaveAsPrefabAssetAndConnect(go, prefabPath, InteractionMode.AutomatedAction, out saved);
+                if (!saved || prefabAsset == null)
+                {
+                    return BuildResponse(false, "", $"Не удалось сохранить Prefab по пути {prefabPath}");
+                }
+
+                AssetDatabase.SaveAssets();
+
+                var dataJson = "{"
+                    + "\"prefabPath\":" + JsonEscape(prefabPath) + ","
+                    + "\"target\":" + JsonEscape(go.name) + ","
+                    + "\"colliderAdded\":" + (colliderAdded ? "true" : "false") + ","
+                    + "\"colliderType\":" + JsonEscape(resolvedColliderType) + ","
+                    + "\"lodGroupAdded\":" + (lodGroupAdded ? "true" : "false") + ","
+                    + "\"lodCount\":" + lodCount.ToString(CultureInfo.InvariantCulture) + ","
+                    + "\"rendererCount\":" + renderers.Length.ToString(CultureInfo.InvariantCulture) + ","
+                    + "\"coordinateSystem\":{\"upAxis\":\"+Y\",\"forwardAxis\":\"+Z\",\"unitScaleCm\":100.0}"
+                    + "}";
+
+                return BuildResponse(
+                    true,
+                    $"Prefab создан: {prefabPath} (Collider={resolvedColliderType}, LODs={lodCount}, Renderers={renderers.Length}).",
+                    "",
+                    dataJson);
+            }
+            finally
+            {
+                Undo.CollapseUndoOperations(undoGroup);
+            }
+        }
+
+        private static string SetupMaterialProfileAction(Dictionary<string, object> dict)
+        {
+            var matPath = GetStr(dict, "materialPath", GetStr(dict, "assetPath", ""));
+            var targetName = GetStr(dict, "target", "");
+            var profile = GetStr(dict, "materialProfile", GetStr(dict, "profile", "hair"));
+            var alphaMode = GetStr(dict, "alphaMode", "");
+            var alphaCutoff = Mathf.Clamp01(GetFloat(dict, "alphaCutoff", GetFloat(dict, "opacityMaskClipValue", 0.35f)));
+            var doubleSided = !dict.ContainsKey("doubleSided")
+                ? (dict.ContainsKey("twoSided") ? GetBool(dict, "twoSided", true) : profile.Equals("hair", StringComparison.OrdinalIgnoreCase))
+                : GetBool(dict, "doubleSided", false);
+            var subsurface = GetFloat(dict, "subsurfaceWeight", profile.Equals("skin", StringComparison.OrdinalIgnoreCase) ? 0.65f : 0f);
+            var pipeline = DetectRenderPipeline();
+
+            var materials = new List<Material>();
+            if (!string.IsNullOrWhiteSpace(matPath))
+            {
+                var mat = AssetDatabase.LoadAssetAtPath<Material>(matPath);
+                if (mat != null) materials.Add(mat);
+            }
+            else
+            {
+                var go = ResolveTargetRigRoot(targetName);
+                if (go != null)
+                {
+                    foreach (var r in go.GetComponentsInChildren<Renderer>(true))
+                    {
+                        if (r.sharedMaterials == null) continue;
+                        foreach (var m in r.sharedMaterials)
+                        {
+                            if (m != null && !materials.Contains(m)) materials.Add(m);
+                        }
+                    }
+                }
+            }
+
+            if (materials.Count == 0)
+            {
+                return BuildResponse(false, "", "Не найдены материалы для применения профиля Alpha Clip / Double-Sided / Skin.");
+            }
+
+            foreach (var mat in materials)
+            {
+                Undo.RecordObject(mat, "Universal3DHub Material Profile");
+                ApplyMaterialProfileAndRenderState(mat, pipeline, profile, alphaMode, alphaCutoff, doubleSided, subsurface, null);
+                EditorUtility.SetDirty(mat);
+            }
+
+            AssetDatabase.SaveAssets();
+            return BuildResponse(true, $"Профиль '{profile}' (doubleSided={doubleSided}, cutoff={F3(alphaCutoff)}) применён к {materials.Count} материалам Unity.", "");
+        }
+
+        private static Shader FindBestMaterialShader(string pipeline)
+        {
+            Shader shader = Shader.Find(
+                pipeline == "HDRP" ? "HDRP/Lit"
+                : pipeline == "URP" ? "Universal Render Pipeline/Lit"
+                : "Standard");
+            return shader != null ? shader : Shader.Find("Standard");
+        }
+
+        private static void BindUnityMaterialTextures(Material mat, Texture2D albedo, Texture2D normal, Texture2D mask, Texture2D emission)
+        {
+            if (albedo != null)
+            {
+                if (mat.HasProperty("_BaseMap")) mat.SetTexture("_BaseMap", albedo);
+                if (mat.HasProperty("_BaseColorMap")) mat.SetTexture("_BaseColorMap", albedo);
+                if (mat.HasProperty("_MainTex")) mat.SetTexture("_MainTex", albedo);
+            }
+            if (normal != null)
+            {
+                if (mat.HasProperty("_BumpMap")) mat.SetTexture("_BumpMap", normal);
+                if (mat.HasProperty("_NormalMap")) mat.SetTexture("_NormalMap", normal);
+                mat.EnableKeyword("_NORMALMAP");
+            }
+            if (mask != null)
+            {
+                if (mat.HasProperty("_MaskMap")) mat.SetTexture("_MaskMap", mask);
+                if (mat.HasProperty("_MetallicGlossMap")) mat.SetTexture("_MetallicGlossMap", mask);
+            }
+            if (emission != null)
+            {
+                if (mat.HasProperty("_EmissionMap")) mat.SetTexture("_EmissionMap", emission);
+                if (mat.HasProperty("_EmissiveColorMap")) mat.SetTexture("_EmissiveColorMap", emission);
+                mat.EnableKeyword("_EMISSION");
+            }
+        }
+
+        private static Texture2D ResolveSpecTexture(
+            Dictionary<string, object> matDict,
+            string primarySlot,
+            string altSlot,
+            string texturesFolder,
+            Texture2D fallback,
+            bool isNormal,
+            bool srgb)
+        {
+            if (matDict.TryGetValue("textures", out var texObj) && texObj is Dictionary<string, object> texMap)
+            {
+                var cand = GetStr(texMap, primarySlot, "");
+                if (string.IsNullOrWhiteSpace(cand) && !string.IsNullOrWhiteSpace(altSlot))
+                {
+                    cand = GetStr(texMap, altSlot, "");
+                }
+
+                if (!string.IsNullOrWhiteSpace(cand))
+                {
+                    var norm = cand.Replace('\\', '/');
+                    var assetIdx = norm.IndexOf("Assets/", StringComparison.OrdinalIgnoreCase);
+                    if (assetIdx >= 0)
+                    {
+                        var assetPath = norm.Substring(assetIdx);
+                        EnsureTextureImport(assetPath, isNormal, srgb);
+                        var loaded = AssetDatabase.LoadAssetAtPath<Texture2D>(assetPath);
+                        if (loaded != null) return loaded;
+                    }
+
+                    var fileName = Path.GetFileName(norm);
+                    if (!string.IsNullOrWhiteSpace(texturesFolder) && !string.IsNullOrWhiteSpace(fileName))
+                    {
+                        var localAssetPath = $"{texturesFolder.TrimEnd('/')}/{fileName}";
+                        EnsureTextureImport(localAssetPath, isNormal, srgb);
+                        var loadedLocal = AssetDatabase.LoadAssetAtPath<Texture2D>(localAssetPath);
+                        if (loadedLocal != null) return loadedLocal;
+                    }
+                }
+            }
+            return fallback;
+        }
+
+        private static string ApplyMaterialProfileAndRenderState(
+            Material mat,
+            string pipeline,
+            string explicitProfile,
+            string alphaMode,
+            float alphaCutoff,
+            bool doubleSided,
+            float subsurfaceWeight,
+            float? roughnessOverride)
+        {
+            var profile = (explicitProfile ?? "").Trim().ToLowerInvariant();
+            var mNameLow = (mat.name ?? "").ToLowerInvariant();
+            if (string.IsNullOrEmpty(profile))
+            {
+                if (mNameLow.Contains("hair") || mNameLow.Contains("lash") || mNameLow.Contains("brow")
+                    || mNameLow.Contains("fur") || mNameLow.Contains("feather") || mNameLow.Contains("foliage")
+                    || mNameLow.Contains("leaf") || mNameLow.Contains("veil") || mNameLow.Contains("lace"))
+                {
+                    profile = "hair";
+                }
+                else if (mNameLow.Contains("skin") || mNameLow.Contains("face") || mNameLow.Contains("torso")
+                    || mNameLow.Contains("head") || mNameLow.Contains("body"))
+                {
+                    profile = "skin";
+                }
+                else
+                {
+                    profile = "default";
+                }
+            }
+
+            var modeUpper = (alphaMode ?? "").Trim().ToUpperInvariant();
+            var useAlphaClip = modeUpper == "MASK"
+                || profile == "hair"
+                || profile == "eyelash"
+                || profile == "foliage"
+                || profile == "alpha_clip";
+            var useAlphaBlend = !useAlphaClip && (modeUpper == "BLEND" || modeUpper == "TRANSLUCENT");
+            var useDoubleSided = doubleSided
+                || profile == "hair"
+                || profile == "eyelash"
+                || profile == "foliage"
+                || profile == "cloth";
+
+            if (useAlphaClip)
+            {
+                if (mat.HasProperty("_Surface")) mat.SetFloat("_Surface", 0f);
+                if (mat.HasProperty("_AlphaClip")) mat.SetFloat("_AlphaClip", 1f);
+                if (mat.HasProperty("_AlphaCutoffEnable")) mat.SetFloat("_AlphaCutoffEnable", 1f);
+                if (mat.HasProperty("_Cutoff")) mat.SetFloat("_Cutoff", alphaCutoff);
+                if (mat.HasProperty("_AlphaCutoff")) mat.SetFloat("_AlphaCutoff", alphaCutoff);
+                if (pipeline == "Built-in" && mat.HasProperty("_Mode")) mat.SetFloat("_Mode", 1f);
+                mat.EnableKeyword("_ALPHATEST_ON");
+                mat.DisableKeyword("_SURFACE_TYPE_TRANSPARENT");
+                mat.renderQueue = (int)RenderQueue.AlphaTest;
+            }
+            else if (useAlphaBlend)
+            {
+                if (mat.HasProperty("_Surface")) mat.SetFloat("_Surface", 1f);
+                if (mat.HasProperty("_SurfaceType")) mat.SetFloat("_SurfaceType", 1f);
+                if (mat.HasProperty("_AlphaClip")) mat.SetFloat("_AlphaClip", 0f);
+                if (mat.HasProperty("_SrcBlend")) mat.SetInt("_SrcBlend", (int)BlendMode.SrcAlpha);
+                if (mat.HasProperty("_DstBlend")) mat.SetInt("_DstBlend", (int)BlendMode.OneMinusSrcAlpha);
+                if (mat.HasProperty("_ZWrite")) mat.SetInt("_ZWrite", 0);
+                mat.EnableKeyword("_SURFACE_TYPE_TRANSPARENT");
+                mat.DisableKeyword("_ALPHATEST_ON");
+                mat.renderQueue = (int)RenderQueue.Transparent;
+            }
+            else
+            {
+                if (mat.HasProperty("_Surface")) mat.SetFloat("_Surface", 0f);
+                if (mat.HasProperty("_AlphaClip")) mat.SetFloat("_AlphaClip", 0f);
+                mat.DisableKeyword("_ALPHATEST_ON");
+                mat.DisableKeyword("_SURFACE_TYPE_TRANSPARENT");
+                mat.renderQueue = -1;
+            }
+
+            if (useDoubleSided)
+            {
+                if (mat.HasProperty("_Cull")) mat.SetFloat("_Cull", 0f);
+                if (mat.HasProperty("_CullMode")) mat.SetFloat("_CullMode", 0f);
+                if (mat.HasProperty("_DoubleSidedEnable")) mat.SetFloat("_DoubleSidedEnable", 1f);
+                mat.EnableKeyword("_DOUBLESIDED_ON");
+                mat.doubleSidedGI = true;
+            }
+            else
+            {
+                if (mat.HasProperty("_Cull")) mat.SetFloat("_Cull", (float)CullMode.Back);
+                if (mat.HasProperty("_DoubleSidedEnable")) mat.SetFloat("_DoubleSidedEnable", 0f);
+                mat.DisableKeyword("_DOUBLESIDED_ON");
+            }
+
+            if (profile == "skin" || subsurfaceWeight > 0.01f)
+            {
+                var sss = subsurfaceWeight > 0.01f ? Mathf.Clamp01(subsurfaceWeight) : 0.65f;
+                if (mat.HasProperty("_SubsurfaceMask")) mat.SetFloat("_SubsurfaceMask", sss);
+                if (mat.HasProperty("_TransmissionMask")) mat.SetFloat("_TransmissionMask", sss * 0.5f);
+                if (pipeline == "HDRP" && mat.HasProperty("_MaterialID")) mat.SetFloat("_MaterialID", 0f);
+                if (!roughnessOverride.HasValue && mat.HasProperty("_Smoothness"))
+                {
+                    mat.SetFloat("_Smoothness", Mathf.Min(mat.GetFloat("_Smoothness"), 0.42f));
+                }
+            }
+
+            return profile;
+        }
+
+        private static string ResolveBoneMappingJsonPath(string explicitPath)
+        {
+            if (!string.IsNullOrWhiteSpace(explicitPath) && File.Exists(explicitPath))
+            {
+                return explicitPath;
+            }
+
+            var candidates = new List<string>
+            {
+                Path.Combine(Directory.GetCurrentDirectory(), "bone_mapping.json"),
+                Path.Combine(Application.dataPath, "bone_mapping.json"),
+                Path.Combine(Application.dataPath, "Editor", "bone_mapping.json"),
+            };
+
+            var dir = new DirectoryInfo(Directory.GetCurrentDirectory());
+            for (int depth = 0; depth < 6 && dir != null; depth++)
+            {
+                candidates.Add(Path.Combine(dir.FullName, "bone_mapping.json"));
+                dir = dir.Parent;
+            }
+
+            foreach (var c in candidates)
+            {
+                if (!string.IsNullOrWhiteSpace(c) && File.Exists(c))
+                {
+                    return c;
+                }
+            }
+            return null;
+        }
+
+        private static Dictionary<string, (string HumanBone, int Priority)> BuildSourceToHumanRules(
+            string mappingJsonPath,
+            string skeletonHint,
+            Dictionary<string, object> explicitOverrides,
+            out string sourceLabel)
+        {
+            var rules = new Dictionary<string, (string HumanBone, int Priority)>(StringComparer.OrdinalIgnoreCase);
+
+            void AddRule(string rawBone, string humanBone, int priority)
+            {
+                var key = NormalizeBoneLookupKey(rawBone);
+                if (string.IsNullOrEmpty(key) || string.IsNullOrWhiteSpace(humanBone)) return;
+                if (!rules.TryGetValue(key, out var existing) || priority < existing.Priority)
+                {
+                    rules[key] = (humanBone, priority);
+                }
+            }
+
+            if (explicitOverrides != null)
+            {
+                foreach (var kv in explicitOverrides)
+                {
+                    if (kv.Value == null) continue;
+                    var k = kv.Key.Trim();
+                    var v = kv.Value.ToString().Trim();
+                    if (Array.Exists(HumanTrait.BoneName, h => h.Equals(k, StringComparison.OrdinalIgnoreCase)))
+                    {
+                        AddRule(v, k, 0);
+                    }
+                    else
+                    {
+                        AddRule(k, v, 0);
+                    }
+                }
+            }
+
+            foreach (var hBone in HumanTrait.BoneName)
+            {
+                AddRule(hBone, hBone, 5);
+            }
+
+            var loadedFromJson = false;
+            if (!string.IsNullOrWhiteSpace(mappingJsonPath) && File.Exists(mappingJsonPath))
+            {
+                try
+                {
+                    var parsed = MiniJson.Deserialize(File.ReadAllText(mappingJsonPath, Encoding.UTF8)) as Dictionary<string, object>;
+                    if (parsed != null)
+                    {
+                        var canonicalToUnity = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+                        if (parsed.TryGetValue("targetProfiles", out var tpObj) && tpObj is Dictionary<string, object> tpMap
+                            && tpMap.TryGetValue("UnityHumanoid", out var uhObj) && uhObj is Dictionary<string, object> uhMap
+                            && uhMap.TryGetValue("canonicalToTargetMap", out var c2tObj) && c2tObj is Dictionary<string, object> c2tMap)
+                        {
+                            foreach (var kv in c2tMap)
+                            {
+                                if (kv.Value == null) continue;
+                                var unityBone = kv.Value.ToString().Trim();
+                                canonicalToUnity[kv.Key] = unityBone;
+                                AddRule(kv.Key, unityBone, 10);
+                                loadedFromJson = true;
+                            }
+                        }
+
+                        if (parsed.TryGetValue("profiles", out var profObj) && profObj is Dictionary<string, object> profilesMap)
+                        {
+                            foreach (var profKv in profilesMap)
+                            {
+                                if (!(profKv.Value is Dictionary<string, object> pDict)) continue;
+                                if (!pDict.TryGetValue("primaryPairs", out var pairsObj) || !(pairsObj is List<object> pairsList)) continue;
+
+                                bool isHintMatch = !string.IsNullOrWhiteSpace(skeletonHint)
+                                    && !skeletonHint.Equals("auto", StringComparison.OrdinalIgnoreCase)
+                                    && profKv.Key.IndexOf(skeletonHint, StringComparison.OrdinalIgnoreCase) >= 0;
+                                int basePriority = isHintMatch ? 12 : 16;
+
+                                foreach (var item in pairsList)
+                                {
+                                    if (!(item is Dictionary<string, object> pair)) continue;
+                                    var dazBone = GetStr(pair, "daz", "");
+                                    var inzoiBone = GetStr(pair, "inzoi", "");
+                                    if (string.IsNullOrEmpty(dazBone) || string.IsNullOrEmpty(inzoiBone)) continue;
+                                    if (canonicalToUnity.TryGetValue(inzoiBone, out var unityBone))
+                                    {
+                                        AddRule(dazBone, unityBone, basePriority);
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                catch
+                {
+                    // Если JSON повреждён, переходим на встроенную таблицу fallback
+                }
+            }
+
+            // Базовые fallback-алиасы DAZ G1–G9 / UE5 / InzoiBase / Blender
+            var fallbackPairs = new (string src, string human)[]
+            {
+                ("hip", "Hips"), ("pelvis", "Hips"),
+                ("abdomenLower", "Spine"), ("abdomen", "Spine"), ("spine1", "Spine"), ("spine_01", "Spine"),
+                ("abdomenUpper", "Chest"), ("abdomen2", "Chest"), ("spine2", "Chest"), ("spine_02", "Chest"), ("spine_03", "Chest"),
+                ("chestLower", "UpperChest"), ("chest", "UpperChest"), ("chestUpper", "UpperChest"), ("spine3", "UpperChest"), ("spine4", "UpperChest"), ("spine_04", "UpperChest"),
+                ("neckLower", "Neck"), ("neck", "Neck"), ("neck1", "Neck"), ("neck_01", "Neck"),
+                ("head", "Head"),
+                ("lCollar", "LeftShoulder"), ("l_shoulder", "LeftShoulder"), ("clavicle_l", "LeftShoulder"),
+                ("lShldrBend", "LeftUpperArm"), ("lShldr", "LeftUpperArm"), ("l_upperarm", "LeftUpperArm"), ("upperarm_l", "LeftUpperArm"),
+                ("lForearmBend", "LeftLowerArm"), ("lForeArm", "LeftLowerArm"), ("l_forearm", "LeftLowerArm"), ("lowerarm_l", "LeftLowerArm"),
+                ("lHand", "LeftHand"), ("l_hand", "LeftHand"), ("hand_l", "LeftHand"),
+                ("rCollar", "RightShoulder"), ("r_shoulder", "RightShoulder"), ("clavicle_r", "RightShoulder"),
+                ("rShldrBend", "RightUpperArm"), ("rShldr", "RightUpperArm"), ("r_upperarm", "RightUpperArm"), ("upperarm_r", "RightUpperArm"),
+                ("rForearmBend", "RightLowerArm"), ("rForeArm", "RightLowerArm"), ("r_forearm", "RightLowerArm"), ("lowerarm_r", "RightLowerArm"),
+                ("rHand", "RightHand"), ("r_hand", "RightHand"), ("hand_r", "RightHand"),
+                ("lThighBend", "LeftUpperLeg"), ("lThigh", "LeftUpperLeg"), ("l_thigh", "LeftUpperLeg"), ("thigh_l", "LeftUpperLeg"),
+                ("lShin", "LeftLowerLeg"), ("l_shin", "LeftLowerLeg"), ("calf_l", "LeftLowerLeg"),
+                ("lFoot", "LeftFoot"), ("l_foot", "LeftFoot"), ("foot_l", "LeftFoot"),
+                ("lToe", "LeftToes"), ("l_toes", "LeftToes"), ("ball_l", "LeftToes"),
+                ("rThighBend", "RightUpperLeg"), ("rThigh", "RightUpperLeg"), ("r_thigh", "RightUpperLeg"), ("thigh_r", "RightUpperLeg"),
+                ("rShin", "RightLowerLeg"), ("r_shin", "RightLowerLeg"), ("calf_r", "RightLowerLeg"),
+                ("rFoot", "RightFoot"), ("r_foot", "RightFoot"), ("foot_r", "RightFoot"),
+                ("rToe", "RightToes"), ("r_toes", "RightToes"), ("ball_r", "RightToes")
+            };
+
+            foreach (var pair in fallbackPairs)
+            {
+                AddRule(pair.src, pair.human, 25);
+            }
+
+            sourceLabel = loadedFromJson ? "bone_mapping.json" : "builtin_fallback";
+            return rules;
+        }
+
+        private static string NormalizeBoneLookupKey(string boneName)
+        {
+            if (string.IsNullOrWhiteSpace(boneName)) return "";
+            var s = boneName.Trim();
+            var pipeIdx = s.LastIndexOf('|');
+            if (pipeIdx >= 0 && pipeIdx + 1 < s.Length) s = s.Substring(pipeIdx + 1);
+            var colonIdx = s.LastIndexOf(':');
+            if (colonIdx >= 0 && colonIdx + 1 < s.Length) s = s.Substring(colonIdx + 1);
+            return s;
+        }
+
+        private static int ComputeBonePenalty(string boneName)
+        {
+            var low = boneName.ToLowerInvariant();
+            int penalty = 0;
+            if (low.Contains("twist") || low.Contains("corrective")) penalty += 100;
+            if (low.Contains("metacarpal") || low.Contains("pec")) penalty += 80;
+            if (low.Contains("toe_0") || low.Contains("bigtoe") || low.Contains("indextoe")
+                || low.Contains("middletoe") || low.Contains("ringtoe") || low.Contains("littletoe")) penalty += 60;
+            if (low.Contains("neck_02") || low.Contains("spine_05")) penalty += 40;
+            return penalty;
+        }
+
+        private static Bounds ComputeLocalBounds(GameObject root, Renderer[] renderers)
+        {
+            bool hasBounds = false;
+            var combined = new Bounds(Vector3.zero, Vector3.zero);
+            if (renderers != null)
+            {
+                foreach (var r in renderers)
+                {
+                    if (r == null) continue;
+                    var b = r.bounds;
+                    if (b.size.sqrMagnitude <= 1e-8f) continue;
+
+                    var min = b.min;
+                    var max = b.max;
+                    var corners = new[]
+                    {
+                        new Vector3(min.x, min.y, min.z),
+                        new Vector3(min.x, min.y, max.z),
+                        new Vector3(min.x, max.y, min.z),
+                        new Vector3(min.x, max.y, max.z),
+                        new Vector3(max.x, min.y, min.z),
+                        new Vector3(max.x, min.y, max.z),
+                        new Vector3(max.x, max.y, min.z),
+                        new Vector3(max.x, max.y, max.z),
+                    };
+
+                    foreach (var wc in corners)
+                    {
+                        var lc = root.transform.InverseTransformPoint(wc);
+                        if (!hasBounds)
+                        {
+                            combined = new Bounds(lc, Vector3.zero);
+                            hasBounds = true;
+                        }
+                        else
+                        {
+                            combined.Encapsulate(lc);
+                        }
+                    }
+                }
+            }
+
+            if (hasBounds) return combined;
+            return new Bounds(new Vector3(0f, 0.9f, 0f), new Vector3(0.6f, 1.8f, 0.4f));
+        }
+
+        private static int ExtractLodIndexFromName(string objName)
+        {
+            if (string.IsNullOrWhiteSpace(objName)) return -1;
+            var idx = objName.LastIndexOf("_LOD", StringComparison.OrdinalIgnoreCase);
+            if (idx < 0 || idx + 4 >= objName.Length) return -1;
+            if (int.TryParse(objName.Substring(idx + 4), NumberStyles.Integer, CultureInfo.InvariantCulture, out int lodNum) && lodNum >= 0 && lodNum <= 7)
+            {
+                return lodNum;
+            }
+            return -1;
+        }
+
+        private static string SanitizeAssetName(string raw)
+        {
+            if (string.IsNullOrWhiteSpace(raw)) return "HubAsset";
+            var sb = new StringBuilder();
+            foreach (var ch in raw)
+            {
+                sb.Append(char.IsLetterOrDigit(ch) || ch == '_' || ch == '-' ? ch : '_');
+            }
+            var res = sb.ToString().Trim('_');
+            return string.IsNullOrEmpty(res) ? "HubAsset" : res;
+        }
+
+        private static bool GetBool(Dictionary<string, object> dict, string key, bool fallback)
+        {
+            if (!dict.TryGetValue(key, out var v) || v == null) return fallback;
+            return Convert.ToBoolean(v, CultureInfo.InvariantCulture);
         }
 
         private static string CaptureQaViews(Dictionary<string, object> dict)
@@ -1565,17 +2517,17 @@ namespace Universal3DHub.UnityBridge
         private static float GetFloat(Dictionary<string, object> dict, string key, float fallback)
         {
             if (!dict.TryGetValue(key, out var v) || v == null) return fallback;
-            return Convert.ToSingle(v);
+            return Convert.ToSingle(v, CultureInfo.InvariantCulture);
         }
 
         private static Color ReadColor(Dictionary<string, object> dict, string key, Color fallback)
         {
             if (!dict.TryGetValue(key, out var v) || !(v is List<object> arr) || arr.Count < 3) return fallback;
             return new Color(
-                Convert.ToSingle(arr[0]),
-                Convert.ToSingle(arr[1]),
-                Convert.ToSingle(arr[2]),
-                arr.Count > 3 ? Convert.ToSingle(arr[3]) : 1f);
+                Convert.ToSingle(arr[0], CultureInfo.InvariantCulture),
+                Convert.ToSingle(arr[1], CultureInfo.InvariantCulture),
+                Convert.ToSingle(arr[2], CultureInfo.InvariantCulture),
+                arr.Count > 3 ? Convert.ToSingle(arr[3], CultureInfo.InvariantCulture) : 1f);
         }
 
         private static void EnsureTextureImport(string assetPath, bool isNormal, bool srgb)

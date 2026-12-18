@@ -37,6 +37,18 @@ public sealed record ScenePoseHierarchyCaptureResult(
     string Error,
     string? DataJson = null);
 
+public sealed record SceneCheckpointResult(
+    bool Ok,
+    SceneCheckpointRecord? Checkpoint,
+    string Output,
+    string Error,
+    string? DataJson = null);
+
+public sealed record AssetProvenanceValidationResult(
+    bool IsCompatible,
+    IReadOnlyList<string> Warnings,
+    string Summary);
+
 /// <summary>
 /// Живой мост команд (Live Command Bridge) для всех 6 станций:
 /// - Blender 4.x/5.x (TCP 127.0.0.1:17346 -> Scripts/blender_live_addon.py)
@@ -63,6 +75,7 @@ public sealed partial class LiveBridgeService
     private readonly IProcessRunner _processRunner;
     private readonly DazLibraryIndexService _dazLibraryIndex;
     private readonly string? _customDazIndexPath;
+    private readonly TexturePipelineService _texturePipeline = new();
 
     public LiveBridgeService(IProcessRunner processRunner)
         : this(processRunner, new DazLibraryIndexService(), null)
@@ -1311,6 +1324,141 @@ public sealed partial class LiveBridgeService
             return await ValidateStationSceneQaAsync(station, settings, target, assetPath, floorZ, ct, headlessContext, fallbackToBlenderIfUnavailable).ConfigureAwait(false);
         }
 
+        if (actionLower == "convert_materials_spec")
+        {
+            var specPath = GetOptionalString(actionPayload, "specPath", "path", "materialsSpecPath") ?? string.Empty;
+            var outDir = GetOptionalString(actionPayload, "outputDir");
+            var outSpec = GetOptionalString(actionPayload, "outputSpecPath");
+            var dstStationStr = GetOptionalString(actionPayload, "targetStation", "targetEngine");
+            var dstStation = !string.IsNullOrWhiteSpace(dstStationStr) ? ParseStationToken(dstStationStr, station) : station;
+            var srcStationStr = GetOptionalString(actionPayload, "sourceStation");
+            NodeType? srcStation = !string.IsNullOrWhiteSpace(srcStationStr) ? ParseStationToken(srcStationStr, NodeType.DAZ) : null;
+            var wfStr = GetOptionalString(actionPayload, "targetWorkflow", "workflow");
+            PbrWorkflow? targetWf = ParseWorkflowToken(wfStr);
+            try
+            {
+                var conv = ConvertMaterialsSpecForStation(specPath, dstStation, outDir, outSpec, srcStation, targetWf);
+                var dataJson = JsonSerializer.Serialize(conv, JsonOptions);
+                return new LiveExecutionResult(
+                    true,
+                    $"Конвертировано материалов для {dstStation}: {conv.MaterialCount} шт. (Normal Y-flip={conv.NormalMapsConvertedCount}, ORM/MaskMap={conv.OrmMaskMapConvertedCount}, Workflow={conv.WorkflowConvertedCount}).",
+                    string.Empty,
+                    dataJson);
+            }
+            catch (Exception ex)
+            {
+                return new LiveExecutionResult(false, string.Empty, $"Ошибка конвертации materials_spec.json: {ex.Message}");
+            }
+        }
+
+        if (actionLower is "extract_materials_spec" or "extract_materials")
+        {
+            var outPath = GetOptionalString(actionPayload, "path", "outputPath", "specPath");
+            if (string.IsNullOrWhiteSpace(outPath))
+            {
+                var outDir = GetOptionalString(actionPayload, "outputDir");
+                if (!string.IsNullOrWhiteSpace(outDir))
+                {
+                    outPath = Path.Combine(outDir, "materials_spec.json");
+                }
+            }
+            var target = GetOptionalString(actionPayload, "target");
+            var slotPattern = GetOptionalString(actionPayload, "slotPattern", "filter");
+            return await ExtractStationMaterialsSpecAsync(station, settings, outPath, target, slotPattern, ct, headlessContext, fallbackToBlenderIfUnavailable).ConfigureAwait(false);
+        }
+
+        if (actionLower == "apply_materials_spec")
+        {
+            var specPath = GetOptionalString(actionPayload, "specPath", "path", "materialsSpecPath") ?? string.Empty;
+            var texDir = GetOptionalString(actionPayload, "texturesDir", "texturesDestination");
+            var matDir = GetOptionalString(actionPayload, "materialsDir", "destinationPath");
+            var srcStationStr = GetOptionalString(actionPayload, "sourceStation");
+            NodeType? srcStation = !string.IsNullOrWhiteSpace(srcStationStr) ? ParseStationToken(srcStationStr, NodeType.DAZ) : null;
+            var wfStr = GetOptionalString(actionPayload, "targetWorkflow", "workflow");
+            PbrWorkflow? targetWf = ParseWorkflowToken(wfStr);
+            var autoConvert = !actionPayload.TryGetValue("autoConvert", out var acVal) || acVal is null || Convert.ToBoolean(acVal);
+            return await ApplyMaterialsSpecToStationAsync(
+                station,
+                settings,
+                specPath,
+                texDir,
+                matDir,
+                srcStation,
+                targetWf,
+                autoConvert,
+                ct,
+                headlessContext,
+                fallbackToBlenderIfUnavailable).ConfigureAwait(false);
+        }
+
+        if (actionLower is "save_checkpoint" or "save_scene_checkpoint")
+        {
+            var checkpointDir = GetOptionalString(actionPayload, "checkpointDir", "outputDir", "path")
+                ?? GetDefaultCheckpointDirectory(settings, null);
+            var label = GetOptionalString(actionPayload, "label", "name");
+            var target = GetOptionalString(actionPayload, "target");
+            var includeFbx = !actionPayload.TryGetValue("includeFbxSnapshot", out var ifVal) || ifVal is null || Convert.ToBoolean(ifVal);
+            var includePose = !actionPayload.TryGetValue("includePoseHierarchy", out var ipVal) || ipVal is null || Convert.ToBoolean(ipVal);
+            var includeMats = !actionPayload.TryGetValue("includeMaterialsSpec", out var imVal) || imVal is null || Convert.ToBoolean(imVal);
+            var allowOffline = !actionPayload.TryGetValue("allowOfflineSnapshotFallback", out var aoVal) || aoVal is null || Convert.ToBoolean(aoVal);
+
+            var cpRes = await SaveSceneCheckpointAsync(
+                station,
+                settings,
+                checkpointDir,
+                label,
+                manifest: null,
+                target: target,
+                ct: ct,
+                headlessContext: headlessContext,
+                includeFbxSnapshot: includeFbx,
+                includePoseHierarchy: includePose,
+                includeMaterialsSpec: includeMats,
+                allowOfflineSnapshotFallback: allowOffline).ConfigureAwait(false);
+            return new LiveExecutionResult(cpRes.Ok, cpRes.Output, cpRes.Error, cpRes.DataJson);
+        }
+
+        if (actionLower is "restore_checkpoint" or "restore_scene_checkpoint")
+        {
+            var checkpointPath = GetOptionalString(actionPayload, "checkpointPath", "checkpointDir", "checkpointId", "path");
+            if (string.IsNullOrWhiteSpace(checkpointPath))
+            {
+                return new LiveExecutionResult(false, string.Empty, "Для restore_checkpoint требуется checkpointPath или checkpointId.");
+            }
+
+            if (!Path.IsPathRooted(checkpointPath) && !Directory.Exists(checkpointPath) && !File.Exists(checkpointPath))
+            {
+                var baseDir = GetOptionalString(actionPayload, "baseDir") ?? GetDefaultCheckpointDirectory(settings, null);
+                checkpointPath = Path.Combine(baseDir, checkpointPath);
+            }
+
+            var restoreRes = await RestoreSceneCheckpointAsync(checkpointPath, settings, manifest: null, ct, headlessContext).ConfigureAwait(false);
+            return new LiveExecutionResult(restoreRes.Ok, restoreRes.Output, restoreRes.Error, restoreRes.DataJson);
+        }
+
+        if (actionLower is "list_checkpoints" or "list_scene_checkpoints")
+        {
+            var checkpointDir = GetOptionalString(actionPayload, "checkpointDir", "outputDir", "path")
+                ?? GetDefaultCheckpointDirectory(settings, null);
+            var list = ListSceneCheckpoints(checkpointDir);
+            var dataJson = JsonSerializer.Serialize(new { checkpointDir, count = list.Count, checkpoints = list }, JsonOptions);
+            return new LiveExecutionResult(true, $"Найдено чекпоинтов сцены: {list.Count} ({checkpointDir}).", string.Empty, dataJson);
+        }
+
+        if (actionLower == "record_provenance")
+        {
+            var srcStationStr = GetOptionalString(actionPayload, "sourceStation");
+            var dstStationStr = GetOptionalString(actionPayload, "targetStation", "targetEngine");
+            var srcStation = !string.IsNullOrWhiteSpace(srcStationStr) ? ParseStationToken(srcStationStr, NodeType.DAZ) : station;
+            var dstStation = !string.IsNullOrWhiteSpace(dstStationStr) ? ParseStationToken(dstStationStr, station) : station;
+            var srcPath = GetOptionalString(actionPayload, "sourceAssetPath", "assetPath", "path");
+            var skelGen = GetOptionalString(actionPayload, "skeletonGeneration", "skeleton");
+            var provenance = AssetProvenance.CreateForTransfer(srcStation, dstStation, srcPath, null, null, skelGen);
+            var validation = ValidateAssetProvenance(provenance, dstStation);
+            var dataJson = JsonSerializer.Serialize(new { provenance, validation }, JsonOptions);
+            return new LiveExecutionResult(true, validation.Summary, string.Empty, dataJson);
+        }
+
         var caps = StationCapabilities.ForStation(station);
         if (station == NodeType.ModKit)
         {
@@ -2156,6 +2304,1384 @@ public sealed partial class LiveBridgeService
             false,
             string.Empty,
             $"Таймаут ожидания ответа от DAZ Studio ({timeoutSeconds} с). Запустите Scripts/daz_live_exec.dsa в открытом окне DAZ.");
+    }
+
+    public MaterialSpecConversionResult ConvertMaterialsSpecForStation(
+        string sourceSpecPath,
+        NodeType targetStation,
+        string? outputDir = null,
+        string? outputSpecPath = null,
+        NodeType? sourceStationOverride = null,
+        PbrWorkflow? targetWorkflowOverride = null)
+        => _texturePipeline.ConvertMaterialsSpecForStation(
+            sourceSpecPath,
+            targetStation,
+            outputDir,
+            outputSpecPath,
+            sourceStationOverride,
+            targetWorkflowOverride);
+
+    public async Task<LiveExecutionResult> ExtractStationMaterialsSpecAsync(
+        NodeType station,
+        AppSettings settings,
+        string? outputSpecPath = null,
+        string? target = null,
+        string? slotPattern = null,
+        CancellationToken ct = default,
+        BlenderHeadlessContext? headlessContext = null,
+        bool fallbackToBlenderIfUnavailable = true)
+    {
+        var payload = new Dictionary<string, object?>
+        {
+            ["action"] = "extract_materials_spec"
+        };
+        if (!string.IsNullOrWhiteSpace(outputSpecPath))
+        {
+            payload["path"] = outputSpecPath;
+            payload["specPath"] = outputSpecPath;
+        }
+        if (!string.IsNullOrWhiteSpace(target))
+        {
+            payload["target"] = target;
+        }
+        if (!string.IsNullOrWhiteSpace(slotPattern))
+        {
+            payload["slotPattern"] = slotPattern;
+        }
+
+        LiveExecutionResult directResult;
+        if (station == NodeType.DAZ)
+        {
+            directResult = await ExecuteDazStructuredActionAsync(payload, settings, ct, timeoutSeconds: 45).ConfigureAwait(false);
+        }
+        else if (station == NodeType.Max3ds)
+        {
+            directResult = await ExecuteMaxStructuredActionAsync(payload, settings, ct, timeoutMs: 60000).ConfigureAwait(false);
+        }
+        else if (station == NodeType.Unreal)
+        {
+            directResult = await ExecuteUnrealStructuredActionAsync(payload, settings, ct, timeoutMs: 90000).ConfigureAwait(false);
+        }
+        else if (station == NodeType.Blender)
+        {
+            var pyCode = BuildBlenderExtractMaterialsSpecScript(target, slotPattern, outputSpecPath);
+            directResult = await ExecuteBlenderCommandAsync(new { cmd = "exec", code = pyCode }, settings, headlessContext, ct, timeoutMs: 60000).ConfigureAwait(false);
+        }
+        else if (station == NodeType.ModKit)
+        {
+            var caps = StationCapabilities.ForStation(station);
+            if (!caps.SupportsBlenderHeadlessFallback || !IsBlenderHeadlessAvailable(settings))
+            {
+                return new LiveExecutionResult(false, string.Empty, "inZOI ModKit не поддерживает прямое извлечение материалов без Blender headless.");
+            }
+            var pyCode = BuildBlenderExtractMaterialsSpecScript(target, slotPattern, outputSpecPath);
+            var fallback = await ExecuteBlenderHeadlessAsync(new { cmd = "exec", code = pyCode }, settings, headlessContext, ct, timeoutMs: 60000).ConfigureAwait(false);
+            directResult = FormatBlenderFallbackResult(station, fallback);
+        }
+        else
+        {
+            directResult = new LiveExecutionResult(false, string.Empty, $"Станция {station} не поддерживает прямое извлечение materials_spec.");
+        }
+
+        if (!directResult.Ok
+            && fallbackToBlenderIfUnavailable
+            && station is not NodeType.Blender and not NodeType.ModKit
+            && ShouldFallbackToBlenderHeadless(station, "extract_materials_spec", directResult, settings, headlessContext))
+        {
+            var pyCode = BuildBlenderExtractMaterialsSpecScript(target, slotPattern, outputSpecPath);
+            var fallback = await ExecuteBlenderHeadlessAsync(new { cmd = "exec", code = pyCode }, settings, headlessContext, ct, timeoutMs: 60000).ConfigureAwait(false);
+            directResult = FormatBlenderFallbackResult(station, fallback, directResult.Error);
+        }
+
+        if (directResult.Ok)
+        {
+            if (string.IsNullOrWhiteSpace(directResult.DataJson)
+                && !string.IsNullOrWhiteSpace(outputSpecPath)
+                && File.Exists(outputSpecPath))
+            {
+                var specJson = await File.ReadAllTextAsync(outputSpecPath, Encoding.UTF8, ct).ConfigureAwait(false);
+                directResult = directResult with { DataJson = specJson };
+            }
+            else if (string.IsNullOrWhiteSpace(directResult.DataJson)
+                && !string.IsNullOrWhiteSpace(directResult.Output))
+            {
+                var lines = directResult.Output.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+                for (var i = lines.Length - 1; i >= 0; i--)
+                {
+                    if (lines[i].StartsWith('{') && lines[i].EndsWith('}'))
+                    {
+                        directResult = directResult with { DataJson = lines[i] };
+                        break;
+                    }
+                }
+            }
+
+            if (!string.IsNullOrWhiteSpace(outputSpecPath)
+                && !File.Exists(outputSpecPath)
+                && !string.IsNullOrWhiteSpace(directResult.DataJson))
+            {
+                var dir = Path.GetDirectoryName(Path.GetFullPath(outputSpecPath));
+                if (!string.IsNullOrWhiteSpace(dir))
+                {
+                    Directory.CreateDirectory(dir);
+                }
+                await File.WriteAllTextAsync(outputSpecPath, directResult.DataJson, Encoding.UTF8, ct).ConfigureAwait(false);
+            }
+        }
+
+        return directResult;
+    }
+
+    public async Task<LiveExecutionResult> ApplyMaterialsSpecToStationAsync(
+        NodeType targetStation,
+        AppSettings settings,
+        string specPath,
+        string? texturesDir = null,
+        string? materialsDir = null,
+        NodeType? sourceStationOverride = null,
+        PbrWorkflow? targetWorkflowOverride = null,
+        bool autoConvertMaps = true,
+        CancellationToken ct = default,
+        BlenderHeadlessContext? headlessContext = null,
+        bool fallbackToBlenderIfUnavailable = true)
+    {
+        if (string.IsNullOrWhiteSpace(specPath) || !File.Exists(specPath))
+        {
+            return new LiveExecutionResult(false, string.Empty, $"Файл materials_spec.json не найден: {specPath}");
+        }
+
+        var effectiveSpecPath = specPath;
+        var effectiveTexturesDir = texturesDir;
+        MaterialSpecConversionResult? conversion = null;
+
+        if (autoConvertMaps)
+        {
+            var specDir = Path.GetDirectoryName(Path.GetFullPath(specPath)) ?? Path.GetTempPath();
+            var stagingDir = Path.Combine(specDir, $"Converted_{targetStation}");
+            var stagingSpecPath = Path.Combine(stagingDir, "materials_spec.json");
+            conversion = ConvertMaterialsSpecForStation(
+                specPath,
+                targetStation,
+                outputDir: stagingDir,
+                outputSpecPath: stagingSpecPath,
+                sourceStationOverride: sourceStationOverride,
+                targetWorkflowOverride: targetWorkflowOverride);
+            effectiveSpecPath = conversion.OutputSpecPath;
+            if (string.IsNullOrWhiteSpace(effectiveTexturesDir))
+            {
+                effectiveTexturesDir = conversion.OutputDir;
+            }
+        }
+
+        if (targetStation == NodeType.ModKit)
+        {
+            var modSummary = conversion is not null
+                ? $"Подготовлены материалы и текстуры DirectX + ORM для inZOI ModKit: {conversion.MaterialCount} шт. ({conversion.OutputDir})."
+                : $"Подготовлена спецификация материалов для inZOI ModKit: {effectiveSpecPath}.";
+            return new LiveExecutionResult(
+                true,
+                modSummary,
+                string.Empty,
+                conversion is not null ? JsonSerializer.Serialize(conversion, JsonOptions) : null);
+        }
+
+        LiveExecutionResult result;
+        if (targetStation == NodeType.Unreal)
+        {
+            var payload = new Dictionary<string, object?>
+            {
+                ["action"] = "apply_materials_spec",
+                ["specPath"] = effectiveSpecPath,
+                ["destinationPath"] = string.IsNullOrWhiteSpace(materialsDir) ? "/Game/Imported/Materials" : materialsDir,
+                ["texturesDestination"] = string.IsNullOrWhiteSpace(texturesDir) ? "/Game/Imported/Textures" : texturesDir,
+                ["autoFlags"] = true,
+                ["flipNormalGreen"] = false
+            };
+            result = await ExecuteUnrealStructuredActionAsync(payload, settings, ct, timeoutMs: 120000).ConfigureAwait(false);
+        }
+        else if (targetStation == NodeType.Unity)
+        {
+            var payload = new Dictionary<string, object?>
+            {
+                ["action"] = "apply_materials_spec",
+                ["specPath"] = effectiveSpecPath,
+                ["materialsDir"] = string.IsNullOrWhiteSpace(materialsDir) ? "Assets/Imported/Materials" : materialsDir,
+                ["texturesDir"] = string.IsNullOrWhiteSpace(effectiveTexturesDir) ? "Assets/Imported/Textures" : effectiveTexturesDir
+            };
+            result = await ExecuteUnityStructuredActionAsync(payload, settings, ct, timeoutMs: 120000).ConfigureAwait(false);
+        }
+        else if (targetStation == NodeType.Max3ds)
+        {
+            var payload = new Dictionary<string, object?>
+            {
+                ["action"] = "apply_materials_spec",
+                ["specPath"] = effectiveSpecPath,
+                ["texturesDir"] = effectiveTexturesDir ?? string.Empty,
+                ["normalFormat"] = "DirectX",
+                ["invertNormalY"] = false
+            };
+            result = await ExecuteMaxStructuredActionAsync(payload, settings, ct, timeoutMs: 120000).ConfigureAwait(false);
+        }
+        else if (targetStation == NodeType.Blender)
+        {
+            result = await ApplyMaterialsSpecToBlenderAsync(settings, effectiveSpecPath, ct, headlessContext).ConfigureAwait(false);
+        }
+        else if (targetStation == NodeType.DAZ)
+        {
+            result = await ApplyMaterialsSpecToDazAsync(settings, effectiveSpecPath, ct).ConfigureAwait(false);
+        }
+        else
+        {
+            result = new LiveExecutionResult(false, string.Empty, $"Станция {targetStation} не поддерживает apply_materials_spec.");
+        }
+
+        if (!result.Ok
+            && fallbackToBlenderIfUnavailable
+            && targetStation != NodeType.Blender
+            && ShouldFallbackToBlenderHeadless(targetStation, "apply_materials_spec", result, settings, headlessContext))
+        {
+            var fallback = await ApplyMaterialsSpecToBlenderAsync(settings, effectiveSpecPath, ct, headlessContext).ConfigureAwait(false);
+            result = FormatBlenderFallbackResult(targetStation, fallback, result.Error);
+        }
+
+        return result;
+    }
+
+    public async Task<LiveExecutionResult> TransferMaterialsBetweenStationsAsync(
+        NodeType sourceStation,
+        NodeType targetStation,
+        AppSettings settings,
+        string workDir,
+        string? target = null,
+        PbrWorkflow? targetWorkflowOverride = null,
+        CancellationToken ct = default,
+        BlenderHeadlessContext? headlessContext = null)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(workDir);
+        Directory.CreateDirectory(workDir);
+
+        var sourceSpecPath = Path.Combine(workDir, $"materials_spec_{sourceStation}.json");
+        var extractRes = await ExtractStationMaterialsSpecAsync(
+            sourceStation,
+            settings,
+            sourceSpecPath,
+            target,
+            slotPattern: null,
+            ct,
+            headlessContext,
+            fallbackToBlenderIfUnavailable: true).ConfigureAwait(false);
+
+        if (!extractRes.Ok)
+        {
+            return extractRes;
+        }
+
+        if (!File.Exists(sourceSpecPath))
+        {
+            return new LiveExecutionResult(
+                false,
+                extractRes.Output,
+                $"Станция {sourceStation} завершила extract_materials_spec, но файл {sourceSpecPath} не создан.");
+        }
+
+        return await ApplyMaterialsSpecToStationAsync(
+            targetStation,
+            settings,
+            sourceSpecPath,
+            texturesDir: null,
+            materialsDir: null,
+            sourceStationOverride: sourceStation,
+            targetWorkflowOverride: targetWorkflowOverride,
+            autoConvertMaps: true,
+            ct: ct,
+            headlessContext: headlessContext,
+            fallbackToBlenderIfUnavailable: true).ConfigureAwait(false);
+    }
+
+    private async Task<LiveExecutionResult> ApplyMaterialsSpecToBlenderAsync(
+        AppSettings settings,
+        string specPath,
+        CancellationToken ct,
+        BlenderHeadlessContext? headlessContext)
+    {
+        using var doc = JsonDocument.Parse(await File.ReadAllTextAsync(specPath, ct).ConfigureAwait(false));
+        if (!doc.RootElement.TryGetProperty("materials", out var matsEl) || matsEl.ValueKind != JsonValueKind.Array || matsEl.GetArrayLength() == 0)
+        {
+            return new LiveExecutionResult(true, "Список материалов для Blender пуст.", string.Empty);
+        }
+
+        var applied = 0;
+        var errors = new List<string>();
+        foreach (var mat in matsEl.EnumerateArray())
+        {
+            var matName = mat.TryGetProperty("name", out var nEl) ? nEl.GetString() ?? string.Empty : string.Empty;
+            var payload = new Dictionary<string, object?>
+            {
+                ["materialsSpecPath"] = specPath
+            };
+            if (!string.IsNullOrWhiteSpace(matName))
+            {
+                payload["material"] = matName;
+                payload["slotPattern"] = matName;
+            }
+            if (mat.TryGetProperty("baseColor", out var bcEl) && bcEl.ValueKind == JsonValueKind.Array)
+            {
+                payload["baseColor"] = JsonSerializer.Deserialize<double[]>(bcEl.GetRawText());
+            }
+            if (mat.TryGetProperty("roughness", out var rEl) && rEl.TryGetDouble(out var rVal))
+            {
+                payload["roughness"] = rVal;
+            }
+            if (mat.TryGetProperty("metallic", out var mEl) && mEl.TryGetDouble(out var mVal))
+            {
+                payload["metallic"] = mVal;
+            }
+            if (mat.TryGetProperty("textures", out var texEl) && texEl.ValueKind == JsonValueKind.Object)
+            {
+                CopyTextureIfPresent(texEl, "diffuse", payload, "diffusePath");
+                CopyTextureIfPresent(texEl, "normal", payload, "normalPath");
+                CopyTextureIfPresent(texEl, "roughness", payload, "roughnessPath");
+                CopyTextureIfPresent(texEl, "metallic", payload, "metallicPath");
+                CopyTextureIfPresent(texEl, "ao", payload, "aoPath");
+                CopyTextureIfPresent(texEl, "emission", payload, "emissionPath");
+            }
+
+            var stepRes = await ExecuteBlenderMaterialSwapAsync(settings, payload, jobDir: Path.GetDirectoryName(specPath), ct, timeoutMs: 60000, headlessContext).ConfigureAwait(false);
+            if (stepRes.Ok)
+            {
+                applied++;
+            }
+            else if (!string.IsNullOrWhiteSpace(stepRes.Error))
+            {
+                errors.Add($"{matName}: {stepRes.Error}");
+            }
+        }
+
+        return applied > 0 || errors.Count == 0
+            ? new LiveExecutionResult(true, $"Применено материалов в Blender по materials_spec.json: {applied} шт.", string.Join(" | ", errors))
+            : new LiveExecutionResult(false, string.Empty, string.Join(" | ", errors));
+    }
+
+    private async Task<LiveExecutionResult> ApplyMaterialsSpecToDazAsync(
+        AppSettings settings,
+        string specPath,
+        CancellationToken ct)
+    {
+        using var doc = JsonDocument.Parse(await File.ReadAllTextAsync(specPath, ct).ConfigureAwait(false));
+        if (!doc.RootElement.TryGetProperty("materials", out var matsEl) || matsEl.ValueKind != JsonValueKind.Array || matsEl.GetArrayLength() == 0)
+        {
+            return new LiveExecutionResult(true, "Список материалов для DAZ Studio пуст.", string.Empty);
+        }
+
+        var applied = 0;
+        var errors = new List<string>();
+        foreach (var mat in matsEl.EnumerateArray())
+        {
+            var matName = mat.TryGetProperty("name", out var nEl) ? nEl.GetString() ?? string.Empty : string.Empty;
+            var payload = new Dictionary<string, object?>
+            {
+                ["materialsSpecPath"] = specPath
+            };
+            if (!string.IsNullOrWhiteSpace(matName))
+            {
+                payload["surface"] = matName;
+                payload["slotPattern"] = matName;
+            }
+            if (mat.TryGetProperty("roughness", out var rEl) && rEl.TryGetDouble(out var rVal))
+            {
+                payload["roughness"] = rVal;
+            }
+            if (mat.TryGetProperty("metallic", out var mEl) && mEl.TryGetDouble(out var mVal))
+            {
+                payload["metallic"] = mVal;
+            }
+            if (mat.TryGetProperty("textures", out var texEl) && texEl.ValueKind == JsonValueKind.Object)
+            {
+                CopyTextureIfPresent(texEl, "diffuse", payload, "diffusePath");
+                CopyTextureIfPresent(texEl, "normal", payload, "normalPath");
+                CopyTextureIfPresent(texEl, "roughness", payload, "roughnessPath");
+                CopyTextureIfPresent(texEl, "metallic", payload, "metallicPath");
+            }
+
+            var stepRes = await ExecuteDazMaterialSwapAsync(settings, payload, ct, timeoutSeconds: 45).ConfigureAwait(false);
+            if (stepRes.Ok)
+            {
+                applied++;
+            }
+            else if (!string.IsNullOrWhiteSpace(stepRes.Error))
+            {
+                errors.Add($"{matName}: {stepRes.Error}");
+            }
+        }
+
+        return applied > 0 || errors.Count == 0
+            ? new LiveExecutionResult(true, $"Применено материалов в DAZ Studio по materials_spec.json: {applied} шт.", string.Join(" | ", errors))
+            : new LiveExecutionResult(false, string.Empty, string.Join(" | ", errors));
+    }
+
+    private static void CopyTextureIfPresent(
+        JsonElement texEl,
+        string sourceKey,
+        Dictionary<string, object?> payload,
+        string targetKey)
+    {
+        if (texEl.TryGetProperty(sourceKey, out var pathEl) && pathEl.ValueKind == JsonValueKind.String)
+        {
+            var path = pathEl.GetString();
+            if (!string.IsNullOrWhiteSpace(path))
+            {
+                payload[targetKey] = path;
+            }
+        }
+    }
+
+    private static string BuildBlenderExtractMaterialsSpecScript(string? target, string? slotPattern, string? outputSpecPath)
+    {
+        var targetLit = JsonSerializer.Serialize(target ?? string.Empty);
+        var patternLit = JsonSerializer.Serialize(slotPattern ?? string.Empty);
+        var outLit = JsonSerializer.Serialize(outputSpecPath ?? string.Empty);
+
+        return $@"import json, os, fnmatch, bpy
+target_q = {targetLit}.strip().lower()
+pattern_q = {patternLit}.strip().lower()
+out_path = {outLit}.strip()
+specs = []
+unique_tex = []
+def _reg(p):
+    clean = str(p or '').strip().replace('\\', '/')
+    if clean and clean not in unique_tex:
+        unique_tex.append(clean)
+    return clean
+def _linked_img(inp):
+    if inp and inp.is_linked:
+        src = inp.links[0].from_node
+        if src.type == 'TEX_IMAGE' and getattr(src, 'image', None):
+            return _reg(bpy.path.abspath(src.image.filepath or src.image.filepath_raw))
+        if src.type == 'NORMAL_MAP':
+            c_in = src.inputs.get('Color')
+            if c_in and c_in.is_linked and c_in.links[0].from_node.type == 'TEX_IMAGE':
+                img = c_in.links[0].from_node.image
+                if img:
+                    return _reg(bpy.path.abspath(img.filepath or img.filepath_raw))
+    return ''
+for obj in bpy.data.objects:
+    if obj.type != 'MESH':
+        continue
+    if target_q and target_q not in obj.name.lower():
+        continue
+    for idx, slot in enumerate(obj.material_slots):
+        mat = slot.material
+        if mat is None:
+            continue
+        if pattern_q and not fnmatch.fnmatch(mat.name.lower(), pattern_q):
+            continue
+        bsdf = None
+        if mat.use_nodes and mat.node_tree:
+            for n in mat.node_tree.nodes:
+                if n.type == 'BSDF_PRINCIPLED':
+                    bsdf = n
+                    break
+        bc = list(bsdf.inputs['Base Color'].default_value) if bsdf and 'Base Color' in bsdf.inputs else [0.8, 0.8, 0.8, 1.0]
+        r_val = float(bsdf.inputs['Roughness'].default_value) if bsdf and 'Roughness' in bsdf.inputs else 0.5
+        m_val = float(bsdf.inputs['Metallic'].default_value) if bsdf and 'Metallic' in bsdf.inputs else 0.0
+        tex = {{
+            'diffuse': _linked_img(bsdf.inputs.get('Base Color')) if bsdf else '',
+            'roughness': _linked_img(bsdf.inputs.get('Roughness')) if bsdf else '',
+            'metallic': _linked_img(bsdf.inputs.get('Metallic')) if bsdf else '',
+            'normal': _linked_img(bsdf.inputs.get('Normal')) if bsdf else '',
+            'emission': _linked_img(bsdf.inputs.get('Emission Color') or bsdf.inputs.get('Emission')) if bsdf else '',
+        }}
+        specs.append({{
+            'name': mat.name,
+            'nodeName': obj.name,
+            'slotIndex': idx,
+            'baseColor': [round(float(v), 4) for v in bc[:4]],
+            'roughness': round(r_val, 4),
+            'metallic': round(m_val, 4),
+            'alpha': round(float(bsdf.inputs['Alpha'].default_value) if bsdf and 'Alpha' in bsdf.inputs else 1.0, 4),
+            'textures': tex,
+        }})
+result_obj = {{
+    'schema': 1,
+    'sourceStation': 'blender',
+    'normalFormat': 'OpenGL',
+    'workflow': 'MetalRough',
+    'materialsCount': len(specs),
+    'textureFiles': unique_tex,
+    'materials': specs,
+}}
+if out_path:
+    os.makedirs(os.path.dirname(os.path.abspath(out_path)), exist_ok=True)
+    with open(out_path, 'w', encoding='utf-8') as fh:
+        json.dump(result_obj, fh, ensure_ascii=False, indent=2)
+print(json.dumps(result_obj, ensure_ascii=False))
+";
+    }
+
+    public static AssetProvenance RecordAssetProvenance(
+        PipelineManifest manifest,
+        NodeType sourceStation,
+        NodeType targetStation,
+        string? sourceAssetPath = null,
+        IEnumerable<string>? bakedMorphs = null,
+        IDictionary<string, double>? activeMorphValues = null,
+        string? skeletonGeneration = null)
+    {
+        ArgumentNullException.ThrowIfNull(manifest);
+        return manifest.RecordProvenance(
+            sourceStation,
+            targetStation,
+            sourceAssetPath,
+            bakedMorphs,
+            activeMorphValues,
+            skeletonGeneration);
+    }
+
+    public static AssetProvenanceValidationResult ValidateAssetProvenance(
+        AssetProvenance provenance,
+        NodeType targetStation)
+    {
+        ArgumentNullException.ThrowIfNull(provenance);
+        var targetCaps = StationCapabilities.ForStation(targetStation);
+        var warnings = new List<string>();
+
+        if (!string.Equals(provenance.NormalFormat, targetCaps.NormalConvention, StringComparison.OrdinalIgnoreCase))
+        {
+            warnings.Add($"Формат нормалей '{provenance.NormalFormat}' не совпадает с целевой станцией {targetStation} ({targetCaps.NormalConvention}).");
+        }
+
+        if (!string.Equals(provenance.TargetUpAxis, targetCaps.UpAxis, StringComparison.OrdinalIgnoreCase)
+            || !string.Equals(provenance.TargetForwardAxis, targetCaps.ForwardAxis, StringComparison.OrdinalIgnoreCase))
+        {
+            warnings.Add($"Оси в метаданных provenance ({provenance.TargetUpAxis}/{provenance.TargetForwardAxis}) отличаются от {targetStation} ({targetCaps.UpAxis}/{targetCaps.ForwardAxis}).");
+        }
+
+        if (provenance.UnitScaleCm <= 0.0 || Math.Abs(provenance.UnitScaleCm - targetCaps.UnitScaleCm) > 0.001)
+        {
+            warnings.Add($"Единицы масштаба ({provenance.UnitScaleCm} см) отличаются от целевой станции {targetStation} ({targetCaps.UnitScaleCm} см).");
+        }
+
+        var compatible = warnings.Count == 0;
+        var summary = compatible
+            ? $"Provenance совместим с {targetStation}: {targetCaps.UpAxis}/{targetCaps.ForwardAxis}, 1 unit = {targetCaps.UnitScaleCm} cm, Normal={targetCaps.NormalConvention}, запечено морфов={provenance.BakedMorphs.Count}."
+            : $"Предупреждения совместимости Provenance для {targetStation}: {string.Join(" ", warnings)}";
+
+        return new AssetProvenanceValidationResult(compatible, warnings, summary);
+    }
+
+    public async Task<SceneCheckpointResult> SaveSceneCheckpointAsync(
+        NodeType station,
+        AppSettings settings,
+        string checkpointDir,
+        string? label = null,
+        PipelineManifest? manifest = null,
+        string? target = null,
+        CancellationToken ct = default,
+        BlenderHeadlessContext? headlessContext = null,
+        bool includeFbxSnapshot = true,
+        bool includePoseHierarchy = true,
+        bool includeMaterialsSpec = true,
+        bool allowOfflineSnapshotFallback = true)
+    {
+        ArgumentNullException.ThrowIfNull(settings);
+
+        var rootDir = string.IsNullOrWhiteSpace(checkpointDir)
+            ? GetDefaultCheckpointDirectory(settings, manifest)
+            : Path.GetFullPath(checkpointDir);
+        Directory.CreateDirectory(rootDir);
+
+        var safeLabel = string.IsNullOrWhiteSpace(label) ? $"{station}_checkpoint" : label.Trim();
+        var checkpointId = $"cp_{DateTime.UtcNow:yyyyMMdd_HHmmss}_{Guid.NewGuid().ToString("N")[..8]}";
+        var cpFolder = Path.Combine(rootDir, checkpointId);
+        Directory.CreateDirectory(cpFolder);
+
+        var record = new SceneCheckpointRecord
+        {
+            CheckpointId = checkpointId,
+            Label = safeLabel,
+            Station = station,
+            CreatedAtUtc = DateTime.UtcNow.ToString("O")
+        };
+
+        var notes = new List<string>();
+        var primaryOk = false;
+        var primaryError = string.Empty;
+
+        var fbxPath = Path.Combine(cpFolder, "scene_snapshot.fbx");
+        var posePath = Path.Combine(cpFolder, "pose_hierarchy.json");
+        var matSpecPath = Path.Combine(cpFolder, "materials_spec.json");
+        var manifestBackupPath = Path.Combine(cpFolder, "manifest_backup.json");
+        var checkpointJsonPath = Path.Combine(cpFolder, "checkpoint.json");
+
+        if (station == NodeType.Blender)
+        {
+            var blendBackupPath = Path.Combine(cpFolder, "scene_backup.blend");
+            var pyCode = BuildBlenderSaveCheckpointScript(blendBackupPath);
+            var blendRes = await ExecuteBlenderCommandAsync(
+                new { cmd = "exec", code = pyCode },
+                settings,
+                headlessContext,
+                ct,
+                timeoutMs: 60000).ConfigureAwait(false);
+
+            if (blendRes.Ok && File.Exists(blendBackupPath))
+            {
+                primaryOk = true;
+                record.Strategy = "BlenderSaveMainfileCopy";
+                record.SceneBackupPath = blendBackupPath;
+                notes.Add($"Сохранен .blend снимок: {blendBackupPath}");
+            }
+            else
+            {
+                primaryError = blendRes.Error;
+                if (includeFbxSnapshot)
+                {
+                    var fbxRes = await ExportStationFbxAsync(
+                        NodeType.Blender,
+                        settings,
+                        fbxPath,
+                        target,
+                        selectedOnly: false,
+                        bakeAnim: true,
+                        ct,
+                        headlessContext,
+                        fallbackToBlenderIfUnavailable: false).ConfigureAwait(false);
+                    if (fbxRes.Ok && File.Exists(fbxPath))
+                    {
+                        primaryOk = true;
+                        record.Strategy = "BlenderFbxSnapshot";
+                        record.SnapshotPath = fbxPath;
+                        notes.Add($"Сохранен FBX снимок: {fbxPath}");
+                    }
+                    else if (!string.IsNullOrWhiteSpace(fbxRes.Error))
+                    {
+                        primaryError = string.IsNullOrWhiteSpace(primaryError) ? fbxRes.Error : $"{primaryError} | {fbxRes.Error}";
+                    }
+                }
+            }
+        }
+        else if (station == NodeType.DAZ)
+        {
+            var dufBackupPath = Path.Combine(cpFolder, "scene_backup.duf");
+            var dsaCode = BuildDazSaveCheckpointScript(dufBackupPath);
+            var dufRes = await SendDazBridgePayloadAsync(
+                new { action = "exec", code = dsaCode },
+                settings,
+                timeoutSeconds: 60,
+                ct).ConfigureAwait(false);
+
+            if (dufRes.Ok && File.Exists(dufBackupPath))
+            {
+                primaryOk = true;
+                record.Strategy = "DazSaveDuf";
+                record.SceneBackupPath = dufBackupPath;
+                notes.Add($"Сохранен .duf снимок: {dufBackupPath}");
+            }
+            else
+            {
+                primaryError = dufRes.Error;
+                if (includeFbxSnapshot)
+                {
+                    var fbxRes = await ExportStationFbxAsync(
+                        NodeType.DAZ,
+                        settings,
+                        fbxPath,
+                        target,
+                        selectedOnly: false,
+                        bakeAnim: true,
+                        ct,
+                        headlessContext,
+                        fallbackToBlenderIfUnavailable: false).ConfigureAwait(false);
+                    if (fbxRes.Ok && File.Exists(fbxPath))
+                    {
+                        primaryOk = true;
+                        record.Strategy = "DazFbxSnapshot";
+                        record.SnapshotPath = fbxPath;
+                        notes.Add($"Сохранен DAZ FBX снимок: {fbxPath}");
+                    }
+                    else if (!string.IsNullOrWhiteSpace(fbxRes.Error))
+                    {
+                        primaryError = string.IsNullOrWhiteSpace(primaryError) ? fbxRes.Error : $"{primaryError} | {fbxRes.Error}";
+                    }
+                }
+            }
+        }
+        else if (station == NodeType.Max3ds)
+        {
+            var maxBackupPath = Path.Combine(cpFolder, "scene_backup.max");
+            var maxPyCode = BuildMaxSaveCheckpointScript(maxBackupPath);
+            var maxRes = await SendTcpCommandAsync(
+                settings.MaxLivePort,
+                new { cmd = "exec", code = maxPyCode },
+                ct,
+                timeoutMs: 60000).ConfigureAwait(false);
+
+            if (maxRes.Ok && File.Exists(maxBackupPath))
+            {
+                primaryOk = true;
+                record.Strategy = "MaxSaveLoadFile";
+                record.SceneBackupPath = maxBackupPath;
+                notes.Add($"Сохранен .max снимок: {maxBackupPath}");
+            }
+            else
+            {
+                primaryError = maxRes.Error;
+                if (includeFbxSnapshot)
+                {
+                    var fbxRes = await ExportStationFbxAsync(
+                        NodeType.Max3ds,
+                        settings,
+                        fbxPath,
+                        target,
+                        selectedOnly: false,
+                        bakeAnim: true,
+                        ct,
+                        headlessContext,
+                        fallbackToBlenderIfUnavailable: false).ConfigureAwait(false);
+                    if (fbxRes.Ok && File.Exists(fbxPath))
+                    {
+                        primaryOk = true;
+                        record.Strategy = "MaxFbxSnapshot";
+                        record.SnapshotPath = fbxPath;
+                        notes.Add($"Сохранен 3ds Max FBX снимок: {fbxPath}");
+                    }
+                    else if (!string.IsNullOrWhiteSpace(fbxRes.Error))
+                    {
+                        primaryError = string.IsNullOrWhiteSpace(primaryError) ? fbxRes.Error : $"{primaryError} | {fbxRes.Error}";
+                    }
+                }
+            }
+        }
+        else if (station == NodeType.Unreal)
+        {
+            var ueStatePath = Path.Combine(cpFolder, "ue5_level_state.json");
+            var uePyCode = BuildUnrealSaveCheckpointScript(ueStatePath);
+            var ueRes = await SendTcpCommandAsync(
+                settings.UnrealLivePort,
+                new { cmd = "exec", code = uePyCode },
+                ct,
+                timeoutMs: 60000).ConfigureAwait(false);
+
+            if (ueRes.Ok && File.Exists(ueStatePath))
+            {
+                primaryOk = true;
+                record.Strategy = "Ue5LevelAndFbxSnapshot";
+                record.SceneBackupPath = ueStatePath;
+                notes.Add($"Сохранено состояние уровня UE5: {ueStatePath}");
+            }
+            else
+            {
+                primaryError = ueRes.Error;
+            }
+
+            if (includeFbxSnapshot)
+            {
+                var fbxRes = await ExportStationFbxAsync(
+                    NodeType.Unreal,
+                    settings,
+                    fbxPath,
+                    target,
+                    selectedOnly: false,
+                    bakeAnim: true,
+                    ct,
+                    headlessContext,
+                    fallbackToBlenderIfUnavailable: false).ConfigureAwait(false);
+                if (fbxRes.Ok && File.Exists(fbxPath))
+                {
+                    primaryOk = true;
+                    if (string.IsNullOrWhiteSpace(record.Strategy))
+                    {
+                        record.Strategy = "Ue5FbxSnapshot";
+                    }
+                    record.SnapshotPath = fbxPath;
+                    notes.Add($"Сохранен UE5 FBX снимок: {fbxPath}");
+                }
+                else if (!primaryOk && !string.IsNullOrWhiteSpace(fbxRes.Error))
+                {
+                    primaryError = string.IsNullOrWhiteSpace(primaryError) ? fbxRes.Error : $"{primaryError} | {fbxRes.Error}";
+                }
+            }
+        }
+        else if (station == NodeType.Unity)
+        {
+            // Unity строго без exec: только структурированный экспорт FBX + JSON-снимки позы и материалов
+            if (includeFbxSnapshot)
+            {
+                var fbxRes = await ExportStationFbxAsync(
+                    NodeType.Unity,
+                    settings,
+                    fbxPath,
+                    target,
+                    selectedOnly: false,
+                    bakeAnim: true,
+                    ct,
+                    headlessContext,
+                    fallbackToBlenderIfUnavailable: false).ConfigureAwait(false);
+                if (fbxRes.Ok && File.Exists(fbxPath))
+                {
+                    primaryOk = true;
+                    record.Strategy = "UnityFbxAndPoseSnapshot";
+                    record.SnapshotPath = fbxPath;
+                    notes.Add($"Сохранен Unity FBX снимок (без exec): {fbxPath}");
+                }
+                else
+                {
+                    primaryError = fbxRes.Error;
+                }
+            }
+        }
+        else if (station == NodeType.ModKit)
+        {
+            var copiedCount = CopyLocalSnapshotArtifacts(cpFolder, manifest, headlessContext, record, notes);
+            if (copiedCount > 0 || manifest is not null)
+            {
+                primaryOk = true;
+                record.Strategy = "ModKitDiskSnapshot";
+            }
+            else
+            {
+                primaryError = "Для чекпоинта ModKit отсутствуют локальные артефакты (manifest или FBX/.blend).";
+            }
+        }
+
+        if (includePoseHierarchy && station != NodeType.ModKit && station != NodeType.LocalAI)
+        {
+            var poseRes = await CaptureScenePoseHierarchyAsync(
+                station,
+                settings,
+                manifest?.CurrentSkeleton ?? SkeletonType.Genesis8Female,
+                target,
+                ct,
+                headlessContext).ConfigureAwait(false);
+            if (poseRes.Ok && !string.IsNullOrWhiteSpace(poseRes.DataJson))
+            {
+                await File.WriteAllTextAsync(posePath, poseRes.DataJson, Encoding.UTF8, ct).ConfigureAwait(false);
+                record.PoseHierarchyJsonPath = posePath;
+                notes.Add("Сохранена иерархия позы/костей (pose_hierarchy.json).");
+                if (!primaryOk && station == NodeType.Unity)
+                {
+                    primaryOk = true;
+                    record.Strategy = "UnityFbxAndPoseSnapshot";
+                }
+            }
+        }
+
+        if (includeMaterialsSpec && station != NodeType.ModKit && station != NodeType.LocalAI)
+        {
+            var matRes = await ExtractStationMaterialsSpecAsync(
+                station,
+                settings,
+                matSpecPath,
+                target,
+                slotPattern: null,
+                ct,
+                headlessContext,
+                fallbackToBlenderIfUnavailable: false).ConfigureAwait(false);
+            if (matRes.Ok && File.Exists(matSpecPath))
+            {
+                record.MaterialsSpecPath = matSpecPath;
+                notes.Add("Сохранена спецификация материалов (materials_spec.json).");
+            }
+        }
+
+        if (!primaryOk && allowOfflineSnapshotFallback && station != NodeType.ModKit)
+        {
+            var copiedCount = CopyLocalSnapshotArtifacts(cpFolder, manifest, headlessContext, record, notes);
+            if (copiedCount > 0 || manifest is not null)
+            {
+                primaryOk = true;
+                record.Strategy = "OfflineManifestAndFileSnapshot";
+                if (!string.IsNullOrWhiteSpace(primaryError))
+                {
+                    notes.Add($"Живой мост {station} оффлайн ({primaryError}); выполнен локальный снимок артефактов.");
+                }
+            }
+        }
+
+        if (!primaryOk)
+        {
+            var failMsg = string.IsNullOrWhiteSpace(primaryError)
+                ? $"Станция {station} недоступна и не переданы локальные файлы/manifest для чекпоинта."
+                : $"Не удалось создать чекпоинт сцены {station}: {primaryError}";
+            return new SceneCheckpointResult(false, null, string.Empty, failMsg);
+        }
+
+        if (manifest is not null)
+        {
+            if (manifest.Provenance.CapturedAtUtc.Length == 0)
+            {
+                manifest.RecordProvenance(station, station, manifest.FbxFilePath);
+            }
+            record.ManifestSnapshotPath = manifestBackupPath;
+            manifest.SceneCheckpoints.Add(record);
+            record.Notes = string.Join(" ", notes);
+            manifest.SaveToFile(manifestBackupPath);
+        }
+        else
+        {
+            record.Notes = string.Join(" ", notes);
+        }
+
+        var cpJson = JsonSerializer.Serialize(record, JsonOptions);
+        await File.WriteAllTextAsync(checkpointJsonPath, cpJson, Encoding.UTF8, ct).ConfigureAwait(false);
+
+        var outputSummary = $"Чекпоинт {record.CheckpointId} ({record.Station} / {record.Strategy}) сохранён в {cpFolder}.";
+        return new SceneCheckpointResult(true, record, outputSummary, string.Empty, cpJson);
+    }
+
+    public async Task<SceneCheckpointResult> RestoreSceneCheckpointAsync(
+        string checkpointPathOrDir,
+        AppSettings settings,
+        PipelineManifest? manifest = null,
+        CancellationToken ct = default,
+        BlenderHeadlessContext? headlessContext = null)
+    {
+        if (string.IsNullOrWhiteSpace(checkpointPathOrDir))
+        {
+            return new SceneCheckpointResult(false, null, string.Empty, "Не указан путь к чекпоинту сцены.");
+        }
+
+        var jsonPath = Directory.Exists(checkpointPathOrDir)
+            ? Path.Combine(checkpointPathOrDir, "checkpoint.json")
+            : checkpointPathOrDir;
+
+        if (!File.Exists(jsonPath))
+        {
+            return new SceneCheckpointResult(false, null, string.Empty, $"Файл чекпоинта checkpoint.json не найден: {jsonPath}");
+        }
+
+        SceneCheckpointRecord? record;
+        try
+        {
+            var rawJson = await File.ReadAllTextAsync(jsonPath, Encoding.UTF8, ct).ConfigureAwait(false);
+            record = JsonSerializer.Deserialize<SceneCheckpointRecord>(rawJson, JsonOptions);
+        }
+        catch (Exception ex)
+        {
+            return new SceneCheckpointResult(false, null, string.Empty, $"Ошибка чтения чекпоинта {jsonPath}: {ex.Message}");
+        }
+
+        if (record is null)
+        {
+            return new SceneCheckpointResult(false, null, string.Empty, $"Пустой файл чекпоинта: {jsonPath}");
+        }
+
+        return await RestoreSceneCheckpointAsync(record, settings, manifest, ct, headlessContext).ConfigureAwait(false);
+    }
+
+    public async Task<SceneCheckpointResult> RestoreSceneCheckpointAsync(
+        SceneCheckpointRecord checkpoint,
+        AppSettings settings,
+        PipelineManifest? manifest = null,
+        CancellationToken ct = default,
+        BlenderHeadlessContext? headlessContext = null)
+    {
+        ArgumentNullException.ThrowIfNull(checkpoint);
+        ArgumentNullException.ThrowIfNull(settings);
+
+        var restoredSteps = new List<string>();
+        var station = checkpoint.Station;
+
+        if (station == NodeType.Blender
+            && !string.IsNullOrWhiteSpace(checkpoint.SceneBackupPath)
+            && File.Exists(checkpoint.SceneBackupPath)
+            && string.Equals(Path.GetExtension(checkpoint.SceneBackupPath), ".blend", StringComparison.OrdinalIgnoreCase))
+        {
+            var pyCode = BuildBlenderRestoreCheckpointScript(checkpoint.SceneBackupPath);
+            var openRes = await ExecuteBlenderCommandAsync(
+                new { cmd = "exec", code = pyCode },
+                settings,
+                headlessContext,
+                ct,
+                timeoutMs: 60000).ConfigureAwait(false);
+            if (!openRes.Ok)
+            {
+                return new SceneCheckpointResult(false, checkpoint, openRes.Output, $"Ошибка восстановления .blend чекпоинта: {openRes.Error}");
+            }
+            restoredSteps.Add($"Открыт .blend: {checkpoint.SceneBackupPath}");
+        }
+        else if (station == NodeType.DAZ
+            && !string.IsNullOrWhiteSpace(checkpoint.SceneBackupPath)
+            && File.Exists(checkpoint.SceneBackupPath)
+            && string.Equals(Path.GetExtension(checkpoint.SceneBackupPath), ".duf", StringComparison.OrdinalIgnoreCase))
+        {
+            var dsaCode = BuildDazRestoreCheckpointScript(checkpoint.SceneBackupPath);
+            var dazRes = await SendDazBridgePayloadAsync(
+                new { action = "exec", code = dsaCode },
+                settings,
+                timeoutSeconds: 60,
+                ct).ConfigureAwait(false);
+            if (!dazRes.Ok)
+            {
+                return new SceneCheckpointResult(false, checkpoint, dazRes.Output, $"Ошибка восстановления .duf чекпоинта DAZ: {dazRes.Error}");
+            }
+            restoredSteps.Add($"Загружена .duf сцена DAZ: {checkpoint.SceneBackupPath}");
+        }
+        else if (station == NodeType.Max3ds
+            && !string.IsNullOrWhiteSpace(checkpoint.SceneBackupPath)
+            && File.Exists(checkpoint.SceneBackupPath)
+            && string.Equals(Path.GetExtension(checkpoint.SceneBackupPath), ".max", StringComparison.OrdinalIgnoreCase))
+        {
+            var maxPy = BuildMaxRestoreCheckpointScript(checkpoint.SceneBackupPath);
+            var maxRes = await SendTcpCommandAsync(
+                settings.MaxLivePort,
+                new { cmd = "exec", code = maxPy },
+                ct,
+                timeoutMs: 60000).ConfigureAwait(false);
+            if (!maxRes.Ok)
+            {
+                return new SceneCheckpointResult(false, checkpoint, maxRes.Output, $"Ошибка восстановления .max чекпоинта 3ds Max: {maxRes.Error}");
+            }
+            restoredSteps.Add($"Загружена .max сцена: {checkpoint.SceneBackupPath}");
+        }
+        else if (station == NodeType.Unreal
+            && !string.IsNullOrWhiteSpace(checkpoint.SceneBackupPath)
+            && File.Exists(checkpoint.SceneBackupPath)
+            && string.Equals(Path.GetExtension(checkpoint.SceneBackupPath), ".json", StringComparison.OrdinalIgnoreCase))
+        {
+            var ueStateRaw = await File.ReadAllTextAsync(checkpoint.SceneBackupPath, Encoding.UTF8, ct).ConfigureAwait(false);
+            using var ueDoc = JsonDocument.Parse(ueStateRaw);
+            var levelPath = ueDoc.RootElement.TryGetProperty("levelPackage", out var lpEl) ? lpEl.GetString() : null;
+            if (!string.IsNullOrWhiteSpace(levelPath))
+            {
+                var uePy = BuildUnrealRestoreCheckpointScript(levelPath);
+                var ueRes = await SendTcpCommandAsync(
+                    settings.UnrealLivePort,
+                    new { cmd = "exec", code = uePy },
+                    ct,
+                    timeoutMs: 60000).ConfigureAwait(false);
+                if (!ueRes.Ok)
+                {
+                    return new SceneCheckpointResult(false, checkpoint, ueRes.Output, $"Ошибка восстановления уровня UE5: {ueRes.Error}");
+                }
+                restoredSteps.Add($"Восстановлен уровень UE5: {levelPath}");
+            }
+        }
+        else if (station == NodeType.Unity
+            && !string.IsNullOrWhiteSpace(checkpoint.SnapshotPath)
+            && File.Exists(checkpoint.SnapshotPath))
+        {
+            // Unity строго без exec: структурированный импорт FBX
+            var importPayload = new Dictionary<string, object?>
+            {
+                ["action"] = "import_fbx_humanoid",
+                ["fbxPath"] = checkpoint.SnapshotPath
+            };
+            var unityRes = await ExecuteUnityStructuredActionAsync(importPayload, settings, ct, timeoutMs: 90000).ConfigureAwait(false);
+            if (!unityRes.Ok)
+            {
+                return new SceneCheckpointResult(false, checkpoint, unityRes.Output, $"Ошибка восстановления Unity FBX снимка: {unityRes.Error}");
+            }
+            restoredSteps.Add($"Импортирован FBX снимок Unity (без exec): {checkpoint.SnapshotPath}");
+        }
+
+        if (!string.IsNullOrWhiteSpace(checkpoint.MaterialsSpecPath)
+            && File.Exists(checkpoint.MaterialsSpecPath)
+            && station != NodeType.ModKit
+            && checkpoint.Strategy is not "OfflineManifestAndFileSnapshot" and not "ModKitDiskSnapshot")
+        {
+            var matRes = await ApplyMaterialsSpecToStationAsync(
+                station,
+                settings,
+                checkpoint.MaterialsSpecPath,
+                texturesDir: null,
+                materialsDir: null,
+                sourceStationOverride: station,
+                targetWorkflowOverride: null,
+                autoConvertMaps: false,
+                ct: ct,
+                headlessContext: headlessContext,
+                fallbackToBlenderIfUnavailable: false).ConfigureAwait(false);
+            if (matRes.Ok)
+            {
+                restoredSteps.Add("Применены материалы из materials_spec.json.");
+            }
+        }
+
+        if (manifest is not null && !string.IsNullOrWhiteSpace(checkpoint.ManifestSnapshotPath) && File.Exists(checkpoint.ManifestSnapshotPath))
+        {
+            var restoredManifest = PipelineManifest.LoadFromFile(checkpoint.ManifestSnapshotPath);
+            manifest.FbxFilePath = restoredManifest.FbxFilePath;
+            manifest.TexturesDir = restoredManifest.TexturesDir;
+            manifest.MaterialSlots = restoredManifest.MaterialSlots;
+            manifest.MaterialSpecsPath = restoredManifest.MaterialSpecsPath;
+            manifest.CreativeContext = restoredManifest.CreativeContext;
+            manifest.Provenance = restoredManifest.Provenance;
+            if (!string.IsNullOrWhiteSpace(checkpoint.SnapshotPath) && File.Exists(checkpoint.SnapshotPath))
+            {
+                var targetFbx = string.IsNullOrWhiteSpace(manifest.FbxFilePath)
+                    ? checkpoint.SnapshotPath
+                    : manifest.FbxFilePath;
+                if (!string.Equals(Path.GetFullPath(checkpoint.SnapshotPath), Path.GetFullPath(targetFbx), StringComparison.OrdinalIgnoreCase))
+                {
+                    var fbxDir = Path.GetDirectoryName(targetFbx);
+                    if (!string.IsNullOrWhiteSpace(fbxDir))
+                    {
+                        Directory.CreateDirectory(fbxDir);
+                    }
+                    File.Copy(checkpoint.SnapshotPath, targetFbx, overwrite: true);
+                }
+            }
+            restoredSteps.Add("Восстановлен state manifest.json из backup.");
+        }
+        else if (restoredSteps.Count == 0
+            && !string.IsNullOrWhiteSpace(checkpoint.SnapshotPath)
+            && File.Exists(checkpoint.SnapshotPath))
+        {
+            restoredSteps.Add($"Подтверждён локальный FBX снимок: {checkpoint.SnapshotPath}");
+        }
+
+        if (restoredSteps.Count == 0)
+        {
+            return new SceneCheckpointResult(
+                false,
+                checkpoint,
+                string.Empty,
+                $"Чекпоинт {checkpoint.CheckpointId} не содержит существующих файлов для восстановления ({checkpoint.Strategy}).");
+        }
+
+        var dataJson = JsonSerializer.Serialize(new { checkpoint, restoredSteps }, JsonOptions);
+        return new SceneCheckpointResult(
+            true,
+            checkpoint,
+            $"Восстановлен чекпоинт {checkpoint.CheckpointId} ({station}): {string.Join(" ", restoredSteps)}",
+            string.Empty,
+            dataJson);
+    }
+
+    public static IReadOnlyList<SceneCheckpointRecord> ListSceneCheckpoints(string checkpointDir)
+    {
+        if (string.IsNullOrWhiteSpace(checkpointDir) || !Directory.Exists(checkpointDir))
+        {
+            return [];
+        }
+
+        var results = new List<SceneCheckpointRecord>();
+        foreach (var file in Directory.EnumerateFiles(checkpointDir, "checkpoint.json", SearchOption.AllDirectories))
+        {
+            try
+            {
+                var raw = File.ReadAllText(file, Encoding.UTF8);
+                var rec = JsonSerializer.Deserialize<SceneCheckpointRecord>(raw, JsonOptions);
+                if (rec is not null && !string.IsNullOrWhiteSpace(rec.CheckpointId))
+                {
+                    results.Add(rec);
+                }
+            }
+            catch
+            {
+                // Пропускаем поврежденные файлы чекпоинтов
+            }
+        }
+
+        return results
+            .OrderByDescending(r => r.CreatedAtUtc, StringComparer.Ordinal)
+            .ToArray();
+    }
+
+    private static int CopyLocalSnapshotArtifacts(
+        string cpFolder,
+        PipelineManifest? manifest,
+        BlenderHeadlessContext? headlessContext,
+        SceneCheckpointRecord record,
+        List<string> notes)
+    {
+        var copied = 0;
+
+        var fbxCandidate = !string.IsNullOrWhiteSpace(manifest?.FbxFilePath) && File.Exists(manifest.FbxFilePath)
+            ? manifest.FbxFilePath
+            : (!string.IsNullOrWhiteSpace(headlessContext?.SeedFbxPath) && File.Exists(headlessContext.SeedFbxPath)
+                ? headlessContext.SeedFbxPath
+                : null);
+
+        if (!string.IsNullOrWhiteSpace(fbxCandidate))
+        {
+            var destFbx = Path.Combine(cpFolder, "scene_snapshot.fbx");
+            File.Copy(fbxCandidate, destFbx, overwrite: true);
+            record.SnapshotPath = destFbx;
+            copied++;
+            notes.Add($"Скопирован локальный FBX снимок: {destFbx}");
+        }
+
+        if (!string.IsNullOrWhiteSpace(headlessContext?.SceneBlendPath) && File.Exists(headlessContext.SceneBlendPath))
+        {
+            var destBlend = Path.Combine(cpFolder, "scene_backup.blend");
+            File.Copy(headlessContext.SceneBlendPath, destBlend, overwrite: true);
+            record.SceneBackupPath = destBlend;
+            copied++;
+            notes.Add($"Скопирован локальный .blend снимок: {destBlend}");
+        }
+
+        if (!string.IsNullOrWhiteSpace(manifest?.MaterialSpecsPath) && File.Exists(manifest.MaterialSpecsPath))
+        {
+            var destSpec = Path.Combine(cpFolder, "materials_spec.json");
+            File.Copy(manifest.MaterialSpecsPath, destSpec, overwrite: true);
+            record.MaterialsSpecPath = destSpec;
+            copied++;
+            notes.Add($"Скопирован materials_spec.json: {destSpec}");
+        }
+
+        return copied;
+    }
+
+    private static string GetDefaultCheckpointDirectory(AppSettings settings, PipelineManifest? manifest)
+    {
+        if (!string.IsNullOrWhiteSpace(manifest?.FbxFilePath))
+        {
+            var parent = Path.GetDirectoryName(manifest.FbxFilePath);
+            if (!string.IsNullOrWhiteSpace(parent))
+            {
+                return Path.Combine(parent, "checkpoints");
+            }
+        }
+
+        if (!string.IsNullOrWhiteSpace(settings.WorkspaceRoot))
+        {
+            return Path.Combine(settings.WorkspaceRoot, "Checkpoints");
+        }
+
+        return Path.Combine(
+            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+            "Universal3DHub",
+            "Checkpoints");
+    }
+
+    private static string BuildBlenderSaveCheckpointScript(string blendPath)
+    {
+        var pathLit = JsonSerializer.Serialize(Path.GetFullPath(blendPath));
+        return $@"import os, bpy
+dst = {pathLit}
+os.makedirs(os.path.dirname(dst), exist_ok=True)
+bpy.ops.wm.save_as_mainfile(filepath=dst, copy=True)
+print('SAVED_BLEND:' + dst)
+";
+    }
+
+    private static string BuildBlenderRestoreCheckpointScript(string blendPath)
+    {
+        var pathLit = JsonSerializer.Serialize(Path.GetFullPath(blendPath));
+        return $@"import os, bpy
+src = {pathLit}
+if not os.path.exists(src):
+    raise FileNotFoundError(src)
+bpy.ops.wm.open_mainfile(filepath=src)
+print('RESTORED_BLEND:' + src)
+";
+    }
+
+    private static string BuildDazSaveCheckpointScript(string dufPath)
+    {
+        var pathLit = JsonSerializer.Serialize(Path.GetFullPath(dufPath).Replace('\\', '/'));
+        return $@"var sPath = {pathLit};
+var oIo = App.getAssetIOMgr();
+var oFilter = oIo ? oIo.findFilter('DzSceneAssetFilter') : null;
+if (!oFilter) {{ throw new Error('DzSceneAssetFilter not found'); }}
+var oOpts = new DzFileIOSettings();
+oOpts.setBoolValue('CompressOutput', false);
+var oErr = oIo.doSaveWithOptions(oFilter, oOpts, false, sPath);
+if (oErr && oErr.valueOf && oErr.valueOf() !== 0) {{ throw new Error('DAZ save error: ' + String(oErr)); }}
+print('SAVED_DUF:' + sPath);
+";
+    }
+
+    private static string BuildDazRestoreCheckpointScript(string dufPath)
+    {
+        var pathLit = JsonSerializer.Serialize(Path.GetFullPath(dufPath).Replace('\\', '/'));
+        return $@"var sPath = {pathLit};
+var oContentMgr = App.getContentMgr();
+var bOk = oContentMgr.openFile(sPath, false);
+if (!bOk) {{ throw new Error('Не удалось открыть DUF чекпоинт: ' + sPath); }}
+print('RESTORED_DUF:' + sPath);
+";
+    }
+
+    private static string BuildMaxSaveCheckpointScript(string maxPath)
+    {
+        var pathLit = JsonSerializer.Serialize(Path.GetFullPath(maxPath));
+        return $@"import os, pymxs
+dst = {pathLit}
+os.makedirs(os.path.dirname(dst), exist_ok=True)
+ok = pymxs.runtime.saveMaxFile(dst, clearNeedSaveFlag=False, useNewFile=False)
+if not ok:
+    raise RuntimeError('saveMaxFile returned False for ' + dst)
+print('SAVED_MAX:' + dst)
+";
+    }
+
+    private static string BuildMaxRestoreCheckpointScript(string maxPath)
+    {
+        var pathLit = JsonSerializer.Serialize(Path.GetFullPath(maxPath));
+        return $@"import os, pymxs
+src = {pathLit}
+if not os.path.exists(src):
+    raise FileNotFoundError(src)
+with pymxs.undo(True, 'Universal3DHub Restore Checkpoint'):
+    ok = pymxs.runtime.loadMaxFile(src, quiet=True)
+    if not ok:
+        raise RuntimeError('loadMaxFile returned False for ' + src)
+print('RESTORED_MAX:' + src)
+";
+    }
+
+    private static string BuildUnrealSaveCheckpointScript(string stateJsonPath)
+    {
+        var pathLit = JsonSerializer.Serialize(Path.GetFullPath(stateJsonPath));
+        return $@"import json, os, unreal
+dst = {pathLit}
+os.makedirs(os.path.dirname(dst), exist_ok=True)
+unreal.EditorLoadingAndSavingUtils.save_dirty_packages(True, True)
+sub = unreal.get_editor_subsystem(unreal.UnrealEditorSubsystem)
+world = sub.get_editor_world() if sub else None
+pkg = world.get_outermost().get_name() if world else ''
+with open(dst, 'w', encoding='utf-8') as fh:
+    json.dump({{'levelPackage': pkg}}, fh, ensure_ascii=False, indent=2)
+print('SAVED_UE5:' + pkg)
+";
+    }
+
+    private static string BuildUnrealRestoreCheckpointScript(string levelPackage)
+    {
+        var pkgLit = JsonSerializer.Serialize(levelPackage);
+        return $@"import unreal
+pkg = {pkgLit}
+sub = unreal.get_editor_subsystem(unreal.LevelEditorSubsystem)
+if sub and pkg:
+    sub.load_level(pkg)
+print('RESTORED_UE5:' + pkg)
+";
+    }
+
+    private static string? GetOptionalString(IReadOnlyDictionary<string, object?> dict, params string[] keys)
+    {
+        foreach (var key in keys)
+        {
+            if (dict.TryGetValue(key, out var val) && val is not null)
+            {
+                var str = val.ToString()?.Trim();
+                if (!string.IsNullOrWhiteSpace(str))
+                {
+                    return str;
+                }
+            }
+        }
+        return null;
+    }
+
+    private static PbrWorkflow? ParseWorkflowToken(string? raw)
+    {
+        if (string.IsNullOrWhiteSpace(raw))
+        {
+            return null;
+        }
+        if (raw.Contains("spec", StringComparison.OrdinalIgnoreCase) || raw.Contains("gloss", StringComparison.OrdinalIgnoreCase))
+        {
+            return PbrWorkflow.SpecGloss;
+        }
+        if (raw.Contains("metal", StringComparison.OrdinalIgnoreCase) || raw.Contains("rough", StringComparison.OrdinalIgnoreCase))
+        {
+            return PbrWorkflow.MetalRough;
+        }
+        return null;
     }
 
     private static string SanitizeToken(string raw)

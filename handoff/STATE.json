@@ -1,12 +1,12 @@
 {
   "schema": 1,
   "stage": "Cross-Station Parity (T-101..T-123)",
-  "task": "T-115",
+  "task": "T-120",
   "turn": "agent",
-  "base": "409b0d8",
-  "round": 15,
+  "base": "a1c29a5",
+  "round": 20,
   "bounces": 0,
-  "updated": "2026-12-17T14:05:00-08:00",
+  "updated": "2026-12-18T05:00:00-08:00",
   "instructions_for_next_agent": [
     "1. Обязательно начинайте сессию с чтения AGENTS.md и handoff/STATE.json.",
     "2. Выполняйте строго 1–2 атомарных шага за раз (максимум 1–2 файла кода за шаг).",
@@ -164,7 +164,7 @@
     {
       "id": "T-115",
       "title": "3ds Max: validate_scene_qa и модификаторы оптимизации/пивота",
-      "status": "awaiting_windows_verify",
+      "status": "done",
       "files": [
         "Scripts/max_live_listener.py"
       ],
@@ -174,7 +174,7 @@
     {
       "id": "T-116",
       "title": "UE5: import_animation_fbx и авто-флаги текстур/масок",
-      "status": "pending",
+      "status": "done",
       "files": [
         "Scripts/ue5_live_bridge.py"
       ],
@@ -184,7 +184,7 @@
     {
       "id": "T-117",
       "title": "UE5: validate_ue5_asset и extract_materials_spec",
-      "status": "pending",
+      "status": "done",
       "files": [
         "Scripts/ue5_live_bridge.py"
       ],
@@ -194,7 +194,7 @@
     {
       "id": "T-118",
       "title": "Unity: Humanoid bone remapping, import_animation_clip, Prefab и волосы/кожа",
-      "status": "pending",
+      "status": "done",
       "files": [
         "Scripts/UnityLiveBridge.cs"
       ],
@@ -204,7 +204,7 @@
     {
       "id": "T-119",
       "title": "C# Сквозной конвертер материалов и PBR-карт между 6 станциями",
-      "status": "pending",
+      "status": "done",
       "files": [
         "Universal3DHub/Universal3DHub/Services/TexturePipelineService.cs",
         "Universal3DHub/Universal3DHub/Services/LiveBridgeService.cs"
@@ -215,7 +215,7 @@
     {
       "id": "T-120",
       "title": "C# Метаданные AssetProvenance и чекпоинты сцен save/restore",
-      "status": "pending",
+      "status": "awaiting_windows_verify",
       "files": [
         "Universal3DHub/Universal3DHub/Models/PipelineManifest.cs",
         "Universal3DHub/Universal3DHub/Services/LiveBridgeService.cs"
@@ -257,5 +257,5 @@
       "acceptance": "pwsh tools/verify.ps1 STATUS: PASS (0 warnings, 0 errors, все тесты зелёные)"
     }
   ],
-  "comment": "T-114 verified PASS on Windows (264/264 tests, 0 warnings, 0 errors). T-115 implemented in Scripts/max_live_listener.py: added validate_scene_qa (Skin <= 4 & vertex influence sampling, Map Channel 1/2 UV1 check, XForm scale/rotation/negative determinant, NaN normals & smoothing groups, Multimaterial empty slot audit, floorZ delta) plus undo-wrapped optimize_mesh_prooptimizer (with Skin slot preservation), align_pivot_origin, and add_edit_poly; patch handoff/tasks/T-115/diff.patch relative to T-114 awaiting Windows verify.ps1."
+  "comment": "T-120 implemented in PipelineManifest.cs and LiveBridgeService.cs (AssetProvenance + SaveSceneCheckpointAsync/RestoreSceneCheckpointAsync/ListSceneCheckpoints); awaiting Windows verification before T-121."
 }
