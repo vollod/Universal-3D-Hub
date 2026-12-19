@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.IO;
 using System.Security.Cryptography;
 using System.Text;
@@ -316,7 +317,7 @@ public sealed class ImageTo3dService
             "--report", reportPath,
             "--comfy-url", settings.I23dComfyUiBaseUrl,
             "--gradio-url", settings.I23dGradioPinokioBaseUrl,
-            "--timeout", effectiveTimeout.ToString()
+            "--timeout", effectiveTimeout.ToString(CultureInfo.InvariantCulture)
         };
 
         var workflowPath = ResolveWorkflowPath(settings, workerScript);

@@ -37,6 +37,11 @@ public sealed partial class AiCopilotViewModel : ObservableObject
         PropertyNameCaseInsensitive = true
     };
 
+    private static readonly JsonSerializerOptions IndentedJsonOptions = new()
+    {
+        WriteIndented = true
+    };
+
     private CopilotContext _selectedContext = CopilotContext.DAZ;
     private CopilotContext _transitionTargetContext = CopilotContext.Blender;
     private string _inputText = string.Empty;
@@ -1332,7 +1337,7 @@ public sealed partial class AiCopilotViewModel : ObservableObject
                 .TakeLast(40)
                 .Select(m => new PersistedCopilotMessage(m.Role, m.RawText, m.Context, m.Timestamp))
                 .ToList();
-            var json = JsonSerializer.Serialize(snapshot, new JsonSerializerOptions { WriteIndented = true });
+            var json = JsonSerializer.Serialize(snapshot, IndentedJsonOptions);
 
             var defaultPath = GetDefaultCopilotHistoryPath();
             var dir = Path.GetDirectoryName(defaultPath);

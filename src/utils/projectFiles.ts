@@ -86,19 +86,8 @@ const PUBLIC_AISTUDIO_ASSETS: string[] = [
   'modkit_rules_21d5cccd.md',
 ];
 
-const WEB_ROOT_FILES = new Set([
-  'index.html',
-  'package.json',
-  'tsconfig.json',
-  'vite.config.ts',
-]);
-
 function normalizeRepoPath(rawKey: string): string {
-  const clean = rawKey.replace(/^\/+/, '');
-  if (clean.startsWith('src/') || WEB_ROOT_FILES.has(clean)) {
-    return `WebVisualizer/${clean}`;
-  }
-  return clean;
+  return rawKey.replace(/^\/+/, '');
 }
 
 function classifyGroup(repoPath: string): ProjectFileGroup {
@@ -124,10 +113,10 @@ function classifyGroup(repoPath: string): ProjectFileGroup {
   ) {
     return 'handoff';
   }
-  if (repoPath.startsWith('WebVisualizer/src/')) {
+  if (repoPath.startsWith('src/')) {
     return 'src';
   }
-  if (repoPath.startsWith('WebVisualizer/public/')) {
+  if (repoPath.startsWith('public/')) {
     return 'assets';
   }
   return 'config';
@@ -170,7 +159,7 @@ export function getProjectFiles(): ProjectFileEntry[] {
   }
 
   for (const filename of PUBLIC_AISTUDIO_ASSETS) {
-    const repoPath = `WebVisualizer/public/assets/aistudio/${filename}`;
+    const repoPath = `public/assets/aistudio/${filename}`;
     entries.push({
       path: repoPath,
       name: filename,

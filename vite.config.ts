@@ -2,31 +2,16 @@ import tailwindcss from '@tailwindcss/vite';
 import react from '@vitejs/plugin-react';
 import fs from 'fs';
 import path from 'path';
+import {fileURLToPath} from 'node:url';
 import {defineConfig} from 'vite';
+
+const rootDir = path.dirname(fileURLToPath(import.meta.url));
 
 export default defineConfig(() => {
   return {
     plugins: [
       react(),
       tailwindcss(),
-      // Copies src/assets into dist/ so root-relative URLs like
-      // "/src/assets/images/..." (e.g. generate_image output) still resolve
-      // in production builds. Do not remove.
-      {
-        name: 'copy-unbundled-src-assets',
-        apply: 'build',
-        closeBundle(error?: Error): void {
-          if (error) {
-            return;
-          }
-          const distDir = path.resolve(__dirname, 'dist');
-          const srcAssets = path.resolve(__dirname, 'src/assets');
-          const distAssets = path.resolve(distDir, 'src/assets');
-          if (fs.existsSync(distDir) && fs.existsSync(srcAssets)) {
-            fs.cpSync(srcAssets, distAssets, {recursive: true, force: true});
-          }
-        },
-      },
       {
         name: 'env-example-virtual',
         resolveId(id: string): string | undefined {
@@ -37,7 +22,7 @@ export default defineConfig(() => {
         },
         load(id: string): string | undefined {
           if (id === '\0virtual:env-example') {
-            const envExamplePath = path.resolve(__dirname, '.env.example');
+            const envExamplePath = path.resolve(rootDir, '.env.example');
             const text = fs.existsSync(envExamplePath)
               ? fs.readFileSync(envExamplePath, 'utf-8')
               : '';
@@ -55,15 +40,16 @@ export default defineConfig(() => {
     resolve: {
       dedupe: ['react', 'react-dom'],
       alias: {
-        '@': path.resolve(__dirname, '.'),
+        '@': path.resolve(rootDir, '.'),
       },
     },
     server: {
-      host: '0.0.0.0',
+      // Dev-сервер слушает только loopback: панель показывает/экспортирует
+      // файлы репозитория, поэтому не выставляем её в локальную сеть.
+      host: '127.0.0.1',
       port: 3000,
-      allowedHosts: true as const,
+      allowedHosts: ['localhost', '127.0.0.1'],
       // HMR is disabled in AI Studio via DISABLE_HMR env var.
-      // Do not modify—file watching is disabled to prevent flickering during agent edits.
       hmr: process.env.DISABLE_HMR !== 'true',
       // Disable file watching when DISABLE_HMR is true to save CPU during agent edits.
       watch: process.env.DISABLE_HMR === 'true' ? null : {},

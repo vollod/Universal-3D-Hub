@@ -16,7 +16,7 @@
   <ItemGroup>
     <None Include="..\..\bone_mapping.json" Link="bone_mapping.json" CopyToOutputDirectory="PreserveNewest" Condition="Exists('..\..\bone_mapping.json')" />
     <None Include="..\..\bone_mapping_spec.md" Link="bone_mapping_spec.md" CopyToOutputDirectory="PreserveNewest" Condition="Exists('..\..\bone_mapping_spec.md')" />
-    <None Include="..\..\Scripts\**\*" Link="Scripts\%(RecursiveDir)%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" Condition="Exists('..\..\Scripts')" />
+    <None Include="..\..\Scripts\**\*" Exclude="..\..\Scripts\__pycache__\**;..\..\Scripts\**\*.pyc" Link="Scripts\%(RecursiveDir)%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" Condition="Exists('..\..\Scripts')" />
     <None Include="..\..\Docs\**\*" Link="Docs\%(RecursiveDir)%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" Condition="Exists('..\..\Docs')" />
   </ItemGroup>
 

@@ -11,7 +11,7 @@ using Universal3DHub.Services.Nodes;
 
 namespace Universal3DHub.ViewModels;
 
-public sealed class MainViewModel : ObservableObject
+public sealed class MainViewModel : ObservableObject, IDisposable
 {
     private AppSettings _settings;
     private readonly IProcessRunner _processRunner;
@@ -490,7 +490,7 @@ public sealed class MainViewModel : ObservableObject
         var maxAdapter = new MaxAdapter(_processRunner);
         var modKitAdapter = new ModKitAdapter();
         var texturePipeline = new TexturePipelineService();
-        var liveBridge = new LiveBridgeService(_processRunner);
+        using var liveBridge = new LiveBridgeService(_processRunner);
         var unrealAdapter = new UnrealAdapter(texturePipeline, liveBridge);
         var unityAdapter = new UnityAdapter(texturePipeline, liveBridge);
         var localAiAdapter = new LocalAiAdapter(_localAiService, blenderAdapter, maxAdapter);
@@ -914,7 +914,7 @@ public sealed class MainViewModel : ObservableObject
         var maxAdapter = new MaxAdapter(_processRunner);
         var modKitAdapter = new ModKitAdapter();
         var texturePipeline = new TexturePipelineService();
-        var liveBridge = new LiveBridgeService(_processRunner);
+        using var liveBridge = new LiveBridgeService(_processRunner);
         var unrealAdapter = new UnrealAdapter(texturePipeline, liveBridge);
         var unityAdapter = new UnityAdapter(texturePipeline, liveBridge);
         var localAiAdapter = new LocalAiAdapter(_localAiService, blenderAdapter, maxAdapter);
@@ -936,13 +936,14 @@ public sealed class MainViewModel : ObservableObject
         var failCount = 0;
         try
         {
-            for (var idx = 0; idx < BatchQueueItems.Count; idx++)
+            var batchSnapshot = BatchQueueItems.ToList();
+            for (var idx = 0; idx < batchSnapshot.Count; idx++)
             {
                 _cts.Token.ThrowIfCancellationRequested();
-                var item = BatchQueueItems[idx];
+                var item = batchSnapshot[idx];
                 item.Status = "Выполняется...";
                 item.Note = string.Empty;
-                StatusMessage = $"Пакетная очередь [{idx + 1}/{BatchQueueItems.Count}]: {item.AssetName}...";
+                StatusMessage = $"Пакетная очередь [{idx + 1}/{batchSnapshot.Count}]: {item.AssetName}...";
 
                 var clonedSteps = PipelineSteps.Select(s => new PipelineStep
                 {
@@ -1002,5 +1003,21 @@ public sealed class MainViewModel : ObservableObject
             _cts = null;
             RelayCommand.RaiseCanExecuteChanged();
         }
+    }
+
+    /// <summary>Освобождает CancellationTokenSource и LocalAiService (HttpClient, SemaphoreSlim).</summary>
+    public void Dispose()
+    {
+        try
+        {
+            _cts?.Cancel();
+        }
+        catch (ObjectDisposedException)
+        {
+        }
+
+        _cts?.Dispose();
+        _cts = null;
+        _localAiService.Dispose();
     }
 }

@@ -185,7 +185,7 @@ public partial class MainWindow : Window
 
     private void OnOpenSettingsClick(object sender, RoutedEventArgs e)
     {
-        var settingsVm = new SettingsViewModel(_viewModel.Settings);
+        using var settingsVm = new SettingsViewModel(_viewModel.Settings);
         var dialog = new SettingsWindow(settingsVm)
         {
             Owner = this

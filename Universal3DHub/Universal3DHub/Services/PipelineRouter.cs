@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.IO;
 using Universal3DHub.Models;
 using Universal3DHub.Services.Nodes;
@@ -84,7 +85,7 @@ public sealed class PipelineRouter
     {
         _settings.EnsureWorkspaceDirectories();
 
-        var jobId = DateTime.Now.ToString("yyyyMMdd_HHmmss");
+        var jobId = DateTime.Now.ToString("yyyyMMdd_HHmmss", CultureInfo.InvariantCulture);
         var jobDir = Path.Combine(_settings.WorkspaceRoot, $"Job_{jobId}");
         var jobTexDir = Path.Combine(jobDir, "Textures");
         Directory.CreateDirectory(jobDir);

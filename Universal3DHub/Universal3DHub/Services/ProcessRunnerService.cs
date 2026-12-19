@@ -35,8 +35,44 @@ public sealed class ProcessRunnerService : IProcessRunner
     public static string QuoteArgument(string value)
     {
         if (string.IsNullOrEmpty(value)) return "\"\"";
-        var escaped = value.Replace("\"", "\\\"");
-        return $"\"{escaped}\"";
+        // Правила разбора командной строки Windows (CommandLineToArgvW):
+        // обратные слэши перед кавычкой удваиваются (включая завершающие перед
+        // закрывающей кавычкой), сама кавычка экранируется как \".
+        var sb = new StringBuilder(value.Length + 3);
+        sb.Append('"');
+        var backslashes = 0;
+        foreach (var ch in value)
+        {
+            if (ch == '\\')
+            {
+                backslashes++;
+                continue;
+            }
+
+            if (ch == '"')
+            {
+                sb.Append('\\', backslashes * 2 + 1);
+                sb.Append('"');
+                backslashes = 0;
+                continue;
+            }
+
+            if (backslashes > 0)
+            {
+                sb.Append('\\', backslashes);
+                backslashes = 0;
+            }
+
+            sb.Append(ch);
+        }
+
+        if (backslashes > 0)
+        {
+            sb.Append('\\', backslashes * 2);
+        }
+
+        sb.Append('"');
+        return sb.ToString();
     }
 
     public static string FormatCommandLine(string executablePath, IReadOnlyList<string> arguments)
@@ -120,6 +156,9 @@ public sealed class ProcessRunnerService : IProcessRunner
         });
 
         var exitCode = await tcs.Task.ConfigureAwait(false);
+        // Ждём завершения асинхронного чтения stdout/stderr: события Exited недостаточно,
+        // иначе последние строки вывода можно потерять.
+        process.WaitForExit();
         return new ProcessExecutionResult(
             exitCode,
             stdout.ToString().TrimEnd(),

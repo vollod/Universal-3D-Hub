@@ -42,7 +42,7 @@ if _SCRIPT_DIR and _SCRIPT_DIR not in sys.path:
 
 import bmesh
 import bpy
-from mathutils import Euler, Matrix, Vector
+from mathutils import Euler, Matrix, Quaternion, Vector
 try:
     from mathutils.bvhtree import BVHTree
 except Exception:
@@ -3251,7 +3251,6 @@ def _resolve_cross_gen_clothing_meshes(payload: dict, body_obj) -> list:
 
 
 def _fit_clothing_cross_gen(payload: dict) -> dict:
-    scene = bpy.context.scene
     body_obj, target_arm = _resolve_cross_gen_body_and_armature(payload)
     if body_obj is None:
         return {
@@ -5408,7 +5407,7 @@ def _material_texture_swap(payload: dict) -> dict:
     mat_names = [m.name for m in touched_materials]
     action_label = str(payload.get("action") or "material_texture_swap").strip().lower()
     _mark_command(action_label)
-    spec_note = f", обновлен materials_spec.json" if updated_spec_path else ""
+    spec_note = ", обновлен materials_spec.json" if updated_spec_path else ""
     tex_note = f", текстур={len(tex_reports)}" if tex_reports else ""
     preset_note = f", preset={preset_raw}" if preset_raw else ""
     return {
@@ -5504,7 +5503,6 @@ def _validate_scene_qa(payload: dict) -> dict:
     if check_bones:
         primary_arm = armatures[0] if armatures else None
         for arm in armatures:
-            bone_names = set(arm.data.bones.keys())
             for bone in arm.data.bones:
                 if _SUFFIX_RE.search(bone.name):
                     unmapped_bones.append(f"{arm.name}:{bone.name}")

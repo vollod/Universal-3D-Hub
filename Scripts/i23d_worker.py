@@ -23,7 +23,6 @@ import argparse
 import hashlib
 import json
 import mimetypes
-import os
 import sys
 import time
 import urllib.error

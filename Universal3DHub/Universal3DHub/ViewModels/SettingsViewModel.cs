@@ -6,7 +6,7 @@ using Universal3DHub.Services;
 
 namespace Universal3DHub.ViewModels;
 
-public sealed class SettingsViewModel : ObservableObject
+public sealed class SettingsViewModel : ObservableObject, IDisposable
 {
     private readonly LocalAiService _localAiService;
     private string _aiTestResult = "Проверка не выполнялась.";
@@ -321,4 +321,7 @@ public sealed class SettingsViewModel : ObservableObject
             BridgeInstallResult = $"Ошибка копирования ue5_live_bridge.py: {ex.Message}";
         }
     }
+
+    /// <summary>Освобождает LocalAiService (HttpClient, SemaphoreSlim), созданный для диалога настроек.</summary>
+    public void Dispose() => _localAiService.Dispose();
 }

@@ -10,7 +10,6 @@ import json
 import math
 import os
 import re
-import shutil
 import sys
 from pathlib import Path
 
@@ -1458,7 +1457,6 @@ def apply_heel_offset_grounding(
     # Для скелета оставляем root в (0,0,0), смещая меши и тазовую цепочку (pelvis/hip) в Edit Mode
     activate_object(armature_obj)
     bpy.ops.object.mode_set(mode="EDIT")
-    root_eb = armature_obj.data.edit_bones.get("root")
     for eb in armature_obj.data.edit_bones:
         if eb.name == "root":
             eb.head = Vector((0.0, 0.0, 0.0))

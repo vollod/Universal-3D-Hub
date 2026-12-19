@@ -236,7 +236,6 @@ def _capture_scene_pose_hierarchy(payload: dict) -> dict:
     if actor is None or sk_comp is None:
         return {"ok": False, "output": "", "error": "SkeletalMeshActor с активным SkeletalMesh не найден на уровне UE5."}
 
-    sk_mesh = getattr(sk_comp, "skinned_asset", None) or getattr(sk_comp, "skeletal_mesh", None)
     num_bones = int(sk_comp.get_num_bones())
     bone_names = [str(sk_comp.get_bone_name(i)) for i in range(num_bones)]
     skeleton_type = _detect_ue5_skeleton_type(bone_names, skeleton_hint)
@@ -245,7 +244,6 @@ def _capture_scene_pose_hierarchy(payload: dict) -> dict:
     world_xf_by_name: dict[str, object] = {}
     bones_out = []
 
-    ref_skeleton = sk_mesh.get_editor_property("skeleton") if sk_mesh else None
     for idx in range(num_bones):
         b_name = bone_names[idx]
         w_xf = sk_comp.get_socket_transform(b_name, unreal.RelativeTransformSpace.RTS_WORLD)
@@ -383,9 +381,13 @@ def _apply_baked_animation(payload: dict) -> dict:
         prop_lookup[a.get_actor_label().lower()] = a
         prop_lookup[a.get_name().lower()] = a
 
+    warnings: list[str] = []
+    errors: list[str] = []
     mesh_comps = []
-    with contextlib.suppress(Exception):
+    try:
         mesh_comps = list(actor.get_components_by_class(unreal.SkeletalMeshComponent))
+    except Exception as exc:
+        warnings.append(f"get_components_by_class(SkeletalMeshComponent): {exc}")
     if not mesh_comps:
         mesh_comps = [sk_comp]
 
@@ -393,7 +395,7 @@ def _apply_baked_animation(payload: dict) -> dict:
     anim_asset_path = ""
     anim_seq = None
     if skeleton is not None:
-        with contextlib.suppress(Exception):
+        try:
             dest_pkg = "/Game/Imported/Animations"
             seq_name = f"AS_{actor.get_actor_label()}_BioTransition"
             anim_asset_path = f"{dest_pkg}/{seq_name}"
@@ -405,6 +407,12 @@ def _apply_baked_animation(payload: dict) -> dict:
                 anim_seq = unreal.AssetToolsHelpers.get_asset_tools().create_asset(
                     seq_name, dest_pkg, unreal.AnimSequence, factory
                 )
+            if anim_seq is None:
+                errors.append(f"AnimSequence не создан: {anim_asset_path}")
+        except Exception as exc:
+            errors.append(f"Не удалось создать/загрузить AnimSequence {anim_asset_path}: {exc}")
+    else:
+        errors.append("У SkeletalMeshComponent не найден skeleton — AnimSequence не создан.")
 
     controller = getattr(anim_seq, "controller", None) if anim_seq is not None else None
     applied_bone_keys = 0
@@ -467,7 +475,17 @@ def _apply_baked_animation(payload: dict) -> dict:
                 applied_prop_keys += 1
 
     if controller is not None:
-        with contextlib.suppress(Exception):
+        curve_key_format = None
+        key_format_enum = getattr(unreal, "AnimationKeyFormat", None)
+        if key_format_enum is not None:
+            for candidate in ("AKF_FLOAT", "KEYFLOAT", "FLOAT"):
+                curve_key_format = getattr(key_format_enum, candidate, None)
+                if curve_key_format is not None:
+                    break
+        if curve_key_format is None:
+            # Fallback для версий UE, где enum не экспортирован в Python (историческое значение 4).
+            curve_key_format = 4
+        try:
             controller.open_bracket("Apply Baked Animation", False)
             controller.remove_all_bone_tracks(False)
             controller.set_frame_rate(unreal.FrameRate(fps_val, 1), False)
@@ -483,12 +501,16 @@ def _apply_baked_animation(payload: dict) -> dict:
                 )
             for mt_name, pts in morph_curves_per_name.items():
                 curve_id = unreal.AnimationCurveIdentifier(mt_name, unreal.RawCurveTrackTypes.RCT_FLOAT)
-                controller.add_curve(curve_id, 4, False)
+                controller.add_curve(curve_id, curve_key_format, False)
                 for t_val, y_val in pts:
                     controller.set_curve_key(curve_id, unreal.RichCurveKey(t_val, y_val), False)
             controller.notify_populated()
             controller.close_bracket(False)
             unreal.EditorAssetLibrary.save_loaded_asset(anim_seq)
+        except Exception as exc:
+            errors.append(f"Ошибка записи ключей AnimSequence: {exc}")
+    elif anim_seq is not None:
+        errors.append("У AnimSequence не найден controller — ключи анимации не записаны.")
 
     # Применяем финальный кадр на уровень (актор, пропсы и MorphTarget для мгновенного превью во вьюпорте)
     last_frame = sorted_frames[-1]
@@ -530,19 +552,34 @@ def _apply_baked_animation(payload: dict) -> dict:
         with contextlib.suppress(Exception):
             p_actor.set_actor_location_and_rotation(new_loc, new_rot, False, True)
 
-    if anim_seq is not None:
-        with contextlib.suppress(Exception):
+    if anim_seq is not None and controller is not None:
+        try:
             sk_comp.set_animation_mode(unreal.AnimationMode.ANIMATION_SINGLE_NODE)
             sk_comp.set_animation(anim_seq)
+        except Exception as exc:
+            warnings.append(f"Не удалось включить предпросмотр AnimSequence: {exc}")
+
+    if applied_prop_keys > 0:
+        warnings.append("Пропсы в UE5 без LevelSequence применяются только для последнего кадра.")
+
+    ok = len(errors) == 0
+    counts_text = (
+        f"костей={applied_bone_keys}, пропсов={applied_prop_keys}, MorphTarget={applied_morph_keys}"
+    )
+    output_text = (
+        f"Запечена анимация apply_baked_animation в UE5 ({fps_val} FPS, кадры {frame_min}..{frame_max}): "
+        f"{counts_text}."
+    )
+    if warnings:
+        output_text += f" Предупреждения: {'; '.join(warnings)}"
+    if errors:
+        output_text += f" Ошибки: {'; '.join(errors)}"
 
     _mark_command("apply_baked_animation")
     return {
-        "ok": True,
-        "output": (
-            f"Запечена анимация apply_baked_animation в UE5 ({fps_val} FPS, кадры {frame_min}..{frame_max}): "
-            f"костей={applied_bone_keys}, пропсов={applied_prop_keys}, MorphTarget={applied_morph_keys}."
-        ),
-        "error": "",
+        "ok": ok,
+        "output": output_text,
+        "error": "; ".join(errors),
         "data": {
             "armature": actor.get_actor_label(),
             "animSequencePath": anim_asset_path,
@@ -555,6 +592,8 @@ def _apply_baked_animation(payload: dict) -> dict:
             "applied_morph_keys": applied_morph_keys,
             "missing_bones": missing_bones,
             "missing_props": missing_props,
+            "warnings": warnings,
+            "errors": errors,
         },
     }
 

@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.IO;
 using Universal3DHub.Models;
 
@@ -17,7 +18,7 @@ public sealed class BackupService
         var jobBackupDir = Path.Combine(context.Settings.BackupsDir, $"Job_{context.Manifest.JobId}");
         Directory.CreateDirectory(jobBackupDir);
 
-        var timestamp = DateTime.Now.ToString("yyyyMMdd_HHmmss");
+        var timestamp = DateTime.Now.ToString("yyyyMMdd_HHmmss", CultureInfo.InvariantCulture);
         var safeTag = SanitizeFileName(reasonTag);
         var ext = Path.GetExtension(sourceFbx);
         var baseName = Path.GetFileNameWithoutExtension(sourceFbx);

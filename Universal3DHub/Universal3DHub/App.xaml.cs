@@ -8,12 +8,15 @@ namespace Universal3DHub;
 
 public partial class App : Application
 {
+    private MainViewModel? _mainViewModel;
+
     protected override void OnStartup(StartupEventArgs e)
     {
         base.OnStartup(e);
 
         var settings = AppSettings.Load();
         var mainViewModel = new MainViewModel(settings);
+        _mainViewModel = mainViewModel;
 
         ThemeService.ApplyTheme(settings.ThemeMode);
         ThemeService.StartSystemThemeListener(() => mainViewModel.Settings.ThemeMode);
@@ -27,6 +30,8 @@ public partial class App : Application
     protected override void OnExit(ExitEventArgs e)
     {
         ThemeService.StopSystemThemeListener();
+        _mainViewModel?.Dispose();
+        _mainViewModel = null;
         base.OnExit(e);
     }
 }

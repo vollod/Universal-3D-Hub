@@ -265,7 +265,11 @@ export function ProjectFilesPanel({ files }: ProjectFilesPanelProps) {
 
                     <button
                       type="button"
-                      onClick={() => downloadSingleProjectFile(file)}
+                      onClick={() => {
+                        void downloadSingleProjectFile(file).catch((err) => {
+                          window.alert(`Не удалось скачать файл ${file.name}: ${err instanceof Error ? err.message : String(err)}`);
+                        });
+                      }}
                       title={`Скачать ${file.name}`}
                       className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-medium text-slate-700 bg-white border border-slate-200 rounded hover:bg-slate-100 transition-colors whitespace-nowrap shrink-0"
                     >
@@ -303,7 +307,11 @@ export function ProjectFilesPanel({ files }: ProjectFilesPanelProps) {
                   </button>
                   <button
                     type="button"
-                    onClick={() => downloadSingleProjectFile(selectedFile)}
+                    onClick={() => {
+                      void downloadSingleProjectFile(selectedFile).catch((err) => {
+                        window.alert(`Не удалось скачать файл ${selectedFile.name}: ${err instanceof Error ? err.message : String(err)}`);
+                      });
+                    }}
                     className="inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-medium text-white bg-slate-900 rounded hover:bg-slate-800 transition-colors whitespace-nowrap shrink-0"
                   >
                     <Download className="w-3.5 h-3.5" />

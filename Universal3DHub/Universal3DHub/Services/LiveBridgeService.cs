@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.IO;
 using System.Net.Sockets;
 using System.Text;
@@ -83,7 +84,7 @@ public sealed record CommandHeartbeatPolicy(
 /// - DAZ Studio (двусторонняя очередь %LOCALAPPDATA%\Universal3DHub\LiveBridge -> Scripts/daz_live_exec.dsa)
 /// - inZOI ModKit (аудит FBX / текстур UE5 / слотов / папки ModKitProjectsDir)
 /// </summary>
-public sealed partial class LiveBridgeService
+public sealed partial class LiveBridgeService : IDisposable
 {
     private static readonly JsonSerializerOptions JsonOptions = new()
     {
@@ -108,6 +109,14 @@ public sealed partial class LiveBridgeService
 
     public string? DazBridgeDirectoryOverride { get; set; }
     public bool AutoEnsureVramBeforeHeavySteps { get; set; } = true;
+
+    /// <summary>Освобождает внутренний LocalAiService (VRAM-диспетчер), если он создавался этим экземпляром.</summary>
+    public void Dispose()
+    {
+        _ownedVramDispatcher?.Dispose();
+        _ownedVramDispatcher = null;
+        _vramDispatcher = null;
+    }
 
     public event Action<StationCommandProgress>? CommandProgressChanged;
 
@@ -392,10 +401,10 @@ public sealed partial class LiveBridgeService
         var unityTask = PingTcpBridgeAsync(settings.UnityLivePort, ct);
         await Task.WhenAll(blenderTask, maxTask, ue5Task, unityTask).ConfigureAwait(false);
 
-        var (bOk, bMsg) = blenderTask.Result;
-        var (mOk, mMsg) = maxTask.Result;
-        var (uOk, uMsg) = ue5Task.Result;
-        var (unOk, unMsg) = unityTask.Result;
+        var (bOk, bMsg) = await blenderTask.ConfigureAwait(false);
+        var (mOk, mMsg) = await maxTask.ConfigureAwait(false);
+        var (uOk, uMsg) = await ue5Task.ConfigureAwait(false);
+        var (unOk, unMsg) = await unityTask.ConfigureAwait(false);
         var (dOk, dMsg) = CheckDazWatchStatus();
 
         if (IsBlenderHeadlessAvailable(settings))
@@ -1649,8 +1658,8 @@ public sealed partial class LiveBridgeService
                 ? pVal.ToString() ?? string.Empty
                 : (actionPayload.TryGetValue("exportPath", out var epVal) && epVal is not null ? epVal.ToString() ?? string.Empty : string.Empty);
             var target = actionPayload.TryGetValue("target", out var tg) ? tg?.ToString() : null;
-            var selectedOnly = actionPayload.TryGetValue("selectedOnly", out var so) && so is not null && Convert.ToBoolean(so);
-            var bakeAnim = !actionPayload.TryGetValue("bakeAnim", out var ba) || ba is null || Convert.ToBoolean(ba);
+            var selectedOnly = actionPayload.TryGetValue("selectedOnly", out var so) && so is not null && Convert.ToBoolean(so, CultureInfo.InvariantCulture);
+            var bakeAnim = !actionPayload.TryGetValue("bakeAnim", out var ba) || ba is null || Convert.ToBoolean(ba, CultureInfo.InvariantCulture);
             return await ExportStationFbxAsync(station, settings, exportPath, target, selectedOnly, bakeAnim, ct, headlessContext, fallbackToBlenderIfUnavailable).ConfigureAwait(false);
         }
 
@@ -1658,7 +1667,7 @@ public sealed partial class LiveBridgeService
         {
             var target = actionPayload.TryGetValue("target", out var tg) ? tg?.ToString() : null;
             var assetPath = actionPayload.TryGetValue("assetPath", out var ap) ? ap?.ToString() : null;
-            var floorZ = actionPayload.TryGetValue("floorZ", out var fz) && fz is not null ? Convert.ToDouble(fz) : 0.0;
+            var floorZ = actionPayload.TryGetValue("floorZ", out var fz) && fz is not null ? Convert.ToDouble(fz, CultureInfo.InvariantCulture) : 0.0;
             return await ValidateStationSceneQaAsync(station, settings, target, assetPath, floorZ, ct, headlessContext, fallbackToBlenderIfUnavailable).ConfigureAwait(false);
         }
 
@@ -1714,7 +1723,7 @@ public sealed partial class LiveBridgeService
             NodeType? srcStation = !string.IsNullOrWhiteSpace(srcStationStr) ? ParseStationToken(srcStationStr, NodeType.DAZ) : null;
             var wfStr = GetOptionalString(actionPayload, "targetWorkflow", "workflow");
             PbrWorkflow? targetWf = ParseWorkflowToken(wfStr);
-            var autoConvert = !actionPayload.TryGetValue("autoConvert", out var acVal) || acVal is null || Convert.ToBoolean(acVal);
+            var autoConvert = !actionPayload.TryGetValue("autoConvert", out var acVal) || acVal is null || Convert.ToBoolean(acVal, CultureInfo.InvariantCulture);
             return await ApplyMaterialsSpecToStationAsync(
                 station,
                 settings,
@@ -1735,10 +1744,10 @@ public sealed partial class LiveBridgeService
                 ?? GetDefaultCheckpointDirectory(settings, null);
             var label = GetOptionalString(actionPayload, "label", "name");
             var target = GetOptionalString(actionPayload, "target");
-            var includeFbx = !actionPayload.TryGetValue("includeFbxSnapshot", out var ifVal) || ifVal is null || Convert.ToBoolean(ifVal);
-            var includePose = !actionPayload.TryGetValue("includePoseHierarchy", out var ipVal) || ipVal is null || Convert.ToBoolean(ipVal);
-            var includeMats = !actionPayload.TryGetValue("includeMaterialsSpec", out var imVal) || imVal is null || Convert.ToBoolean(imVal);
-            var allowOffline = !actionPayload.TryGetValue("allowOfflineSnapshotFallback", out var aoVal) || aoVal is null || Convert.ToBoolean(aoVal);
+            var includeFbx = !actionPayload.TryGetValue("includeFbxSnapshot", out var ifVal) || ifVal is null || Convert.ToBoolean(ifVal, CultureInfo.InvariantCulture);
+            var includePose = !actionPayload.TryGetValue("includePoseHierarchy", out var ipVal) || ipVal is null || Convert.ToBoolean(ipVal, CultureInfo.InvariantCulture);
+            var includeMats = !actionPayload.TryGetValue("includeMaterialsSpec", out var imVal) || imVal is null || Convert.ToBoolean(imVal, CultureInfo.InvariantCulture);
+            var allowOffline = !actionPayload.TryGetValue("allowOfflineSnapshotFallback", out var aoVal) || aoVal is null || Convert.ToBoolean(aoVal, CultureInfo.InvariantCulture);
 
             var cpRes = await SaveSceneCheckpointAsync(
                 station,
@@ -2733,21 +2742,19 @@ public sealed partial class LiveBridgeService
             var dazScript = Path.Combine(settings.ScriptsDirectory, "daz_live_exec.dsa");
             if (File.Exists(settings.DazExePath) && File.Exists(dazScript))
             {
-                // Запускаем отвязанно (/min) через скрытый cmd, чтобы при закрытии временного лаунчера Windows не возвращала фокус окну Hub поверх DAZ
+                // Запускаем DAZ напрямую через ShellExecute: отвязанно и свёрнуто, без cmd.exe.
+                // Так пути с &, %, ^, (, ) и т.п. не ломают запуск, а консоль не «мигает» и не возвращает фокус Hub.
                 try
                 {
-                    using var launcher = new System.Diagnostics.Process
+                    var psi = new System.Diagnostics.ProcessStartInfo
                     {
-                        StartInfo = new System.Diagnostics.ProcessStartInfo
-                        {
-                            FileName = "cmd.exe",
-                            Arguments = $"/c start \"\" /min \"{settings.DazExePath}\" \"{dazScript}\"",
-                            WorkingDirectory = settings.WorkspaceRoot,
-                            CreateNoWindow = true,
-                            UseShellExecute = false
-                        }
+                        FileName = settings.DazExePath,
+                        WorkingDirectory = settings.WorkspaceRoot,
+                        UseShellExecute = true,
+                        WindowStyle = System.Diagnostics.ProcessWindowStyle.Minimized
                     };
-                    launcher.Start();
+                    psi.ArgumentList.Add(dazScript);
+                    using var launcher = System.Diagnostics.Process.Start(psi);
                 }
                 catch
                 {

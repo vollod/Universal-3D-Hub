@@ -75,7 +75,7 @@
 - **2 личные библиотеки DAZ и мгновенный поиск морфов:** в Настройках задаются 2 приоритетных каталога контента DAZ (без долгого сканирования всех стандартных папок и внутренних `.dsf`), а инструмент **`search_morphs`** за секунды находит нужный модификатор прямо в памяти сцены.
 - **Скриншот активного окна (`F9` / глобально `Ctrl+Shift+F9`)** отправляется в VLM-модель для анализа сетки, рига или ошибок.
 - **Темы оформления:** `Система` / `Светлая` / `Темная` с поддержкой тёмной рамки окна Windows (DWM API).
-- **Диагностика (`Doctor`)** проверяет пути, все 13 файлов в `Scripts/`, `bone_mapping.json v3.0.0` (9 исходных + 3 целевых профиля), базу `Docs/` (21 документ / 17 скиллов), подключение ИИ и все 6 живых мостов.
+- **Диагностика (`Doctor`)** проверяет пути, все 13 файлов в `Scripts/`, `bone_mapping.json` v3.1.0 (9 исходных + 3 целевых профиля), базу `Docs/` (21 документ / 17 скиллов + `hybrid_creature_profiles.json` и скриншот), подключение ИИ и все 6 живых мостов.
 - **Двухфазная генерация 3D по фото/скриншоту (`Image→3D`, Фаза 3 `T-124`–`T-131`):** прямо в Копилоте над полем ввода есть компактная панель (`Фото...` / перетаскивание файла, `Из F9`, режим, качество, `Seed`, `В 3ds Max`, кнопка **`План`**). Сначала создаётся понятный план `i23d_spec.json` (`awaiting_confirmation`) **без запуска нейросети**, и только после нажатия **«Подтвердить и запустить»** локальный воркер (ComfyUI `:8188` / GradioPinokio `:7861`, облако выключено по умолчанию) генерирует серию вариантов за один прогон с однократной выгрузкой LLM из VRAM. Результат — статический пропс с автоочисткой в Blender (`reconstruct_and_clean_mesh`), прямым импортом в 3ds Max (`import_reconstructed_asset`) или импортом пропса в DAZ Studio (`import_static_prop`).
 - **Автотесты и CI (`.github/workflows/ci.yml`):** проект **`Universal3DHub.Tests`** (xUnit, **288/288 зелёных тестов**) проверяет маппинг костей `G1–G9` × `InzoiBase`/`Ue5Mannequin`/`UnityHumanoid`, парсер JSON и `<think>`-блоков, загрузку всех 21 документа `Docs/` (17 скиллов), PBR-конвейер и SD/Flux, рецепты, одежду, материалы, гибридов, QA-валидацию и весь двухфазный конвейер **`Image→3D`** (`ImageTo3dPipelineTests`, включая ES5-линтер DAZ и контракты станций).
 - **Веб-инспектор (`WebVisualizer`):** интерактивная 2D-проекция скелетов и таблица маппинга с переключателем исходного профиля (`G1–G9`) и **целевого движка (`InzoiBase` / `Ue5Mannequin` / `UnityHumanoid`)**, а также экспортом чистого репозитория для GitHub в `.zip`.
@@ -88,13 +88,14 @@
 Universal3DHub/
 ├── README.md                        # Описание проекта для GitHub и Nexus Mods
 ├── USER_GUIDE.md                    # Подробное пошаговое руководство по всем действиям
-├── bone_mapping.json                # Мульти-движковый контракт v3.0.0 (G1–G9 <-> InzoiBase / UE5 / Unity)
+├── bone_mapping.json                # Мульти-движковый контракт v3.1.0 (G1–G9 <-> InzoiBase / UE5 / Unity)
 ├── bone_mapping_spec.md             # Математическая спецификация осей (Y-Up <-> Z-Up) и A-позы
-├── Docs/                            # База знаний (4 справочника + 17 скиллов + скриншот)
+├── Docs/                            # База знаний (21 документ + 17 скиллов + JSON-профили + скриншот)
 │   ├── modkit_rules.md
 │   ├── api_examples_ref.txt
 │   ├── bone_mapping_spec.md
 │   ├── daz_agent_api_ref.txt
+│   ├── hybrid_creature_profiles.json
 │   ├── screenshot.jpg
 │   └── skills/
 │       ├── daz_cross_gen_clothing.md
@@ -129,6 +130,7 @@ Universal3DHub/
 │   ├── daz_bridge.dsa               # Экспорт/импорт DAZ Studio
 │   └── daz_live_exec.dsa            # Живой исполнитель DAZ (ES5, import_static_prop)
 ├── .github/workflows/ci.yml         # CI (Windows .NET build/test + Python/Web проверки)
+├── .github/workflows/verify.yml     # CI-запуск tools/verify.ps1 (сборка, тесты, скрипты)
 ├── Universal3DHub/                  # Решение Visual Studio (.NET 9.0 WPF Win64)
 │   ├── Universal3DHub/
 │   │   ├── Models/                  # AppSettings, ImageTo3dModels, PipelineManifest (+CreativeContext), BoneMappingModels, CopilotModels
@@ -137,7 +139,12 @@ Universal3DHub/
 │   │   ├── ViewModels/              # MainViewModel, AiCopilotViewModel, SettingsViewModel
 │   │   └── Views/                   # MainWindow.xaml, AiCopilotView.xaml, SettingsWindow.xaml
 │   └── Universal3DHub.Tests/        # Юнит-тесты xUnit (маппинг G1–G9, LocalAI JSON, ContextLoader, PBR-текстуры)
-└── src/                             # Веб-инспектор маппинга (React + TypeScript + Vite)
+├── src/                             # Веб-инспектор маппинга (React + TypeScript + Vite)
+├── public/                          # Статические ассеты веб-инспектора
+├── index.html, package.json, package-lock.json, vite.config.ts, tsconfig.json  # Конфигурация веб-инспектора в корне
+├── handoff/                         # Состояние проекта и задачи агентов (STATE.json, tasks/)
+├── tools/                           # Локальные/CI-проверки (verify.ps1, make_bundle.py, apply_answer.py)
+└── logs/                            # Локальные логи сборки (logs/build.txt не коммитится)
 ```
 
 ---
@@ -159,7 +166,7 @@ dotnet build Universal3DHub.sln -c Release -r win-x64
 dotnet test Universal3DHub.sln -c Release
 ```
 
-При сборке рядом с `Universal3DHub.exe` автоматически копируются `bone_mapping.json`, `Scripts\` (11 файлов) и `Docs\` (21 документ / 17 скиллов). Для проверки веб-инспектора и синтаксиса скриптов в репозитории также настроен `.github/workflows/ci.yml`.
+При сборке рядом с `Universal3DHub.exe` автоматически копируются `bone_mapping.json`, `Scripts\` (13 файлов) и `Docs\` (21 документ / 17 скиллов + `hybrid_creature_profiles.json` и скриншот). Для проверки веб-инспектора (из корня репозитория: `npm ci`, `npm run lint`, `npm run build`) и синтаксиса скриптов (`python -m compileall -q Scripts`, `python -m pyflakes Scripts`) настроен `.github/workflows/ci.yml`.
 
 > **Подробная пошаговая инструкция** по настройке каждого редактора, 1-клик установке мостов, работе с «Превью и текстурами», «Пакетной очередью», `materials_spec.json`, тестами `Universal3DHub.Tests`, инструментами Копилота и двухфазным созданием 3D-объектов по фото/скриншоту (**Image→3D**) приведена в **[`USER_GUIDE.md`](USER_GUIDE.md)**.
 

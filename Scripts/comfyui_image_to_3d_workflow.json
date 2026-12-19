@@ -1,56 +1,423 @@
 {
-  "_meta": {
-    "description": "Шаблон локального workflow ComfyUI для пакетной генерации image-to-3D (Scripts/i23d_worker.py).",
-    "schemaVersion": 1,
-    "notes": "Замените имена моделей/нод под установленный локальный пакет (TripoSR / Hunyuan3D / SF3D) в настройках ComfyUI. Поля __IMAGE__, __SEED__, __QUALITY__, __LOW_VRAM__, __CPU_OFFLOAD__, __OUTPUT_PREFIX__ подставляются воркером i23d_worker.py."
+  "10": {
+    "inputs": {
+      "model": "hunyuan3d-dit-v2-0-fp16.safetensors",
+      "attention_mode": "sdpa",
+      "cublas_ops": true
+    },
+    "class_type": "Hy3DModelLoader",
+    "_meta": {
+      "title": "Hy3DModelLoader"
+    }
   },
-  "1": {
+  "13": {
+    "inputs": {
+      "image": "__IMAGE__"
+    },
     "class_type": "LoadImage",
-    "inputs": {
-      "image": "__IMAGE__",
-      "upload": "image"
-    },
     "_meta": {
-      "title": "Load Reference Image"
+      "title": "Загрузить изображение"
     }
   },
-  "2": {
-    "class_type": "I23DPreprocessImage",
+  "17": {
     "inputs": {
-      "image": ["1", 0],
-      "remove_background": true,
-      "foreground_ratio": 0.85
+      "filename_prefix": "__OUTPUT_PREFIX___raw",
+      "file_format": "glb",
+      "save_file": true,
+      "trimesh": [
+        "59",
+        0
+      ]
     },
+    "class_type": "Hy3DExportMesh",
     "_meta": {
-      "title": "Preprocess & Remove Background"
+      "title": "Hy3DExportMesh (Raw)"
     }
   },
-  "3": {
-    "class_type": "I23DGenerateMesh",
+  "28": {
     "inputs": {
-      "image": ["2", 0],
+      "model": "hunyuan3d-delight-v2-0"
+    },
+    "class_type": "DownloadAndLoadHy3DDelightModel",
+    "_meta": {
+      "title": "(Down)Load Hy3D DelightModel"
+    }
+  },
+  "35": {
+    "inputs": {
+      "steps": 50,
+      "width": 512,
+      "height": 512,
+      "cfg_image": 1,
       "seed": "__SEED__",
-      "quality": "__QUALITY__",
-      "low_vram": "__LOW_VRAM__",
-      "cpu_offload": "__CPU_OFFLOAD__",
-      "texture_resolution": 1024,
-      "bake_vertex_colors": true
+      "delight_pipe": [
+        "28",
+        0
+      ],
+      "image": [
+        "158",
+        0
+      ],
+      "scheduler": [
+        "148",
+        0
+      ]
     },
+    "class_type": "Hy3DDelightImage",
     "_meta": {
-      "title": "Generate 3D Mesh (Local Image-to-3D)"
+      "title": "Hy3DDelightImage"
     }
   },
-  "4": {
-    "class_type": "I23DSaveMeshAndPreviews",
+  "52": {
     "inputs": {
-      "mesh": ["3", 0],
-      "filename_prefix": "__OUTPUT_PREFIX__",
-      "export_format": "glb",
-      "render_qa_views": true,
-      "view_count": 4
+      "width": 518,
+      "height": 518,
+      "interpolation": "lanczos",
+      "method": "pad",
+      "condition": "always",
+      "multiple_of": 2,
+      "image": [
+        "13",
+        0
+      ]
     },
+    "class_type": "ImageResize+",
     "_meta": {
-      "title": "Save GLB & Preview Views"
+      "title": "Image Resize"
+    }
+  },
+  "55": {
+    "inputs": {
+      "mode": "base",
+      "use_jit": true
+    },
+    "class_type": "TransparentBGSession+",
+    "_meta": {
+      "title": "InSPyReNet TransparentBG"
+    }
+  },
+  "56": {
+    "inputs": {
+      "rembg_session": [
+        "55",
+        0
+      ],
+      "image": [
+        "52",
+        0
+      ]
+    },
+    "class_type": "ImageRemoveBackground+",
+    "_meta": {
+      "title": "Image Remove Background"
+    }
+  },
+  "59": {
+    "inputs": {
+      "remove_floaters": true,
+      "remove_degenerate_faces": true,
+      "reduce_faces": true,
+      "max_facenum": 50000,
+      "smooth_normals": false,
+      "trimesh": [
+        "140",
+        0
+      ]
+    },
+    "class_type": "Hy3DPostprocessMesh",
+    "_meta": {
+      "title": "Hy3D Postprocess Mesh"
+    }
+  },
+  "61": {
+    "inputs": {
+      "camera_azimuths": "0, 90, 180, 270, 0, 180",
+      "camera_elevations": "0, 0, 0, 0, 90, -90",
+      "view_weights": "1, 0.1, 0.5, 0.1, 0.05, 0.05",
+      "camera_distance": 1.45,
+      "ortho_scale": 1.2
+    },
+    "class_type": "Hy3DCameraConfig",
+    "_meta": {
+      "title": "Hy3D Camera Config"
+    }
+  },
+  "79": {
+    "inputs": {
+      "render_size": 1024,
+      "texture_size": 2048,
+      "normal_space": "world",
+      "trimesh": [
+        "83",
+        0
+      ],
+      "camera_config": [
+        "61",
+        0
+      ]
+    },
+    "class_type": "Hy3DRenderMultiView",
+    "_meta": {
+      "title": "Hy3D Render MultiView"
+    }
+  },
+  "83": {
+    "inputs": {
+      "trimesh": [
+        "59",
+        0
+      ]
+    },
+    "class_type": "Hy3DMeshUVWrap",
+    "_meta": {
+      "title": "Hy3D Mesh UV Wrap"
+    }
+  },
+  "85": {
+    "inputs": {
+      "model": "hunyuan3d-paint-v2-0"
+    },
+    "class_type": "DownloadAndLoadHy3DPaintModel",
+    "_meta": {
+      "title": "(Down)Load Hy3D PaintModel"
+    }
+  },
+  "88": {
+    "inputs": {
+      "view_size": 512,
+      "steps": 25,
+      "seed": "__SEED__",
+      "denoise_strength": 1,
+      "pipeline": [
+        "85",
+        0
+      ],
+      "ref_image": [
+        "35",
+        0
+      ],
+      "normal_maps": [
+        "79",
+        0
+      ],
+      "position_maps": [
+        "79",
+        1
+      ],
+      "camera_config": [
+        "61",
+        0
+      ],
+      "scheduler": [
+        "149",
+        0
+      ]
+    },
+    "class_type": "Hy3DSampleMultiView",
+    "_meta": {
+      "title": "Hy3D Sample MultiView"
+    }
+  },
+  "92": {
+    "inputs": {
+      "images": [
+        "117",
+        0
+      ],
+      "renderer": [
+        "79",
+        2
+      ],
+      "camera_config": [
+        "61",
+        0
+      ]
+    },
+    "class_type": "Hy3DBakeFromMultiview",
+    "_meta": {
+      "title": "Hy3D Bake From Multiview"
+    }
+  },
+  "98": {
+    "inputs": {
+      "texture": [
+        "104",
+        0
+      ],
+      "renderer": [
+        "129",
+        2
+      ]
+    },
+    "class_type": "Hy3DApplyTexture",
+    "_meta": {
+      "title": "Hy3D Apply Texture"
+    }
+  },
+  "99": {
+    "inputs": {
+      "filename_prefix": "__OUTPUT_PREFIX__",
+      "file_format": "glb",
+      "save_file": true,
+      "trimesh": [
+        "98",
+        0
+      ]
+    },
+    "class_type": "Hy3DExportMesh",
+    "_meta": {
+      "title": "Hy3DExportMesh (Textured)"
+    }
+  },
+  "104": {
+    "inputs": {
+      "inpaint_radius": 3,
+      "inpaint_method": "ns",
+      "texture": [
+        "129",
+        0
+      ],
+      "mask": [
+        "129",
+        1
+      ]
+    },
+    "class_type": "CV2InpaintTexture",
+    "_meta": {
+      "title": "CV2 Inpaint Texture"
+    }
+  },
+  "117": {
+    "inputs": {
+      "width": 2048,
+      "height": 2048,
+      "interpolation": "lanczos",
+      "method": "stretch",
+      "condition": "always",
+      "multiple_of": 0,
+      "image": [
+        "88",
+        0
+      ]
+    },
+    "class_type": "ImageResize+",
+    "_meta": {
+      "title": "Image Resize"
+    }
+  },
+  "129": {
+    "inputs": {
+      "texture": [
+        "92",
+        0
+      ],
+      "mask": [
+        "92",
+        1
+      ],
+      "renderer": [
+        "92",
+        2
+      ]
+    },
+    "class_type": "Hy3DMeshVerticeInpaintTexture",
+    "_meta": {
+      "title": "Hy3D Mesh Vertice Inpaint Texture"
+    }
+  },
+  "140": {
+    "inputs": {
+      "box_v": 1.01,
+      "octree_resolution": 384,
+      "num_chunks": 32000,
+      "mc_level": 0,
+      "mc_algo": "mc",
+      "enable_flash_vdm": true,
+      "force_offload": true,
+      "vae": [
+        "10",
+        1
+      ],
+      "latents": [
+        "141",
+        0
+      ]
+    },
+    "class_type": "Hy3DVAEDecode",
+    "_meta": {
+      "title": "Hy3D VAE Decode"
+    }
+  },
+  "141": {
+    "inputs": {
+      "guidance_scale": 5.5,
+      "steps": 50,
+      "seed": "__SEED__",
+      "scheduler": "FlowMatchEulerDiscreteScheduler",
+      "force_offload": true,
+      "pipeline": [
+        "10",
+        0
+      ],
+      "image": [
+        "52",
+        0
+      ],
+      "mask": [
+        "56",
+        1
+      ]
+    },
+    "class_type": "Hy3DGenerateMesh",
+    "_meta": {
+      "title": "Hy3DGenerateMesh"
+    }
+  },
+  "148": {
+    "inputs": {
+      "scheduler": "Euler A",
+      "sigmas": "default",
+      "pipeline": [
+        "28",
+        0
+      ]
+    },
+    "class_type": "Hy3DDiffusersSchedulerConfig",
+    "_meta": {
+      "title": "Hy3D Diffusers Scheduler Config"
+    }
+  },
+  "149": {
+    "inputs": {
+      "scheduler": "Euler A",
+      "sigmas": "default",
+      "pipeline": [
+        "85",
+        0
+      ]
+    },
+    "class_type": "Hy3DDiffusersSchedulerConfig",
+    "_meta": {
+      "title": "Hy3D Diffusers Scheduler Config"
+    }
+  },
+  "158": {
+    "inputs": {
+      "x": 0,
+      "y": 0,
+      "resize_source": false,
+      "destination": [
+        "52",
+        0
+      ],
+      "source": [
+        "52",
+        0
+      ]
+    },
+    "class_type": "ImageCompositeMasked",
+    "_meta": {
+      "title": "Составное изображение с маской"
     }
   }
 }
